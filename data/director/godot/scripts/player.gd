@@ -146,7 +146,8 @@ func _orders(dir: Vector3) -> void:      # os botoes de quem luta de verdade
 	if life.state == "block":
 		face(life.foe.global_position if life.foe else global_position - Basis(Vector3.UP, pivot.rotation.y).z, 0.05)
 	if Input.is_action_just_pressed("dodge"):
-		life.dodge(dir)
+		var side := Input.get_axis("left", "right")      # so A ou D: rola de lado
+		life.dodge(dir, signf(side) if absf(side) > 0.5 and absf(side) > absf(Input.get_axis("forward", "back")) * 1.5 else 0.0)
 	if Input.is_action_just_pressed("crouch"):
 		life.crouch(not life.crouched)
 	if Input.is_action_just_pressed("weapon"):

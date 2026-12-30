@@ -37,9 +37,14 @@ var steer := Vector3.ZERO   # lado para onde a esquiva vai, no mundo
 var foe: Node3D             # quem esta na frente
 var goal := Vector3.ZERO    # onde mira
 var loaded := false
+var rounds := {}             # arma de fogo: quantos tiros restam em cada uma
+var aiming := false
+var last_way := Vector3.ZERO      # o ultimo golpe que levou: de onde veio e com o que
+var last_by := ""
 var shown_ammo := false
 var then := ""              # o que fazer quando o movimento acabar
 var air := 0.0
+var top := 0.0      # o ponto mais alto desde que saiu do chao
 var clock := 0.0
 var brain := 0.0            # inimigo: tempo ate decidir de novo
 var plan := ""
@@ -353,13 +358,17 @@ func block(on: bool) -> void:
 		state = "free"
 
 
-func dodge(dir: Vector3) -> bool:      # dir no mundo; parado, esquiva para tras. Correndo, rola
+func dodge(dir: Vector3, side := 0.0) -> bool:      # dir no mundo; parado, esquiva para tras. Correndo, rola. side: rola de lado, -1 esquerda, 1 direita, sem deixar de olhar para a frente
 	if not (state in ["free", "block"]) or stamina < R.stamina.dodge_least or not body.is_on_floor():
 		return false
 	var clip := "dodge_back"
 	var local := body.global_basis.inverse() * dir
 	var fast: bool = Vector2(body.velocity.x, body.velocity.z).length() > R.dodge.roll_speed
-	if dir.length() > 0.1 and (fast or local.z < -0.6 or not held.is_empty() and local.z < 0.0):
+	if side != 0.0 and dir.length() > 0.1 and clips.has("roll_left"):
+		var ahead := Vector3.UP.cross(dir * side)
+		body.rotation.y = atan2(-ahead.x, -ahead.z)
+		clip = "roll_left" if side < 0.0 else "roll_right"
+	elif dir.length() > 0.1 and (fast or local.z < -0.6 or not held.is_empty() and local.z < 0.0):
 		body.rotation.y = atan2(-dir.x, -dir.z)
 		clip = "roll"
 	elif dir.length() > 0.1 and absf(local.x) > 0.5:
@@ -370,7 +379,7 @@ func dodge(dir: Vector3) -> bool:      # dir no mundo; parado, esquiva para tras
 		clip = style.dodge.pick_random()
 	if not clips.has(clip):
 		return false
-	stamina -= R.stamina.roll if clip == "roll" else R.stamina.dodge
+	stamina -= R.stamina.roll if clip.begins_with("roll") else R.stamina.dodge
 	rest = R.stamina.dodge_rest
 	crouched = false
 	did.emit("dodge")
@@ -410,11 +419,14 @@ func next_weapon() -> void:
 
 func aim(on: bool, at: Vector3) -> void:      # segurar para mirar; a corda ou o virote vem antes, se faltar
 	goal = at
+	aiming = on
 	if not ranged():
 		return
 	if on and state == "free":
 		if held.kind == "crossbow":
 			_start(held.nock if not loaded else held.aim, "aim")
+		elif held.kind == "gun":
+			_start(held.nock if left() <= 0 else held.aim, "aim")
 		elif not _start(held.nock, "aim"):
 			_start(held.aim, "aim")
 	elif not on and state == "aim" and act != held.nock:
@@ -423,7 +435,19 @@ func aim(on: bool, at: Vector3) -> void:      # segurar para mirar; a corda ou o
 		state = "free"
 
 
+func left() -> int:      # tiros que restam
+	return int(rounds.get(held.get("name", ""), int(held.get("rounds", 1))))
+
+
+func reload() -> bool:      # recarrega antes de acabar
+	if held.get("kind", "") != "gun" or not (state in ["free", "aim"]) or left() >= int(held.get("rounds", 1)):
+		return false
+	return _start(held.nock, "aim")
+
+
 func ready_to_shoot() -> bool:
+	if held.has("rate") and state == "act" and act == held.shoot and t >= float(held.rate) and left() > 0:      # automatica: o proximo tiro sai no meio do coice
+		return true
 	return state == "aim" and act == held.get("hold", "")
 
 
@@ -432,6 +456,8 @@ func shoot() -> bool:
 		return false
 	did.emit("shoot")
 	loaded = false
+	if held.kind == "gun":
+		rounds[held.name] = left() - 1
 	return _start(held.shoot, "act", "", 0.03)
 
 
@@ -450,6 +476,8 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 	if state == "act" and clips[act].group in ["dodge", "floor"] and t > R.dodge.from and t < span * R.dodge.to:
 		return 0.0      # no meio da esquiva
 	last_hit = clock
+	last_way = from
+	last_by = hit.get("effect", "") if hit.get("effect", "") in ["car", "blast"] else "head" if hit.get("level", "") == "high" else "body"
 	var facing: bool = (-body.global_basis.z).dot(-from) > R.hit.front
 	var effect: String = hit.get("effect", "")
 	if state == "block" and facing:
@@ -473,7 +501,7 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 		did.emit("down")
 		if facing:
 			body.rotation.y = atan2(from.x, from.z)
-		_start("knockdown", "down", "get_up", 0.06)
+		_topple(from, facing, effect)
 		return amount
 	if effect == "slow":
 		slow = R.slow.time
@@ -483,6 +511,36 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 	if not (state == "act" and clips[act].has("hit") and amount < R.hit.light and t < float(clips[act].hit.at[0])):      # golpe leve nao corta um golpe que ja vem
 		_stun(where, float(hit.get("stun", 0.3)))
 	return amount
+
+
+# de que jeito cai: de costas se o golpe veio de frente, de cara se veio de tras, de lado se veio de lado ou levou os pes
+func _topple(from: Vector3, facing: bool, effect: String) -> void:
+	var l := body.global_basis.inverse() * from
+	var clip := "knockdown"
+	if facing and effect == "trip" or not facing and absf(l.x) > absf(l.z):
+		clip = "fall_left" if (l.x < 0.0 if absf(l.x) > 0.1 else randf() < 0.5) else "fall_right"
+	elif not facing:
+		clip = "fall_front"
+	_drop(clip if clips.has(clip) else "knockdown")
+
+
+func _drop(clip: String) -> void:      # vai ao chao e depois levanta do jeito que caiu
+	_start(clip, "down", {"fall_front": "get_up_front", "fall_left": "get_up_left", "fall_right": "get_up_right"}.get(clip, "get_up"), 0.06)
+
+
+# chegou ao chao depois de cair: tropeca, rola para gastar a queda, ou cai de cara
+func _landed(fell: float) -> void:
+	if state != "free" or fell < R.fall.stumble or not clips.has("fall_roll"):
+		return
+	var going := Vector2(body.velocity.x, body.velocity.z).length() > 1.0
+	crouched = false
+	if fell >= R.fall.hard or (fell >= R.fall.roll and not going):
+		did.emit("down")
+		_drop("fall_front")
+	elif fell >= R.fall.roll:
+		_start("fall_roll", "act", "", 0.05)
+	elif going:
+		_start("stumble", "act", "", 0.08)
 
 
 func parried() -> void:
@@ -504,7 +562,27 @@ func die() -> void:
 	if state == "down":
 		state = "dead"
 		return
-	_start("die", "dead", "", 0.08)
+	_start(_death(), "dead", "", 0.08)
+
+
+func _death() -> String:      # cada causa derruba de um jeito
+	var l := body.global_basis.inverse() * last_way
+	var list := ["die"]
+	if last_way != Vector3.ZERO and clock - last_hit < 0.5:
+		if last_by == "blast":
+			list = ["explosion_front" if l.z < -0.2 else "explosion_back"]
+		elif last_by == "car":
+			list = ["hit_by_car_back" if l.z < -0.5 else "hit_by_car_front"]
+		elif l.z < -0.5:      # veio de tras
+			list = ["die_sword_back"]
+		elif absf(l.x) > 0.8:
+			list = ["die_side"]
+		elif last_by == "head":
+			list = ["die_head", "die_blow", "die_back"]
+		else:
+			list = ["die", "die_back", "die_sword_front"]
+	list = list.filter(func(n): return clips.has(n))
+	return "die" if list.is_empty() else list.pick_random()
 
 
 # ---- cada passo da fisica ----
@@ -515,7 +593,14 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 	slow -= delta
 	if rest <= 0.0:
 		stamina = minf(R.stamina.full, stamina + R.stamina.back * delta)
-	air = 0.0 if body.is_on_floor() else air + delta
+	if body.is_on_floor():
+		if air > 0.3:
+			_landed(minf(top - body.global_position.y, 0.5 * R.move.gravity * air * air + 1.1))
+		air = 0.0
+		top = body.global_position.y
+	else:
+		air += delta
+		top = maxf(top, body.global_position.y)
 	var free_turn := true
 	if state != "free":
 		var before := t
@@ -599,7 +684,12 @@ func _done() -> void:
 		t = span
 		return
 	if state == "aim":
-		if act == held.nock and held.kind == "bow":
+		if act == held.nock and held.kind == "gun":
+			if aiming:
+				_start(held.aim, "aim")
+			else:
+				state = "free"
+		elif act == held.nock and held.kind == "bow":
 			_start(held.aim, "aim", "", 0.05)
 		elif act == held.nock:
 			loaded = true
@@ -607,8 +697,11 @@ func _done() -> void:
 		elif act == held.aim:
 			_start(held.hold, "aim", "", 0.05)
 		return
-	if after == "get_up":
-		if not _start("get_up", "act", "", 0.15):
+	if held.get("kind", "") == "gun" and act == held.shoot and aiming:      # a arma de fogo continua apontada
+		_start(held.nock if left() <= 0 else held.hold, "aim", "", 0.08)
+		return
+	if after.begins_with("get_up"):
+		if not _start(after, "act", "", 0.15):
 			state = "free"
 		else:
 			did.emit("up")
@@ -630,6 +723,8 @@ func _event(c: Dictionary) -> void:
 		_shoot(c.group == "throw")
 	elif c.group == "reload":
 		loaded = true
+		if held.has("rounds"):
+			rounds[held.name] = int(held.rounds)
 
 
 func _ammo() -> bool:
@@ -689,13 +784,21 @@ func _shoot(thrown: bool) -> void:
 	s.owner_life = self
 	s.data = held.shot
 	s.power = scale_ * float(strength.get(held.name, 1.0))
-	var file: String = held.name if thrown else held.ammo
+	var file: String = held.name if thrown else held.get("ammo", "")
 	body.get_parent().add_child(s)
 	var from := muzzle()
 	if foe and is_instance_valid(foe) and goal == Vector3.ZERO:
 		goal = foe.global_position + Vector3.UP * 1.1
 	var to := goal if goal != Vector3.ZERO else from - body.global_basis.z * 20.0
-	s.launch(from, Shot.lob(from, to, float(held.shot.speed), float(held.shot.gravity)), "res://assets/weapons/%s.glb" % file if skeleton else "")
+	s.launch(from, Shot.lob(from, to, float(held.shot.speed), float(held.shot.gravity)), "res://assets/weapons/%s.glb" % file if skeleton and file != "" else "")
+	for i in int(held.get("pellets", 1)) - 1 if not thrown else 0:      # chumbo: cada grao sai um pouco para um lado
+		var p := Shot.new()
+		p.owner_life = self
+		p.data = held.shot
+		p.power = s.power
+		body.get_parent().add_child(p)
+		var wide := from.distance_to(to) * 0.035
+		p.launch(from, Shot.lob(from, to + Vector3(randf_range(-wide, wide), randf_range(-wide, wide), randf_range(-wide, wide)), float(held.shot.speed), float(held.shot.gravity)), "")
 	if thrown:      # a arma foi embora
 		var gone_name: String = held.name
 		spent.append(gone_name)
@@ -744,7 +847,7 @@ func show_pose() -> void:      # chamado depois de andar: escolhe o passo pela v
 		else:
 			want = held.get("walk", "walk") if not held.is_empty() else ("guard_walk" if _fighting() and clips.has("guard_walk") and v < 1.6 else "walk")
 	else:
-		want = "sprint" if v > 4.6 and clips.has("sprint") else "run"
+		want = held.get("run", "sprint" if v > 4.6 and clips.has("sprint") else "run")
 	if not clips.has(want):
 		want = "idle"
 	var speed := 1.0

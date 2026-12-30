@@ -43,6 +43,12 @@ static void mv_swivel(const MvRig *r, MvClip *o, int s) {
     SiV *sm = xalloc((size_t)n, sizeof *sm); for (int i = 0; i < n; i++) { SiV v = {0, 0, 0}; for (int e = -2; e <= 2; e++) { int j = i + e; if (o->loop) j = (j + 2 * (n - 1)) % (n - 1); else j = j < 0 ? 0 : j > n - 1 ? n - 1 : j; v = si_add(v, si_mul(o->f[j].pole[s], (3 - abs(e)) * si_clamp(2 * si_dot(o->f[j].pole[s], o->f[i].pole[s]) - 1, 0, 1))); } sm[i] = si_len(v) > 1e-3 ? si_unit(v) : o->f[i].pole[s]; }
     for (int i = 0; i < n; i++) { o->f[i].pole[s] = sm[i]; o->f[i].poled |= (char)(1 << s); } free(sm); free(way); free(from); free(cost); free(own); free(pl); free(q);
 }
+/* "side": o mesmo movimento virado para um lado (90: esquerda). O corpo gira depressa no comeco, faz tudo virado e volta a olhar para onde olhava; o caminho ja sai de lado */
+static void mv_aside(const MvRig *r, const SiBone *B, MvClip *o, double side) {
+    const SiQ way = si_qaxis(si_v(0, 1, 0), side * MV_DG); for (int i = 0; i < o->n; i++) {
+        MvPose *p = &o->f[i]; const double t = (double)i / (o->n - 1), a = si_clamp((t - 0.01) / 0.17, 0, 1), z = si_clamp((t - 0.74) / 0.24, 0, 1), w = a * a * (3 - 2 * a) * (1 - z * z * (3 - 2 * z)); const SiQ q = si_qaxis(si_v(0, 1, 0), side * w * MV_DG);
+        const SiV g = si_v(p->go[0], 0, p->go[1]), g2 = si_qrot(way, g); for (int b = 0; b < r->nb; b++) if (B[b].parent >= 0 || p->on[b] || b == r->map[SH_HIPS]) p->D[b] = si_qnorm(si_qmul(q, p->D[b])); p->hip = si_add(g2, si_qrot(q, si_sub(p->hip, g))); p->go[0] = g2.x; p->go[1] = g2.z; mv_walk(r, B, p); }
+}
 /* ---- escrito em controles -> poses, com a queda livre e o equilibrio ---- */
 static int mv_down(const double *c, int s) { return c[MV_AIR + s] < 0.35 && c[MV_FOOT + 3 * s + 1] < 0.012; }
 static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMove *m, const MvHold *h, MvClip *o) {
@@ -71,7 +77,8 @@ static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMo
         free(ex);
     }
     if (!m->hasgait || !(m->g.arms > 0) || h) { const int first = h ? h->hand : 1; for (int e = 0; e < 2; e++) { mv_swivel(r, o, e ? !first : first); for (int i = 0; i < n; i++) mv_solve(r, B, c[i], h, &o->f[i]); } }      /* a outra mao pode seguir a arma: vem depois */
-    mvg_calm(r, B, h, n, dt, m->loop, c, o->f);
+    mvg_calm(r, B, h, n, dt, m->loop, c, o->f); if (m->rest) mvg_lift(r, B, h, n, c, o->f);
+    if (m->side) mv_aside(r, B, o, m->side);
     if (m->hasgait) { o->speed = m->g.v; o->dir = m->g.dir; }
     else if (m->loop && m->speed > 0) o->speed = m->speed;
     free(c); free(cm); free(was);
