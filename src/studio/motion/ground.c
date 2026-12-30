@@ -139,17 +139,30 @@ static void mvg_flop(const MvRig *r, const SiBone *B, const MvHold *h, int n, do
 }
 /* parte do braco a que o osso pertence: 0 umero, 1 antebraco, 2 mao, -1 fora do braco */
 static int mvg_part(const SiBone *B, int b, int a, int e, int h) { for (int g = 0; b >= 0 && g < 16; g++, b = B[b].parent) { if (b == h) return 2; if (b == e) return 1; if (b == a) return 0; } return -1; }
+/* braco solto, sem vida: o umero nao torce mais do que o ombro deixa; o que passa volta, e o antebraco vai junto */
+static void mvg_slack(const MvRig *r, const SiBone *B, int n, double (*c)[MV_NC], MvPose *f) {
+    const int top = r->spine[r->ns - 1]; for (int s = 0; s < 2; s++) { const int a = r->map[s ? SH_RUA : SH_LUA], e = r->map[s ? SH_RLA : SH_LLA], h = r->map[s ? SH_RHAND : SH_LHAND]; const SiV rest = si_unit(si_sub(r->J[e], r->J[a])); for (int i = 0; i < n; i++) { if (c[i][MV_LIMP] < 0.05 || c[i][MV_FLOOR + s] > 0.5) continue;
+        MvPose *p = &f[i]; const SiQ q = si_qmul(si_qinv(p->D[top]), p->D[a]); const SiV u = si_qrot(q, rest); const SiQ t = si_qmul(q, si_qinv(si_qarc(rest, u))); double x = 2 * atan2(t.x * u.x + t.y * u.y + t.z * u.z, t.w); if (x > SI_PI) x -= 2 * SI_PI; if (x < -SI_PI) x += 2 * SI_PI; const double lim = 92 * MV_DG; SiQ back = si_qaxis(si_qrot(p->D[top], u), fabs(x) <= lim ? 0 : (x > 0 ? lim : -lim) - x); const SiV o = p->P[a];
+        for (int go = 0; go < 6; go++) { if (go || fabs(x) > lim) for (int b = 0; b < r->nb; b++) if (mvg_part(B, b, a, e, h) >= 0) { p->D[b] = si_qmul(back, p->D[b]); p->P[b] = si_add(o, si_qrot(back, si_sub(p->P[b], o))); }
+            double y = -0.012; SiV low = o; for (int k = 0; k < r->nh; k++) if (r->hull[k].kind == MVG_ARM && mvg_part(B, r->hull[k].b, a, e, h) > 0) { const SiV v = si_add(p->P[r->hull[k].b], si_qrot(p->D[r->hull[k].b], r->hull[k].o)); if (v.y < y) y = v.y, low = v; }      /* e nao fica dentro do chao */
+            const SiV l = si_sub(low, o); const double fl = hypot(l.x, l.z); if (y >= -0.012 || fl < 0.05) break; back = si_qaxis(si_unit(si_cross(l, si_v(0, 1, 0))), si_min(0.4, (-0.010 - y) / fl)); } } }
+}
 /* corpo caindo ou rolando: quando a mao passa pela linha do ombro, o cotovelo troca de lado num quadro so. Aqui os giros do braco (nao os alvos) cruzam a troca no tempo que um braco leva */
-static void mvg_cross(const MvRig *r, const SiBone *B, int n, double dt, MvPose *f) {
-    const int top = r->spine[r->ns - 1]; for (int s = 0; s < 2; s++) { const int a = r->map[s ? SH_RUA : SH_LUA], e = r->map[s ? SH_RLA : SH_LLA], h = r->map[s ? SH_RHAND : SH_LHAND]; for (int it = 0; it < 6; it++) {
-        int at = -1; double most = 1700 * MV_DG * dt; for (int i = 0; i + 1 < n; i++) for (int k = 0; k < 2; k++) { const int b = k ? e : a; const double y = mv_angle(si_qmul(si_qinv(si_qmul(si_qinv(f[i].D[top]), f[i].D[b])), si_qmul(si_qinv(f[i + 1].D[top]), f[i + 1].D[b]))); if (y > most) { most = y; at = i; } }
+static void mvg_cross(const MvRig *r, const SiBone *B, const MvHold *hd, int n, double dt, int rest, double (*c)[MV_NC], MvPose *f) {
+    const int top = r->spine[r->ns - 1]; for (int s = 0; s < 2; s++) { if (hd && (hd->hand == s || hd->hands == 2 || hd->str)) continue; /* a mao da arma obedece a arma */ const int a = r->map[s ? SH_RUA : SH_LUA], e = r->map[s ? SH_RLA : SH_LLA], h = r->map[s ? SH_RHAND : SH_LHAND]; for (int it = 0; it < 8; it++) {
+        int at = -1, from = 0; double most = 1700 * MV_DG * dt; for (int i = 0; i + 1 < n; i++) for (int k = rest || (c[i][MV_FLOOR + s] < 0.1 && c[i + 1][MV_FLOOR + s] < 0.1) ? 0 : 2; k < 3; k++) { const int b = k == 2 ? h : k ? e : a; const double y = (k == 2 ? 0.8 : 1) * mv_angle(si_qmul(si_qinv(si_qmul(si_qinv(f[i].D[top]), f[i].D[b])), si_qmul(si_qinv(f[i + 1].D[top]), f[i + 1].D[b]))); if (y > most) { most = y; at = i; from = k == 2 ? 2 : 0; } }      /* so a mao virou: o braco fica */
         if (at < 0) break; const int half = (int)ceil(most / (1000 * MV_DG * dt) / 2) + 1, lo = at - half < 0 ? 0 : at - half, hi = at + 1 + half > n - 1 ? n - 1 : at + 1 + half;
         SiQ q0[3], q1[3]; const int bone[3] = {a, e, h}, up[3] = {top, a, e}; for (int k = 0; k < 3; k++) { q0[k] = si_qmul(si_qinv(f[lo].D[up[k]]), f[lo].D[bone[k]]); q1[k] = si_qmul(si_qinv(f[hi].D[up[k]]), f[hi].D[bone[k]]); }
-        for (int i = lo + 1; i < hi; i++) { const double t = (double)(i - lo) / (hi - lo); MvPose *p = &f[i]; const MvPose o = *p; SiQ g[3]; for (int k = 0; k < 3; k++) g[k] = mv_slerp(q0[k], q1[k], t); SiQ up1 = {0, 0, 0, 1};
+        for (int i = lo + 1; i < hi; i++) { const double t = (double)(i - lo) / (hi - lo); MvPose *p = &f[i]; const MvPose o = *p; SiQ g[3]; for (int k = 0; k < 3; k++) g[k] = k < from ? si_qmul(si_qinv(o.D[up[k]]), o.D[bone[k]]) : mv_slerp(q0[k], q1[k], t); SiQ up1 = {0, 0, 0, 1};
             for (int go = 0; go < 6; go++) { for (int k = 0; k < 3; k++) p->D[bone[k]] = si_qmul(p->D[up[k]], g[k]); p->D[a] = si_qmul(up1, p->D[a]); p->D[e] = si_qmul(p->D[a], g[1]); p->D[h] = si_qmul(p->D[e], g[2]);
                 for (int b = 0; b < r->nb; b++) { const int k = mvg_part(B, b, a, e, h); if (k < 0 || b == a) continue; if (b != bone[k]) p->D[b] = si_qmul(p->D[bone[k]], si_qmul(si_qinv(o.D[bone[k]]), o.D[b])); const int z = B[b].parent; p->P[b] = si_add(p->P[z], si_qrot(p->D[z], si_sub(r->J[b], r->J[z]))); }
                 double y = -0.012; SiV low = {0, 0, 0}; for (int k = 0; k < r->nh; k++) if (r->hull[k].kind == MVG_ARM && mvg_part(B, r->hull[k].b, a, e, h) > 0) { const SiV v = si_add(p->P[r->hull[k].b], si_qrot(p->D[r->hull[k].b], r->hull[k].o)); if (v.y < y) y = v.y, low = v; }
                 if (y >= -0.012) break; const SiV l = si_sub(low, p->P[a]); const double fl = hypot(l.x, l.z); if (fl < 0.05) break; up1 = si_qmul(si_qaxis(si_unit(si_cross(l, si_v(0, 1, 0))), si_min(0.4, (-0.008 - y) / fl)), up1); } } } }      /* o braco que cruzaria o chao sobe pelo ombro */
+}
+/* ciclo parado no lugar: o que as passadas de acerto deixaram de diferenca entre o fim e o comeco some nos ultimos quadros */
+static void mvg_close(const MvRig *r, int n, MvPose *f) {
+    const int m = n - 1 < 6 ? n - 1 : 6; const MvPose *a = &f[0]; const MvPose z = f[n - 1]; for (int b = 0; b < r->nb; b++) if (si_len(si_sub(a->P[b], z.P[b])) > 0.03) return;
+    for (int b = 0; b < r->nb; b++) { const SiQ d = si_qmul(a->D[b], si_qinv(z.D[b])); const SiV g = si_sub(a->P[b], z.P[b]); for (int i = n - m; i < n; i++) { const double t = (double)(i - (n - 1 - m)) / m, w = t * t * (3 - 2 * t); f[i].D[b] = si_qmul(mv_slerp((SiQ){0, 0, 0, 1}, d, w), f[i].D[b]); f[i].P[b] = si_add(f[i].P[b], si_mul(g, w)); } }
 }
 /* os tres angulos do pulso (giro, desvio, dobra) andam como um pulso anda: nenhum muda mais depressa que um corpo, e a virada passa pelo meio, nunca dando a volta por onde osso nao gira */
 static void mvg_turn(const MvRig *r, const SiBone *B, const MvHold *h, int n, double dt, int loop, double (*c)[MV_NC], MvPose *f) {
