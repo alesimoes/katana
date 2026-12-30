@@ -146,6 +146,12 @@ static void mv_wield(const MvHold *h, SiV fore, SiV elb, SiV dir, SiV *hd, SiV *
     const double t = h->tilt * MV_DG, want = acos(si_clamp(si_dot(fore, dir), -1, 1)); double w = want - (SI_PI / 2 - t); w = si_clamp(w, -62 * MV_DG, 40 * MV_DG);      /* w: quanto os dedos saem da linha do antebraco */
     *hd = si_qrot(si_qaxis(n, w), fore); *th = si_qrot(si_qaxis(n, w + SI_PI / 2), fore);
 }
+/* corda puxada: a mao do arco so o empurra, e ele gira no pulso ate a flecha apontar para a frente, mesmo que o antebraco venha de lado. Sem isso a flecha
+ * seguia o antebraco e a corda acabava atras do rosto */
+static void mv_nocked(const MvHold *h, double w, SiV *hd, SiV *th) {
+    if (w <= 0) return; const double t = h->tilt * MV_DG; const SiV z = si_unit(si_sub(si_mul(*hd, cos(t)), si_mul(*th, sin(t)))), ax = si_cross(z, si_v(0, 0, 1)); if (si_len(ax) < 1e-6) return;
+    const double a = w * si_min(acos(si_clamp(z.z, -1, 1)), 25 * MV_DG); const SiQ q = si_qaxis(si_unit(ax), a); *hd = si_qrot(q, *hd); *th = si_qrot(q, *th);
+}
 /* controles -> pose inteira */
 static void mv_solve(const MvRig *r, const SiBone *B, const double *c, const MvHold *h, MvPose *o) {
     memset(o->on, 0, sizeof o->on); for (int i = 0; i < r->nb; i++) o->D[i] = (SiQ){0, 0, 0, 1}; const int *q = r->map, H = q[SH_HIPS]; const double L = r->L, A = r->A; const SiQ pel = mv_euler(c[MV_PELVIS], c[MV_PELVIS + 1], c[MV_PELVIS + 2]), ch = mv_euler(c[MV_CHEST], c[MV_CHEST + 1], c[MV_CHEST + 2]), chest = si_qmul(pel, ch);
@@ -181,7 +187,7 @@ static void mv_solve(const MvRig *r, const SiBone *B, const double *c, const MvH
         }
         const double fix = wt > 0 && ws < wt ? (wt - ws) / wt * wt : 0; for (int it = 0; it < (fix > 0 || bar ? 5 : 1); it++) {      /* a segunda mao: vira, mede onde a palma ficou e volta, ate o cabo cair nela */
         mv_arm(r, o, s, chest, sh, t, c[MV_ELBOW + s], &f, &eb); d = f; th = mv_thumb(s, f, eb, c[MV_PALM + s]);
-        if (!e && arm) { SiV hd2, th2; mv_wield(h, f, eb, mv_dir(c[MV_BLADE], c[MV_BLADE + 1]), &hd2, &th2); const SiQ a = mv_align(r->hd[s], r->th[s], d, th), b = mv_align(r->hd[s], r->th[s], hd2, th2), m = mv_slerp(a, b, si_clamp(c[MV_ARMED], 0, 1)); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); }
+        if (!e && arm) { SiV hd2, th2; mv_wield(h, f, eb, mv_dir(c[MV_BLADE], c[MV_BLADE + 1]), &hd2, &th2); if (h->str == 1) mv_nocked(h, si_clamp(c[MV_DRAW], 0, 1), &hd2, &th2); const SiQ a = mv_align(r->hd[s], r->th[s], d, th), b = mv_align(r->hd[s], r->th[s], hd2, th2), m = mv_slerp(a, b, si_clamp(c[MV_ARMED], 0, 1)); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); }
         if (wt > 0) {
             MvHold k = *h; SiV hd2 = d, th2 = th; if (ws < wt) { if (h->bar) { th2 = si_mul(wd, h->bar); hd2 = mv_orth(f, wd); } else if (h->level && h->second <= 0.05) { th2 = si_qrot(w.q, si_v(0, 0, -1)); hd2 = si_qrot(w.q, si_unit(si_v(s ? 0.62 : -0.62, 0.78, 0))); } else if (h->str == 2 || h->level) { const SiV up = si_qrot(w.q, si_v(0, 0, -1)); hd2 = mv_orth(si_add(f, si_mul(up, 0.4)), wd); th2 = si_mul(si_cross(hd2, up), s ? 1 : -1); th2 = wd; } else mv_wield(&k, f, eb, wd, &hd2, &th2); }      /* besta: a mao de frente segura por baixo */
             SiQ b = mv_align(r->hd[s], r->th[s], hd2, th2); if (ws > 0) { const SiQ g = h->str == 1 ? mv_align(r->hd[s], r->th[s], si_qrot(w.q, si_v(0, 0, 1)), wd) : mv_align(r->hd[s], r->th[s], si_qrot(w.q, si_v(0, 0.8, 0.6)), si_qrot(w.q, si_v(s ? 1 : -1, 0, 0))); b = ws >= wt ? g : mv_slerp(b, g, ws / wt); }
