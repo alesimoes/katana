@@ -22,6 +22,11 @@ static void dr_next(DrProj *p, StB *o) {      /* a proxima acao util */
     else sb_s(o, "next: GameProject(op=\"continue\") builds and plays the game\n");
 }
 static void dr_canon(const DrProj *p, StJ *t, const char *key, unsigned want) { StJ *v = sj_get(t, key); if (v && v->t == SJ_STR) { const StJ *f = dr_find(p, v->s, want, NULL); if (f) sj_set(t, key, sj_str(f->k)); } else if (v && v->t == SJ_ARR && want == DR_M(DR_MISS)) for (StJ *c = v->kid; c; c = c->next) if (c->t == SJ_STR) { const StJ *f = dr_find(p, c->s, want, NULL); if (f) { free(c->s); c->s = sj_dup(f->k); } } }
+/* o que uma missao ja citava pelo nome passa a ter o id do que acabou de nascer */
+static void dr_named(DrProj *p, int type) {
+    const char *const key = type == DR_CHAP ? "chapter" : type == DR_CHAR ? "giver" : NULL; if (!key) return;
+    for (StJ *m = p->t[DR_MISS]->kid; m; m = m->next) { char was[200]; snprintf(was, sizeof was, "%s", sj_s(m, key, "")); if (!*was) continue; dr_canon(p, m, key, DR_M(type)); if (strncmp(was, sj_s(m, key, ""), sizeof was - 1)) dr_savej(dr_def(p, DR_MISS, m->k), m); }
+}
 static int dr_set(DrProj *p, int type, const StJ *a, StB *o) {
     char id[48], er[600] = ""; const char *said = sj_s(a, "id", NULL), *name = sj_s(a, "name", NULL); if (!name) name = sj_s(a, "title", NULL); const StJ *f = said || name ? dr_find(p, said ? said : name, DR_M(type), NULL) : NULL;
     if (f) snprintf(id, sizeof id, "%s", f->k); else dr_slug(said ? said : name ? name : "", id, sizeof id);
@@ -47,7 +52,7 @@ static int dr_set(DrProj *p, int type, const StJ *a, StB *o) {
     if (0) { disk: dr_say(o, "error: cannot write in %s/design\n", p->dir); sj_free(t); return 0; }
     if (!dr_savej(dr_def(p, type, id), t)) goto disk;
     if (type == DR_PLACE && !dr_find(p, sj_s(p->root, "place", ""), DR_M(DR_PLACE), NULL)) { sj_set(p->root, "place", sj_str(id)); dr_savej(dr_path(p, "design/project.json"), p->root); }
-    sj_set(p->t[type], id, t); dr_order(p); dr_say(o, "%s %s %s", fresh ? "created" : "changed", DR_TYPES[type].name, id);
+    sj_set(p->t[type], id, t); if (fresh) dr_named(p, type); dr_order(p); dr_say(o, "%s %s %s", fresh ? "created" : "changed", DR_TYPES[type].name, id);
     if (type == DR_CHAR) dr_say(o, ", role %s", sj_s(t, "role", "")); if (type == DR_PLACE) dr_say(o, ", %s", dr_placekind(t)); if (type == DR_MISS) { dr_say(o, ", chapter %s, %ld step(s)", sj_s(t, "chapter", ""), sj_len(sj_get(t, "steps"))); const StJ *l = sj_get(t, "after"); if (l && l->kid) { sb_s(o, ", after"); for (const StJ *c = l->kid; c; c = c->next) dr_say(o, " %s", c->s); } }
     sb_s(o, "\n");
     if (type <= DR_ITEM && dr_state(p, type, t) == DA_OLD) dr_say(o, "its model was made from another description: GameProject(op=\"make\", only=\"%s\") makes it again\n", id);

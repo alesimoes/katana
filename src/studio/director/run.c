@@ -118,8 +118,9 @@ static int dr_worker(const char *dir) {      /* todas as etapas em ordem; stdout
     g_dr_log = NULL; fflush(stdout); return rc;
 }
 static void dr_story_next(DrProj *p, StB *o) {
+    if (sj_get(p->root, "starter")) sb_s(o, "This is already a whole game, with its mission played to the end. Call no more tools in this answer: a story is only written after the user says which one\n");
     sb_s(o, "next: tell the user the game is ready and how to play: "); dr_open_how(p, o);
-    if (sj_get(p->root, "starter")) sb_s(o, ", and ask what the story is: who is the hero, what does he want, who is in the way. Record the answer with GameThing and GameMission, one call each, then GameProject(op=\"continue\")\n"); else sb_s(o, ", and ask what comes next: a mission, a person, a place, another neighbourhood. Record it, then GameProject(op=\"continue\")\n");
+    if (sj_get(p->root, "starter")) sb_s(o, ", and ask what the story should be: who is the hero, what does he want, who is in the way. When the user answers, record it with GameThing and GameMission, one call each, then GameProject(op=\"continue\")\n"); else sb_s(o, ", and ask what comes next: a mission, a person, a place, another neighbourhood. Record it, then GameProject(op=\"continue\")\n");
 }
 static int dr_locked(const DrProj *p) {      /* ha um trabalho em curso neste projeto? */
 #ifdef _WIN32
