@@ -85,7 +85,7 @@ has "a city that does not exist" "$(./dr new x '{"city":"Xanadu"}' 2>&1)" "did n
 o=$(./dr new bh '{"city":"Belo Horizonte, MG","language":"pt"}' 2>&1); has "big city: asks the neighbourhood" "$o" "Centro, Savassi"; has "asks and stops" "$o" "ask the user now"
 has "asks again while not answered" "$(go)" "Which one?"; has "title from the city" "$(cat bh/design/project.json)" '"title": "Belo Horizonte"'
 o=$(go '{"area":"savassi"}'); has "starts in the background" "$o" "working, step 1 of"; has "progress of the map" "$o" "downloading the map"; end
-has "report" "$o" "project build: ok"; has "person stays a stand-in" "$o" "stand-ins, plain shapes until the model is made: protagonista"; has "asks for the story" "$o" "ask what the story is"
+has "report" "$o" "project build: ok"; has "person stays a stand-in" "$o" "stand-ins, plain shapes until the model is made: protagonista"; has "asks for the story" "$o" "ask what the story should be"
 has "credits go with the game" "$(cat bh/godot/data/credits.txt)" "OpenStreetMap"; has "pictures are offered" "$o" "savassi-1.png"; has "request of the city" "$(cat asked.json)" '"place": "Savassi, Belo Horizonte, MG"'; has "center of the neighbourhood" "$(tr -d ' \n' < asked.json)" "[-19.938,-43.934]"
 has "nothing to do" "$(go)" "nothing to do"; has "city made once" "$(grep -c 'city make' calls)" "1"
 ./dr set bh character '{"name":"Rita"}' >/dev/null 2>&1; ./dr set bh mission '{"title":"Encontro","steps":[{"do":"talk","to":"Rita"},{"do":"go","to":"Praca Sete"}]}' >/dev/null 2>&1
