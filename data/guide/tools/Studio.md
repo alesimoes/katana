@@ -1,6 +1,7 @@
 ---
 for: a small complete game in the browser: maze, arena, caves, platformer, puzzle, played and repaired by itself
 ask: "um joguinho de labirinto com fantasmas"
+words: joguinho labirinto plataforma puzzle arcade maze platformer minigame
 group: games
 ---
 When: a short game with levels, collecting, enemies and a goal, that opens in a browser.

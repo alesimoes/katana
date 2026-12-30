@@ -1,6 +1,8 @@
 ---
 for: a whole game with city, cast, cars, chapters and missions, for Godot, the browser or Unreal, that grows by conversation
 ask: "quero um jogo em Belo Horizonte", "um jogo medieval com missões", "faz esse jogo rodar no navegador"
+words: jogo game
+acts: continua|continue|compila|build+jogo|game
 group: games
 ---
 When: the user wants a game with a story, characters or missions, now or later.

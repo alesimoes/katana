@@ -1,6 +1,7 @@
 ---
 for: movement: a person walks, fights, does capoeira, uses weapons; gaits of animals; a walk through a scene
 ask: "capoeirista com faca, bravo", "anima esse cavalo", "dá para andar por essa casa toda?"
+acts: anima|anime|animar|animate|capoeira|andar|lutar+personagem|homem|mulher|pessoa|cavalo|cachorro|animal|glb|character|horse
 group: people
 ---
 When: a person needs more than idle, walk and run; an animal has a skeleton and no movement; or you must prove that a place can be walked.

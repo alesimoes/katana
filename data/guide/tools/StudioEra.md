@@ -1,6 +1,7 @@
 ---
 for: a medieval place: castle with moat and drawbridge, village, church, tavern, smithy, all furnished
 ask: "um castelo medieval com vila", "uma taverna medieval"
+words: castelo taverna vila aldeia igreja ferraria moinho reino castle tavern village church smithy windmill kingdom
 group: places
 ---
 When: an invented place of the Middle Ages, whole or one building.

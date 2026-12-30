@@ -43,7 +43,11 @@ static void dr_tool(const char *js, const char *end, char *out, size_t cap, cons
     if (type) stt_word(&r, type);
     if (only) { if (*only) stt_word(&r, only); }
     else { const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; if (!e) r.bad = 1; else { stt_file(&r, p, (size_t)(e - p)); snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); } }
-    stt_go(&r, out, cap); free(dir);
+    if (g_rt_on && dr_word("new|continue|build", op)) {      /* na conversa a chamada espera o jogo ficar pronto, com o andamento na tela: devolver a cada minuto fazia o modelo desistir de esperar */
+        if (!getenv("KATANA_PROJECT_WAIT")) setenv("KATANA_PROJECT_WAIT", "7200", 1);
+        stt_live(&r, out, cap, 1);
+    } else stt_go(&r, out, cap);
+    free(dir);
 }
 static void dr_toolset(const char *js, const char *end, char *out, size_t cap, const char *type) {
     char *rm = ct_str(js, end, "remove"), *id = ct_str(js, end, "id"), *nm = ct_str(js, end, "name"), *ti = ct_str(js, end, "title"); const char *w = id && *id ? id : nm && *nm ? nm : ti && *ti ? ti : NULL; const char *a, *b; int drop = rm && !strcmp(rm, "true"); if (!drop && ct_find(js, end, "remove", &a, &b)) drop = b - a >= 4 && !strncmp(a, "true", 4);

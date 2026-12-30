@@ -1,6 +1,9 @@
 ---
 for: an image from words, or changing a picture: concept art, texture, poster
 ask: "desenha uma capa para o jogo", "tira o carro dessa foto"
+words: imagem desenho ilustracao poster logotipo image drawing illustration picture
+acts: desenha|desenhe|draw
+alone: yes
 group: look
 ---
 When: the user wants a flat picture, not a 3D model.

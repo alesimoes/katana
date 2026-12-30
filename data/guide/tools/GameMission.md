@@ -1,6 +1,7 @@
 ---
 for: one mission of a game project: steps, dialogue, who gives it, choices
 ask: "a primeira missão é entregar um pacote para a Maria"
+words: missao mission quest
 group: games
 ---
 When: the user tells something the player does. One call per mission, 3 to 6 steps.

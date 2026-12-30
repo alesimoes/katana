@@ -28,6 +28,21 @@ static void stt_go(StRun *r, char *out, size_t cap) {
     if (r->tmp[0]) unlink(r->tmp);
     free(r->cmd.p);
 }
+/* idem para o que demora: a saida aparece ao vivo (terminal e desktop); heavy: solta a placa do modelo de linguagem enquanto roda */
+static void stt_live(StRun *r, char *out, size_t cap, int heavy) {
+    if (r->bad) snprintf(out, cap, "error: the command could not be prepared (an argument is too long)");
+    else {
+        sb_f(&r->cmd, " 2>&1 </dev/null"); RenderGpu g; if (heavy) render_gpu_release(&g); int rc = 0; g_ui_live = 1; g_live_total = 0; char *o = run_collect(r->cmd.p, 0, 12000, &rc); g_ui_live = 0; if (heavy) render_gpu_restore(&g);
+        if (!o) snprintf(out, cap, "error: the command could not be started");
+        else {      /* o andamento ja foi visto: para o modelo ficam as linhas do resultado */
+            size_t k = 0; out[0] = 0; for (const char *l = o; *l && k + 2 < cap; ) { const size_t m = strcspn(l, "\n"); if (l[0] != '[' && m) k += (size_t)snprintf(out + k, cap - k, "%.*s\n", (int)m, l); l += m + (l[m] == '\n'); }
+            if (rc && k < cap && !strstr(out, "error")) snprintf(out + k, cap - k, "error: it stopped before the end (exit code %d). The same call goes on from there\n", rc);
+        }
+        free(o);
+    }
+    if (r->tmp[0]) unlink(r->tmp);
+    free(r->cmd.p);
+}
 /* valor de key; se faltar, escreve o erro com o exemplo e devolve NULL. Nome que comeca com '-' viraria opcao do comando */
 static char *stt_need(const char *js, const char *end, const char *key, const char *ex, char *out, size_t cap) {
     char *v = ct_str(js, end, key); if (v && v[0] && v[0] != '-') return v;

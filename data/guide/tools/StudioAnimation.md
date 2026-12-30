@@ -1,6 +1,7 @@
 ---
 for: see one animation of a .glb as a picture, or put only idle, walk and run on a person
 ask: "mostra a animação de correr"
+acts: mostra|mostre|show+animacao|animation
 group: people
 ---
 When: check a movement by eye, frame by frame.

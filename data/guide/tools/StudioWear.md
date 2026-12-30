@@ -1,6 +1,8 @@
 ---
 for: any garment, armor, footwear or hat, put on a person
 ask: "tunica medieval marrom com capuz", "armadura de placas no heroi", "bone preto e tenis branco"
+words: armadura roupa tunica vestido camisa camiseta calca jaqueta casaco capuz bone chapeu tenis bota sapato uniforme terno armor armour clothes outfit dress shirt jacket hat boots shoes tunic
+acts: vista|veste|vestir|wear|dress+personagem|homem|mulher|pessoa|ele|ela|him|her|glb
 group: people
 ---
 When: clothes for a person: one piece, several, or a whole set (peasant, noble, knight, monk, wizard, viking, pirate).

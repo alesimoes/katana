@@ -21,7 +21,7 @@ static void dr_ref(DrProj *p, const char *who, const char *key, const StJ *v, un
     if (want & (1u << DR_PLACE) && (dr_isspot(p, v->s, NULL) || dr_mapspot(p, v->s))) return;
     char kinds[100] = ""; size_t n = 0; for (int i = 0; i < DR_NTYPE; i++) if (want >> i & 1) n += (size_t)snprintf(kinds + n, sizeof kinds - n, "%s%s", n ? " or " : "", DR_TYPES[i].name);
     if (want & DR_M(DR_PLACE)) for (const StJ *c = p->t[DR_PLACE]->kid; c; c = c->next) if (sj_get(c, "real") || dr_isera(c)) { char f[200]; snprintf(f, sizeof f, "assets/%s/%s.glb", c->k, c->k); if (access(dr_path(p, f), F_OK)) { DR_WARN(p, "%s: \"%s\" is not in the project; it will be looked for among the named points of %s once that place is made", who, v->s, c->k); return; } }
-    DR_ERR(p, "%s: %s is \"%s\", and there is no %s with that name; %s Or create it", who, key, v->s, kinds, dr_ids(p, want, v->s));
+    DR_ERR(p, "%s: %s is \"%s\", and there is no %s with that name; %s Or create it: %s", who, key, v->s, kinds, dr_ids(p, want, v->s), dr_create(want & DR_M(DR_CHAR) ? DR_M(DR_CHAR) : want, v->s));
 }
 
 typedef struct { int n, *ord, *any, *nafter, **after, *nstep; const StJ **m; char *up; } DrStory;      /* up[i * n + j]: j vem sempre antes de i */
@@ -121,7 +121,7 @@ static void dr_check(DrProj *p) {
     DrStory s; const int flat = dr_story(p, &s); if (!s.n) DR_WARN(p, "there is no mission yet: GameMission(title=\"...\", steps=[%s])", DR_STEPS[DS_GO].help);
     for (int i = 0; i < s.n; i++) {
         const StJ *m = s.m[i]; snprintf(w, sizeof w, "mission %s", m->k); dr_ref(p, w, "giver", sj_get(m, "giver"), DR_M(DR_CHAR)); dr_ref(p, w, "place", sj_get(m, "place"), DR_M(DR_PLACE)); dr_ref(p, w, "at", sj_get(m, "at"), DR_M(DR_PLACE) | DR_M(DR_CHAR) | DR_M(DR_CAR) | DR_M(DR_ITEM)); dr_lines_ok(p, w, sj_get(m, "say"));
-        const char *ch = sj_s(m, "chapter", ""); const int ci = dr_index(p->t[DR_CHAP], ch); if (ci < 0) DR_ERR(p, "mission %s: chapter \"%s\" does not exist; %s", m->k, ch, dr_ids(p, DR_M(DR_CHAP), ch));
+        const char *ch = sj_s(m, "chapter", ""); const int ci = dr_index(p->t[DR_CHAP], ch); if (ci < 0) DR_ERR(p, "mission %s: chapter \"%s\" does not exist; %s Or create it: %s", m->k, ch, dr_ids(p, DR_M(DR_CHAP), ch), dr_create(DR_M(DR_CHAP), ch));
         for (const StJ *q = sj_get(m, "after") ? sj_get(m, "after")->kid : NULL; q; q = q->next) { dr_ref(p, w, "after", q, DR_M(DR_MISS)); const StJ *f = dr_find(p, q->s, DR_M(DR_MISS), NULL); const int fi = f ? dr_index(p->t[DR_CHAP], sj_s(f, "chapter", "")) : -1; if (fi > ci && ci >= 0) DR_ERR(p, "mission %s is in chapter %s and waits for %s, which only happens later, in chapter %s. Move one of them or change `after`", m->k, ch, f->k, sj_s(f, "chapter", "")); }
         for (const StJ *q = sj_get(m, "gives") ? sj_get(m, "gives")->kid : NULL; q; q = q->next) dr_ref(p, w, "gives", q, DR_M(DR_ITEM));
         const StJ *giver = dr_find(p, sj_s(m, "giver", ""), DR_M(DR_CHAR), NULL); if (giver && giver == pl) DR_ERR(p, "mission %s: the giver is the player. Leave giver out: the mission then starts by itself", m->k);

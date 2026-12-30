@@ -1,6 +1,7 @@
 ---
 for: import a finished model with every triangle, texture and bone kept, plus lighter copies; or only check a file
 ask: "importa esse personagem", "confere se esse glb está bom"
+acts: importa|importe|confere|confira|import|check+glb|gltf|obj|fbx
 group: objects
 ---
 When: the file is good and must stay as it is, or you want its list of defects.

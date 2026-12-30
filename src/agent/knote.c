@@ -100,6 +100,7 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_CTX_MODULES "Changed by the user since your last answer: %s. The tool list above is already the new one.\n"
 #define KNF_CTX_TODO "Todo list from an earlier request: %d step(s) still open.\n"
 #define KNF_CTX_FACTS "%s\n"
+#define KNF_CTX_TOOLS "More of your functions, for this request: %s. They are functions like Bash and Read, not shell programs: call them in the same <tool_call> format.\n<tools>\n%s</tools>"
 #define KNF_CTX_IMAGES "Images of this conversation you have not seen yet (made outside your calls, newest first; Render with from=\"N\" starts from one):\n%s"
 #define KNF_IMAGES_CAPSULE "\n\n[katana: images made in this conversation, newest first; Render with from=\"N\" (or \"last\") starts from one]\n"
 #define KNF_RESUME_CAPSULE "\n\n[katana: state of the work, kept by the engine; where it differs from the summary above, this is right]\n"

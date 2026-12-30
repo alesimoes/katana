@@ -128,7 +128,12 @@ static int dr_continue(DrProj *p, StB *o) {
 #endif
     }
 #ifndef _WIN32
-    const char *w = getenv("KATANA_PROJECT_WAIT"); const double lim = w ? atof(w) : 90; for (double t = 0; t < lim && dr_locked(p); t += .2) usleep(200000);
+    const char *w = getenv("KATANA_PROJECT_WAIT"); const double lim = w ? atof(w) : 90; char was[300] = "";
+    for (double t = 0; t < lim && dr_locked(p); t += .2) {
+        usleep(200000); if (lim <= 90 || fmod(t, 5) >= .2) continue;      /* espera longa: cada passo novo aparece na tela */
+        char *l = stu_slurp(lg, NULL), now[300] = ""; for (const char *q = l; q && *q; ) { const size_t n = strcspn(q, "\n"); if (!strncmp(q, "step ", 5)) snprintf(now, sizeof now, "%.*s", (int)n, q); q += n; if (*q) q++; } free(l);
+        if (now[0] && strcmp(now, was)) { printf("[%s]\n", now); fflush(stdout); snprintf(was, sizeof was, "%s", now); }
+    }
 #endif
     if (dr_locked(p)) {
         char *l = stu_slurp(lg, NULL), head[900] = "starting", last[300] = ""; for (char *q = l; q && *q; ) { const int n = (int)strcspn(q, "\n"); if (!strncmp(q, "step ", 5)) { snprintf(head, sizeof head, "%.*s", n, q); last[0] = 0; } else if (n) snprintf(last, sizeof last, "%.*s", n, q); q += n; if (*q) q++; } free(l);

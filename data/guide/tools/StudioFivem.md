@@ -1,6 +1,7 @@
 ---
 for: a finished .glb becomes a FiveM (GTA V) resource; check or open a resource
 ask: "exporta para o FiveM", "confere esse resource"
+acts: exporta|exporte|exportar|export|instala|instale|install|confere|confira|check+fivem|gta|resource
 group: export
 ---
 When: the model exists. If you are about to make it, use `fivem` true in StudioMake, StudioVehicle, StudioWorld, StudioCharacter or StudioFinish instead: that also installs it.

@@ -123,7 +123,49 @@ static int gd_topic(int i, GdHas has, ModTopic *t) {      /* receitas e depois f
     GdBook *b = gd_open(); int ok = 0; for (int r = 1; r >= 0 && !ok; r--) for (int k = 0; k < b->n && !ok; k++) if (b->p[k].recipe == r && gd_on(&b->p[k], has) && i-- == 0) { snprintf(t->name, sizeof t->name, "%s", b->p[k].id); snprintf(t->title, sizeof t->title, "%s", b->p[k].title); snprintf(t->about, sizeof t->about, "%s", b->p[k].about); t->recipe = r; ok = 1; }
     gd_close(b); return ok;
 }
-static const ModGuide GD_GUIDE = {gd_text, gd_topic};
+/* ---- as ferramentas que um pedido pede (ModGuide.pick; docs/studio/guide.md) ----
+ * words: nomes de coisas; valem quando o pedido manda fazer algo e o primeiro deles vem logo depois do verbo. acts: grupos de palavras que juntas
+ * dizem a acao (+ = e tambem, | = ou), para trabalhar com o que ja existe; so valem se nenhum nome valeu. alone: a pagina so vale sozinha.
+ * Pedido de programa, texto ou pagina: nenhuma. */
+static int gd_word(const char *w, const char *x, size_t n) { return !strncmp(w, x, n) && (!w[n] || !strcmp(w + n, "s") || !strcmp(w + n, "es")); }
+static int gd_first(char *const *t, int nt, const char *list, size_t len, char sep) {      /* a posicao da primeira palavra do pedido que esta na lista, ou -1 */
+    for (int i = 0; i < nt; i++) for (size_t p = 0; p < len; ) { p += strspn(list + p, " "); size_t n = 0; while (p + n < len && list[p + n] != sep) n++; if (n && gd_word(t[i], list + p, n)) return i; p += n + 1; }
+    return -1;
+}
+static int gd_act(char *const *t, int nt, const char *acts) {
+    for (const char *a = acts; *a; ) {
+        a += strspn(a, ", "); const size_t n = strcspn(a, ","); int all = n > 0;
+        for (size_t p = 0; all && p < n; ) { size_t k = 0; while (p + k < n && a[p + k] != '+') k++; all = gd_first(t, nt, a + p, k, '|') >= 0; p += k + 1; }
+        if (all) return 1;
+        a += n;
+    }
+    return 0;
+}
+/* o texto cita a ferramenta como chamada: Nome( */
+static int gd_called(const char *text, const char *name) { char q[60]; snprintf(q, sizeof q, "%s(", name); for (const char *p = text; (p = strstr(p, q)); p++) if (p == text || !isalnum((unsigned char)p[-1])) return 1; return 0; }
+static int gd_pick(const char *req, const char *facts, ModPick *v, int max) {
+    static const char MAKE[] = "crie cria criar crio gere gera gerar faca faz fazer faco monte monta montar quero queria preciso modele modela modelar construa construir desenhe desenha desenhar make create generate build model want need draw";
+    static const char CODE[] = "classe class funcao function script codigo code programa program site pagina page app aplicativo tabela api json html css sql python javascript banco database teste test commit texto text resumo summary lista list relatorio report documento document email plano plan readme";
+    if (!req || !*req || strlen(req) > 1200) return 0;
+    char *f = malloc(strlen(req) + 1), *t[400], *sv = NULL; int nt = 0, n = 0; if (!f) die("sem memoria"); sh_fold(req, f, "");
+    for (char *w = strtok_r(f, " ", &sv); w && nt < 400; w = strtok_r(NULL, " ", &sv)) t[nt++] = w;
+    const int code = !nt || gd_first(t, nt, CODE, sizeof CODE - 1, ' ') >= 0;
+    GdBook *b = gd_open(); const int mk = code ? -1 : gd_first(t, nt, MAKE, sizeof MAKE - 1, ' '); int at[GD_MAX], first = 9999; char h[900];
+    for (int i = 0; i < b->n; i++) { at[i] = 9999; if (b->p[i].recipe || !gd_on(&b->p[i], gd_table)) continue; gd_head(b->p[i].text, "words", h, sizeof h); const int k = mk < 0 ? -1 : gd_first(t, nt, h, strlen(h), ' '); if (k >= 0) { at[i] = k; if (k < first) first = k; } }
+    if (code) for (int i = 0; i < b->n; i++) at[i] = 9999;
+    else if (first == 9999 || (first > mk && first - mk > 7)) for (int i = 0; i < b->n; i++) { at[i] = 9999; if (b->p[i].recipe || !gd_on(&b->p[i], gd_table)) continue; gd_head(b->p[i].text, "acts", h, sizeof h); if (h[0] && gd_act(t, nt, h)) at[i] = 0; }
+    if (*facts) for (int i = 0; i < b->n; i++) if (!b->p[i].recipe && gd_on(&b->p[i], gd_table) && gd_called(facts, b->p[i].id)) at[i] = -1;      /* um modulo reconheceu o pedido: a ferramenta dele vem primeiro */
+    while (n < max) {
+        int k = -1; for (int i = 0; i < b->n; i++) if (at[i] < 9999 && (k < 0 || at[i] < at[k])) k = i;
+        if (k < 0) break;
+        at[k] = 9999; gd_head(b->p[k].text, "alone", h, sizeof h); if (h[0] && n) continue;
+        snprintf(v[n].name, sizeof v[n].name, "%s", b->p[k].id); v[n].ex[0] = 0; char q[60]; snprintf(q, sizeof q, "> %s ", b->p[k].id); const char *x = strstr(b->p[k].body, q);
+        if (x) { x += strlen(q); const size_t l = strcspn(x, "\n"); if (l < sizeof v[n].ex) snprintf(v[n].ex, sizeof v[n].ex, "%.*s", (int)l, x); }
+        n++; if (h[0]) break;
+    }
+    gd_close(b); free(f); return n;
+}
+static const ModGuide GD_GUIDE = {gd_text, gd_topic, gd_pick};
 
 /* ---- a skill do modelo local: o indice curto, ou o topico que vem em args ---- */
 static char *gd_skill(const char *args) {

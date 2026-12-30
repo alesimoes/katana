@@ -6,6 +6,7 @@ One source teaches any agent (Claude, ChatGPT, Grok, the local model, a person) 
 |---|---|
 | MCP server (`katana mcp serve`, [mcp.md](mcp.md)) | the `instructions` (`about.md`); resources `katana://guide` and `katana://guide/<topic>`; one prompt per recipe, with the argument `request`; the tool `StudioGuide(topic)`, for clients that only read tools |
 | Local model | the skill `studio-guide`: a short index, and one topic at a time with `args`. Nothing is added to the system prompt |
+| Local model, by itself | the tool that a request needs is declared with that request (below, Which tool a request needs) |
 | Terminal | `katana studio guide [topic]`; `all` prints everything; `--write [FOLDER]` also puts it in `FOLDER/AGENTS.md`, inside a marked block, and leaves the rest of that file alone |
 
 A topic is a recipe (`object`, `car`, `person`, `city`, `medieval`, `game`, `fivem`, `engines`), the name of a tool, or the request in words, which is answered with the nearest topics.
@@ -27,6 +28,8 @@ A tool registered in a module needs `data/guide/tools/<Tool>.md`; nothing else h
 ---
 for: what it makes, in one line (goes to the index)
 ask: "requests as users write them, in Portuguese"
+words: nouns that name the thing, in Portuguese and English, without accents (optional)
+acts: exporta|export+fivem|gta (optional)
 group: one of the groups of index.md
 ---
 When: ...
@@ -44,6 +47,16 @@ Limit: ...
 - `>> ` marks a call that takes seconds: the test runs it. It may use files that other `>>` calls write.
 - A line that names a tool that is off, or that does not exist for that reader (the task tools outside MCP), is left out with its calls. A numbered step goes whole and the others are renumbered. So name one optional tool per line. A recipe disappears when a tool of its `needs` is off.
 - A line that begins with `[mcp]`, `[agent]` or `[shell]` (or `[mcp|shell]`) is only for that reader.
+
+## Which tool a request needs
+
+The local model only treats as a function what is declared to it, and the system prompt declares the main tools only. So the program reads the request and puts a short declaration of the right tool, one or two at most, at the end of the message of the user (`src/agent/reqtools.c`), once per conversation. Two keys of the page header decide:
+
+- `words`: names of things (`carro picape pickup`). They count when the request has a verb of making and the first of them comes soon after it. The one said first is the main tool.
+- `acts`: words that together say an action on something that exists. `+` joins groups that must all appear, `|` separates alternatives, a comma starts another combination. They count only when no `words` did.
+- `alone: yes`: the page is never the second tool, and nothing comes after it.
+
+A plural in s or es matches too. A request about code, a page or a text picks nothing. `tools/heavy.sh bash tools/tooltest/studio_pick.sh ./katana` checks a list of requests, without a model; add a line there for a new tool.
 
 Write what the tool does today, with its real times and limits, not what is planned.
 

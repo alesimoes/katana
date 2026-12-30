@@ -1,6 +1,7 @@
 ---
 for: a material on a model: wood, leather, steel, brick, denim, cobblestone...
 ask: "deixa essa cadeira de couro marrom"
+acts: material|textura|couro|madeira|metal|texture|leather|wood+glb|modelo|objeto
 group: surfaces
 ---
 When: a model needs another surface, or you need a sample of a material.

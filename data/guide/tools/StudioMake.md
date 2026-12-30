@@ -1,6 +1,8 @@
 ---
 for: any object from one sentence or one photo: bat, sword, chair, helmet, crate, food, toy
 ask: "faça um taco de beisebol e exporte para o FiveM", "uma cadeira vermelha de madeira", "transforme esta foto em 3D"
+words: taco espada katana faca machado lanca escudo arco besta cajado caixa caixote barril tambor cadeira mesa sofa cama armario porta capacete garrafa caneca copo arvore arma pistola rifle brinquedo objeto prop movel estatua caminhao onibus moto barco bat sword knife axe spear shield bow crossbow crate barrel drum chair table helmet bottle mug tree weapon toy object truck bus boat
+acts: foto|imagem|photo|image+3d|glb
 group: objects
 ---
 When: one object, prop, weapon or piece of furniture, from words or from a photo.

@@ -1,6 +1,7 @@
 ---
 for: other hair for a character that exists
 ask: "troca o cabelo dela para cacheado longo"
+acts: troca|troque|muda|mude|change+cabelo|hair
 group: people
 ---
 When: the user wants other hair on a finished person.

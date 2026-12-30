@@ -56,6 +56,13 @@ static const char *dr_ids(const DrProj *p, unsigned want, const char *near_) {  
     return n ? o : "there is none yet";
 }
 
+static const char *dr_create(unsigned want, const char *name) {      /* a chamada que cria o que falta */
+    static char o[200]; int t = 0; while (t < DR_NTYPE - 1 && !(want >> t & 1)) t++;
+    if (t == DR_MISS) snprintf(o, sizeof o, "GameMission(title=\"%.60s\", steps=[...])", name); else if (t == DR_CHAP) snprintf(o, sizeof o, "GameChapter(title=\"%.60s\")", name);
+    else snprintf(o, sizeof o, "GameThing(type=\"%s\", name=\"%.60s\")", DR_TYPES[t].name, name);
+    return o;
+}
+
 /* ---- ler e gravar ---- */
 static const char *dr_path(const DrProj *p, const char *f) { return stu_path(p->dir, f); }
 static const char *dr_def(const DrProj *p, int type, const char *id) { char f[200]; snprintf(f, sizeof f, "design/%s/%s.json", DR_TYPES[type].dir, id); return dr_path(p, f); }

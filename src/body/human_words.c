@@ -69,11 +69,18 @@ static size_t hw_says(const char *text, const char *words) {      /* 0, ou o tam
     }
     return best;
 }
+/* "a full suit of medieval plate armor" e a armadura, nao o terno: "suit of" sai do texto quando a armadura vem ate 4 palavras depois */
+static void hw_suit(char *t) {
+    for (char *p = t; *p; p++) {
+        const int n = (p == t || !isalnum((unsigned char)p[-1])) ? !strncasecmp(p, "suit of ", 8) ? 8 : !strncasecmp(p, "suits of ", 9) ? 9 : 0 : 0; if (!n) continue;
+        const char *q = p + n; for (int k = 0; k < 5 && *q; k++) { size_t w = 0; while (isalnum((unsigned char)q[w]) || q[w] == '-') w++; if ((w == 5 && !strncasecmp(q, "armor", 5)) || (w == 6 && !strncasecmp(q, "armour", 6)) || (w == 4 && !strncasecmp(q, "mail", 4))) { memset(p, ' ', (size_t)n); break; } if (!w || q[w] != ' ') break; q += w + 1; }
+    }
+}
 /* tira os acentos do portugues (UTF-8, bloco Latin-1) */
 static void hw_plain(const char *s, char *o, size_t cap) {
     static const char T[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty"; size_t k = 0;
     for (; *s && k + 1 < cap; s++) if ((unsigned char)*s == 0xC3 && s[1]) { s++; o[k++] = T[(unsigned char)*s & 63]; } else o[k++] = *s;
-    o[k] = 0;
+    o[k] = 0; hw_suit(o);
 }
 /* cor da roupa: a palavra inglesa vem antes da peca ("dark red shirt"), a portuguesa depois ("camisa vermelha") */
 static void hw_dye(HwAsk *q, const char *t, int said) {

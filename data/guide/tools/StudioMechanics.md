@@ -1,6 +1,7 @@
 ---
 for: ready rules: inventory, quests, shops, skills, enemy AI, proved levels, balance; or a started web or Godot project
 ask: "começa um RPG de caverna no Godot", "gera três fases que dá para terminar"
+acts: inventario|inventory|loot|balanceamento|rpg+jogo|game|godot
 group: games
 ---
 When: the user has or wants a game of his own code and needs its rules, levels or numbers.

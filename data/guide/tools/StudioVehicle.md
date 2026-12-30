@@ -1,6 +1,7 @@
 ---
 for: a car or pickup from one sentence, with doors, cabin, engine, lamps
 ask: "carro preto com chamas no FiveM", "picape vermelha fosca com faixas brancas"
+words: carro picape caminhonete sedan hatch viatura veiculo car pickup vehicle
 group: cars
 ---
 When: any car or pickup from words.

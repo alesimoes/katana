@@ -1,6 +1,7 @@
 ---
 for: add or change one place, character, vehicle or item of a game project
 ask: "a Maria é dona da padaria e tem 60 anos"
+acts: adiciona|adicione|coloca|coloque|add|muda|mude|change+jogo|game
 group: games
 ---
 When: the user names a person, car, place or object of the game.
