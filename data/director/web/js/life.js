@@ -101,15 +101,16 @@ export class Life {
 		if (on && this.can("block") && !this.ranged) { if (this.start(this.held && this.held.block || this.style.block, "block")) this.said("block"); }
 		else if (!on && this.state === "block") this.state = "free";
 	}
-	dodge(dir) {      // dir no mundo; parado, esquiva para tras. Correndo, rola
+	dodge(dir, side = 0) {      // dir no mundo; parado, esquiva para tras. Correndo, rola. side: rola de lado, -1 esquerda, 1 direita, sem deixar de olhar para a frente
 		const S = this.R.stamina, b = this.body, moving = len(dir) > 0.1, l = this.local(dir), capoeira = !this.held && this.style.name === "capoeira";
 		if (!this.can("dodge") || this.stamina < S.dodge_least || !b.onFloor) return false;
 		let clip = "dodge_back";
-		if (moving && (Math.hypot(b.vel[0], b.vel[2]) > this.R.dodge.roll_speed || l[2] < -0.6 || this.held && l[2] < 0)) { b.yaw = yawOf(dir); clip = "roll"; }
+		if (side && moving && this.clips.roll_left) { b.yaw = yawOf(cross(UP, mul(dir, side))); clip = side < 0 ? "roll_left" : "roll_right"; }
+		else if (moving && (Math.hypot(b.vel[0], b.vel[2]) > this.R.dodge.roll_speed || l[2] < -0.6 || this.held && l[2] < 0)) { b.yaw = yawOf(dir); clip = "roll"; }
 		else if (moving && Math.abs(l[0]) > 0.5) clip = capoeira ? this.arena.dice.pick(this.style.dodge) : l[0] < 0 ? "dodge_left" : "dodge_right";
 		else if (capoeira) clip = this.arena.dice.pick(this.style.dodge);
 		if (!this.clips[clip]) return false;
-		this.stamina -= clip === "roll" ? S.roll : S.dodge; this.rest = S.dodge_rest; this.crouched = false; this.said("dodge");
+		this.stamina -= clip.startsWith("roll") ? S.roll : S.dodge; this.rest = S.dodge_rest; this.crouched = false; this.said("dodge");
 		return this.start(clip, "act");
 	}
 	crouch(on) { this.crouched = on && !!this.clips.crouch && this.can("crouch"); }
@@ -153,7 +154,7 @@ export class Life {
 			return amount * (1 - keep);
 		}
 		this.body.pushed = mad(this.body.pushed, from, push);
-		if ((effect === "knockdown" || effect === "trip") && this.clips.knockdown) { this.said("down"); if (facing) this.body.yaw = Math.atan2(from[0], from[2]); this.start("knockdown", "down", "get_up"); return amount; }
+		if ((effect === "knockdown" || effect === "trip") && this.clips.knockdown) { this.said("down"); if (facing) this.body.yaw = Math.atan2(from[0], from[2]); this.topple(from, facing, effect); return amount; }
 		if (effect === "slow") this.slow = this.R.slow.time;
 		if (effect === "launch") this.body.vel[1] = this.R.launch;
 		if (!(this.state === "act" && c.hit && amount < this.R.hit.light && this.t < c.hit.at[0])) this.stun({ low: "hit_leg", mid: "hit_body" }[hit.level] || "hit_head", hit.stun === undefined ? 0.3 : hit.stun);      // golpe leve nao corta um golpe que ja vem
@@ -166,12 +167,31 @@ export class Life {
 	}
 	die() { if (this.state === "dead") return; if (this.state === "down") this.state = "dead"; else this.start("die", "dead"); }
 
+	// de que jeito cai: de costas se o golpe veio de frente, de cara se veio de tras, de lado se veio de lado ou levou os pes
+	topple(from, facing, effect) {
+		const l = this.local(from);
+		let clip = "knockdown";
+		if (facing && effect === "trip" || !facing && Math.abs(l[0]) > Math.abs(l[2])) clip = (Math.abs(l[0]) > 0.1 ? l[0] < 0 : this.arena.dice.pick([true, false])) ? "fall_left" : "fall_right";
+		else if (!facing) clip = "fall_front";
+		this.drop(this.clips[clip] ? clip : "knockdown");
+	}
+	drop(clip) { this.start(clip, "down", { fall_front: "get_up_front", fall_left: "get_up_left", fall_right: "get_up_right" }[clip] || "get_up"); }      // vai ao chao e depois levanta do jeito que caiu
+	landed(fell) {      // chegou ao chao depois de cair: tropeca, rola para gastar a queda, ou cai de cara
+		const F = this.R.fall, b = this.body, going = Math.hypot(b.vel[0], b.vel[2]) > 1;
+		if (this.state !== "free" || fell < F.stumble || !this.clips.fall_roll) return;
+		this.crouched = false;
+		if (fell >= F.hard || fell >= F.roll && !going) { this.said("down"); this.drop("fall_front"); }
+		else if (fell >= F.roll) this.start("fall_roll", "act");
+		else if (going) this.start("stumble", "act");
+	}
+
 	// ---- cada passo da fisica ---- dir, speed: o que quem manda pediu. Devolve [dir, speed, giro livre] que o corpo deve fazer
 	tick(dir, speed, dt) {
 		const b = this.body;
 		this.clock += dt; this.rest -= dt; this.slow -= dt;
 		if (this.rest <= 0) this.stamina = Math.min(this.R.stamina.full, this.stamina + this.R.stamina.back * dt);
-		this.air = b.onFloor ? 0 : this.air + dt;
+		if (b.onFloor) { if (this.air > 0.3) this.landed(Math.min(this.top - b.pos[1], 0.5 * this.R.move.gravity * this.air * this.air + 1.1)); this.air = 0; this.top = b.pos[1]; }
+		else { this.air += dt; this.top = Math.max(this.top === undefined ? b.pos[1] : this.top, b.pos[1]); }
 		if (this.state !== "free") {
 			let before = this.t;
 			const c = this.clips[this.act];
@@ -223,7 +243,7 @@ export class Life {
 			else if (this.act === h.aim) this.start(h.hold, "aim");
 			return;
 		}
-		if (after === "get_up") { if (this.start("get_up", "act")) this.said("up"); else this.state = "free"; return; }
+		if (after.startsWith("get_up")) { if (this.start(after, "act")) this.said("up"); else this.state = "free"; return; }
 		this.state = "free";
 		if (after.startsWith("equip:")) { this.held = null; if (after !== "equip:") this.equip(after.slice(6)); }
 	}
@@ -310,7 +330,7 @@ export class Life {
 			if (r < 0.45 && this.dodge(d.pick([x, mul(x, -1), axisZ(b.yaw)]))) return still;
 		} else if (o && o.state !== "act") this.plan = "";
 		if (this.stamina < 25) return [mul(ahead, -1), 1.2];
-		if (gap > far) return [ahead, Math.min(speed, 2.2)];
+		if (gap > far) return [ahead, Math.min(speed, 1.9)];
 		if (this.brain <= 0 && this.crowd()) this.brain = 0.3;      // um de cada vez: os outros cercam
 		if (this.brain <= 0) { this.brain = d.range(0.7, 1.5); if (this.attack(d.next() < 0.25, who)) { this.struck = this.clock; if (d.next() < 0.55) this.again(); } return still; }
 		return [mul(cross(ahead, UP), Math.floor(this.clock * 0.4) % 2 === 0 ? 1 : -1), 0.8];

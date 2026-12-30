@@ -26,6 +26,9 @@ var card_title := Label.new()
 var card_text := Label.new()
 var sheet := ColorRect.new()
 var sheet_box := VBoxContainer.new()
+var tip := PanelContainer.new()      # como usar a arma, na primeira vez
+var tip_text := Label.new()
+var tip_left := 0.0
 var card_tween: Tween
 var note_tween: Tween
 var small := Chart.new()      # o mapa do canto
@@ -67,8 +70,8 @@ func _ready() -> void:
 		life.add_theme_stylebox_override(k, bar)
 	_place(_label(source, 13, Color(1, 1, 1, 0.7)), Control.PRESET_BOTTOM_RIGHT, Rect2(-330, -28, 320, 22))
 	source.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(small, Control.PRESET_BOTTOM_LEFT, Rect2(32, -264, 200, 200))
-	_place(life, Control.PRESET_BOTTOM_LEFT, Rect2(32, -50, 200, 12))
+	_place(small, Control.PRESET_BOTTOM_LEFT, Rect2(32, -300, 236, 236))
+	_place(life, Control.PRESET_BOTTOM_LEFT, Rect2(32, -44, 236, 12))
 	_place(_label(hint, 24), Control.PRESET_CENTER_BOTTOM, Rect2(-400, -110, 800, 36))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(_label(note, 30), Control.PRESET_CENTER_TOP, Rect2(-600, 130, 1200, 90))
@@ -91,6 +94,11 @@ func _ready() -> void:
 	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(options)
 	talk.visible = false
+	tip.add_theme_stylebox_override("panel", skin)
+	tip.add_child(_label(tip_text, 22))
+	tip_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_place(tip, Control.PRESET_CENTER_BOTTOM, Rect2(-430, -290, 860, 130))
+	tip.visible = false
 	_place(large, Control.PRESET_CENTER, Rect2(-390, -390, 780, 780))
 	large.whole = true
 	large.visible = false
@@ -147,8 +155,26 @@ func open_menu(title: String, about: String, entries: Array) -> void:
 		if first:
 			b.grab_focus.call_deferred()
 		first = false
-	var keys := _label(Label.new(), 18, Color(0.65, 0.65, 0.65))
-	keys.text = Words.say("keys")
+	var about_keys := _label(Label.new(), 24, Color(1, 0.86, 0.45))
+	about_keys.text = Words.say("commands")
+	about_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sheet_box.add_child(about_keys)
+	var keys := GridContainer.new()      # duas colunas de tecla e acao
+	keys.columns = 4
+	keys.add_theme_constant_override("h_separation", 16)
+	keys.add_theme_constant_override("v_separation", 5)
+	keys.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var rows := Words.say("keys").split("\n")
+	var half := ceili(rows.size() / 2.0)
+	for i in half * 2:
+		var at := i / 2 + (i % 2) * half
+		var pair := rows[at].split("|") if at < rows.size() else PackedStringArray(["", ""])
+		for k in 2:
+			var cell := _label(Label.new(), 18, Color.WHITE if k == 0 else Color(0.72, 0.72, 0.72))
+			cell.text = pair[k]
+			cell.custom_minimum_size.x = 210 if k == 0 else 330
+			cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if k == 0 else HORIZONTAL_ALIGNMENT_LEFT
+			keys.add_child(cell)
 	sheet_box.add_child(keys)
 	if credits != "":
 		var roll := ScrollContainer.new()
@@ -208,6 +234,21 @@ func show_note(text: String, seconds := 4.0) -> void:
 	note_tween = create_tween()
 	note_tween.tween_interval(seconds)
 	note_tween.tween_property(note, "modulate:a", 0.0, 0.8)
+
+
+func show_tip(text: String, seconds := 16.0) -> void:
+	tip_text.text = text
+	tip_left = seconds
+
+
+func hide_tip() -> void:
+	tip_left = 0.0
+
+
+func _process(delta: float) -> void:      # nao tapa uma fala, o menu nem o mapa, e o tempo dela so corre a vista
+	tip.visible = tip_left > 0.0 and not (talk.visible or sheet.visible or large.visible or card.visible)
+	if tip.visible:
+		tip_left -= delta
 
 
 func show_card(title: String, text: String) -> void:

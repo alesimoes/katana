@@ -40,6 +40,7 @@ var loaded := false
 var shown_ammo := false
 var then := ""              # o que fazer quando o movimento acabar
 var air := 0.0
+var top := 0.0      # o ponto mais alto desde que saiu do chao
 var clock := 0.0
 var brain := 0.0            # inimigo: tempo ate decidir de novo
 var plan := ""
@@ -353,13 +354,17 @@ func block(on: bool) -> void:
 		state = "free"
 
 
-func dodge(dir: Vector3) -> bool:      # dir no mundo; parado, esquiva para tras. Correndo, rola
+func dodge(dir: Vector3, side := 0.0) -> bool:      # dir no mundo; parado, esquiva para tras. Correndo, rola. side: rola de lado, -1 esquerda, 1 direita, sem deixar de olhar para a frente
 	if not (state in ["free", "block"]) or stamina < R.stamina.dodge_least or not body.is_on_floor():
 		return false
 	var clip := "dodge_back"
 	var local := body.global_basis.inverse() * dir
 	var fast: bool = Vector2(body.velocity.x, body.velocity.z).length() > R.dodge.roll_speed
-	if dir.length() > 0.1 and (fast or local.z < -0.6 or not held.is_empty() and local.z < 0.0):
+	if side != 0.0 and dir.length() > 0.1 and clips.has("roll_left"):
+		var ahead := Vector3.UP.cross(dir * side)
+		body.rotation.y = atan2(-ahead.x, -ahead.z)
+		clip = "roll_left" if side < 0.0 else "roll_right"
+	elif dir.length() > 0.1 and (fast or local.z < -0.6 or not held.is_empty() and local.z < 0.0):
 		body.rotation.y = atan2(-dir.x, -dir.z)
 		clip = "roll"
 	elif dir.length() > 0.1 and absf(local.x) > 0.5:
@@ -370,7 +375,7 @@ func dodge(dir: Vector3) -> bool:      # dir no mundo; parado, esquiva para tras
 		clip = style.dodge.pick_random()
 	if not clips.has(clip):
 		return false
-	stamina -= R.stamina.roll if clip == "roll" else R.stamina.dodge
+	stamina -= R.stamina.roll if clip.begins_with("roll") else R.stamina.dodge
 	rest = R.stamina.dodge_rest
 	crouched = false
 	did.emit("dodge")
@@ -473,7 +478,7 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 		did.emit("down")
 		if facing:
 			body.rotation.y = atan2(from.x, from.z)
-		_start("knockdown", "down", "get_up", 0.06)
+		_topple(from, facing, effect)
 		return amount
 	if effect == "slow":
 		slow = R.slow.time
@@ -483,6 +488,36 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 	if not (state == "act" and clips[act].has("hit") and amount < R.hit.light and t < float(clips[act].hit.at[0])):      # golpe leve nao corta um golpe que ja vem
 		_stun(where, float(hit.get("stun", 0.3)))
 	return amount
+
+
+# de que jeito cai: de costas se o golpe veio de frente, de cara se veio de tras, de lado se veio de lado ou levou os pes
+func _topple(from: Vector3, facing: bool, effect: String) -> void:
+	var l := body.global_basis.inverse() * from
+	var clip := "knockdown"
+	if facing and effect == "trip" or not facing and absf(l.x) > absf(l.z):
+		clip = "fall_left" if (l.x < 0.0 if absf(l.x) > 0.1 else randf() < 0.5) else "fall_right"
+	elif not facing:
+		clip = "fall_front"
+	_drop(clip if clips.has(clip) else "knockdown")
+
+
+func _drop(clip: String) -> void:      # vai ao chao e depois levanta do jeito que caiu
+	_start(clip, "down", {"fall_front": "get_up_front", "fall_left": "get_up_left", "fall_right": "get_up_right"}.get(clip, "get_up"), 0.06)
+
+
+# chegou ao chao depois de cair: tropeca, rola para gastar a queda, ou cai de cara
+func _landed(fell: float) -> void:
+	if state != "free" or fell < R.fall.stumble or not clips.has("fall_roll"):
+		return
+	var going := Vector2(body.velocity.x, body.velocity.z).length() > 1.0
+	crouched = false
+	if fell >= R.fall.hard or (fell >= R.fall.roll and not going):
+		did.emit("down")
+		_drop("fall_front")
+	elif fell >= R.fall.roll:
+		_start("fall_roll", "act", "", 0.05)
+	elif going:
+		_start("stumble", "act", "", 0.08)
 
 
 func parried() -> void:
@@ -515,7 +550,14 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 	slow -= delta
 	if rest <= 0.0:
 		stamina = minf(R.stamina.full, stamina + R.stamina.back * delta)
-	air = 0.0 if body.is_on_floor() else air + delta
+	if body.is_on_floor():
+		if air > 0.3:
+			_landed(minf(top - body.global_position.y, 0.5 * R.move.gravity * air * air + 1.1))
+		air = 0.0
+		top = body.global_position.y
+	else:
+		air += delta
+		top = maxf(top, body.global_position.y)
 	var free_turn := true
 	if state != "free":
 		var before := t
@@ -607,8 +649,8 @@ func _done() -> void:
 		elif act == held.aim:
 			_start(held.hold, "aim", "", 0.05)
 		return
-	if after == "get_up":
-		if not _start("get_up", "act", "", 0.15):
+	if after.begins_with("get_up"):
+		if not _start(after, "act", "", 0.15):
 			state = "free"
 		else:
 			did.emit("up")
@@ -808,7 +850,7 @@ func fight(who: Node3D, gap: float, speed: float, delta: float, along: Vector3) 
 	if stamina < 25.0:
 		return [-ahead, 1.2]
 	if gap > far:
-		return [ahead, minf(speed, 2.2)]
+		return [ahead, minf(speed, 1.9)]
 	if brain <= 0.0 and _crowd():      # um de cada vez: os outros cercam
 		brain = 0.3
 	if brain <= 0.0:

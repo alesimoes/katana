@@ -10,11 +10,53 @@ static SiV mv_com(const MvRig *r, const MvPose *o) {
     static const struct { int a, b; double m, k; } S[] = {{SH_HIPS, SH_NECK, 0.497, 0.45}, {SH_HEAD, -1, 0.081, 0}, {SH_LUA, SH_LLA, 0.028, 0.436}, {SH_LLA, SH_LHAND, 0.022, 0.682}, {SH_RUA, SH_RLA, 0.028, 0.436}, {SH_RLA, SH_RHAND, 0.022, 0.682}, {SH_LUL, SH_LLL, 0.1, 0.433}, {SH_LLL, SH_LFOOT, 0.061, 0.606}, {SH_RUL, SH_RLL, 0.1, 0.433}, {SH_RLL, SH_RFOOT, 0.061, 0.606}};
     SiV c = {0, 0, 0}; const int *q = r->map; for (size_t i = 0; i < sizeof S / sizeof *S; i++) { int b = S[i].b < 0 ? -1 : q[S[i].b]; if (S[i].b == SH_NECK && b < 0) b = q[SH_HEAD]; SiV p = o->P[q[S[i].a]]; if (b >= 0) p = si_mix(p, o->P[b], S[i].k); else p = si_add(p, si_qrot(o->D[q[S[i].a]], si_v(0, 0.045 * r->H, 0.01 * r->H))); c = si_add(c, si_mul(p, S[i].m)); } return c;
 }
+/* ---- o que um braco faz ---- no espaco do peito: quanto o cotovelo vai para tras do ombro (abaixado 60 graus; aberto ou erguido 35) e quanto passa disso, quanto
+ * cruza o peito (55), quanto o umero torce em volta de si desde o descanso (100), e quanto gira de um quadro ao outro (1500 graus por segundo) */
+enum { MVQ_BACK, MVQ_CROSS, MVQ_TWIST, MVQ_SNAP, MVQ_N };
+static const double MVQ_LIM[MVQ_N] = {0, 55, 100, 1500};
+static void mv_armuse(SiQ q, SiV rest, double sg, double *x) {
+    const SiV u = si_qrot(q, rest); const double lim = u.y < -0.75 ? 60 : u.y > -0.4 ? 35 : 35 + 25 * (-0.4 - u.y) / 0.35; const SiQ tw = si_qmul(si_qinv(si_qarc(rest, u)), q); double t = 2 * atan2(tw.x * rest.x + tw.y * rest.y + tw.z * rest.z, tw.w); t -= 2 * SI_PI * floor(t / (2 * SI_PI) + 0.5);
+    x[MVQ_BACK] = asin(si_clamp(-u.z, -1, 1)) / MV_DG - lim; x[MVQ_CROSS] = asin(si_clamp(-sg * u.x, -1, 1)) / MV_DG; x[MVQ_TWIST] = fabs(t) / MV_DG;
+}
+typedef struct { double v[MVQ_N], t[MVQ_N]; char side[MVQ_N]; } MvArmCheck;
+static void mv_armcheck(const MvRig *r, const MvClip *c, MvArmCheck *o) {
+    memset(o, 0, sizeof *o); const int top = r->spine[r->ns - 1]; const double dt = c->dur / (c->n - 1);
+    for (int s = 0; s < 2; s++) { SiQ was = {0, 0, 0, 1}; const int a = r->map[s ? SH_RUA : SH_LUA]; const SiV rest = si_unit(si_sub(r->J[r->map[s ? SH_RLA : SH_LLA]], r->J[a]));
+        for (int i = 0; i < c->n; i++) { const SiQ q = si_qnorm(si_qmul(si_qinv(c->f[i].D[top]), c->f[i].D[a])); double x[MVQ_N]; mv_armuse(q, rest, s ? -1 : 1, x); x[MVQ_SNAP] = i ? mv_angle(si_qmul(si_qinv(was), q)) / MV_DG / dt : 0; was = q; for (int k = 0; k < MVQ_N; k++) if (x[k] > o->v[k] || (!i && !s)) { o->v[k] = x[k]; o->t[k] = i * dt; o->side[k] = s ? 'R' : 'L'; } } }
+}
+/* com o ombro e a mao no lugar, o cotovelo ainda pode girar em volta da linha entre os dois. Escolher esse giro quadro a quadro fazia o braco virar de repente e ir para
+ * onde ombro nenhum vai; aqui ele e escolhido para o movimento inteiro: 72 posicoes por quadro, e o caminho mais barato entre passar do limite, girar depressa e
+ * afastar-se de onde a pose pedia */
+#define MV_SW 72
+static void mv_swivel(const MvRig *r, MvClip *o, int s) {
+    const int n = o->n, N = o->loop ? 2 * (n - 1) : n, a = r->map[s ? SH_RUA : SH_LUA], b = r->map[s ? SH_RLA : SH_LLA], h = r->map[s ? SH_RHAND : SH_LHAND], top = r->spine[r->ns - 1]; const double l1 = si_len(si_sub(r->J[b], r->J[a])), l2 = si_len(si_sub(r->J[h], r->J[b])), dt = o->dur / (n - 1), sg = s ? -1 : 1;
+    const SiV r0 = si_sub(r->J[b], r->J[a]), rest = si_unit(r0), Z = {0, 0, -1}; SiQ (*q)[MV_SW] = xalloc((size_t)n, sizeof *q); SiV (*pl)[MV_SW] = xalloc((size_t)n, sizeof *pl); float (*own)[MV_SW] = xalloc((size_t)n, sizeof *own), *cost = xalloc(MV_SW * 2, sizeof *cost); uint8_t (*from)[MV_SW] = xalloc((size_t)N, sizeof *from);
+    for (int i = 0; i < n; i++) {
+        const MvPose *p = &o->f[i]; const SiQ iv = si_qinv(p->D[top]); const SiV t = si_qrot(iv, si_sub(p->tg[s], p->sh[s])), d = si_unit(t), p0 = mv_orth(p->pole[s], d);
+        for (int k = 0; k < MV_SW; k++) { const double an = 2 * SI_PI * k / MV_SW, off = (k > MV_SW / 2 ? MV_SW - k : k) * 360.0 / MV_SW; const SiV po = si_qrot(si_qaxis(d, an), p0); SiV e; const SiV u = si_unit(mv_ik(si_v(0, 0, 0), t, l1, l2, po, 0.97, &e)); q[i][k] = mv_align(r0, Z, u, mv_bendside(u, d, po)); pl[i][k] = po; double x[MVQ_N]; mv_armuse(q[i][k], rest, sg, x);
+            double w = off * off / 4900.0; for (int e2 = 0; e2 < MVQ_SNAP; e2++) { const double z = si_max(0, x[e2] - MVQ_LIM[e2] + 6) / 12.0; w += 3 * z * z; } own[i][k] = (float)w; } }
+    float *c0 = cost, *c1 = cost + MV_SW; for (int k = 0; k < MV_SW; k++) c0[k] = own[0][k];
+    for (int i = 1; i < N; i++) { const int f = o->loop ? i % (n - 1) : i, g = o->loop ? (i - 1) % (n - 1) : i - 1; for (int k = 0; k < MV_SW; k++) { double best = 1e30; int at = 0; for (int j = 0; j < MV_SW; j++) { const SiQ x = q[g][j], y = q[f][k]; const double dq = si_min(1, fabs(x.x * y.x + x.y * y.y + x.z * y.z + x.w * y.w)), v = 2 * sqrt(2 * (1 - dq)) / MV_DG / dt / 700, w = c0[j] + v * v * 0.5 + (v > 1.7 ? 60.0 * (v - 1.7) * (v - 1.7) : 0); if (w < best) { best = w; at = j; } } c1[k] = (float)(best + own[f][k]); from[i][k] = (uint8_t)at; } float *z = c0; c0 = c1; c1 = z; }
+    int k = 0; for (int j = 1; j < MV_SW; j++) if (c0[j] < c0[k]) k = j; int *way = xalloc((size_t)N, sizeof *way); for (int i = N - 1; i >= 0; i--) { way[i] = k; if (i) k = from[i][k]; }
+    for (int i = 0; i < n; i++) { const int at = o->loop ? (i % (n - 1)) + (i % (n - 1) < (n - 1) / 2 ? n - 1 : 0) : i; o->f[i].pole[s] = pl[o->loop ? i % (n - 1) : i][way[at]]; }
+    /* as 72 posicoes deixam degraus: alisa em 5 quadros */
+    SiV *sm = xalloc((size_t)n, sizeof *sm); for (int i = 0; i < n; i++) { SiV v = {0, 0, 0}; for (int e = -2; e <= 2; e++) { int j = i + e; if (o->loop) j = (j + 2 * (n - 1)) % (n - 1); else j = j < 0 ? 0 : j > n - 1 ? n - 1 : j; v = si_add(v, si_mul(o->f[j].pole[s], (3 - abs(e)) * si_clamp(2 * si_dot(o->f[j].pole[s], o->f[i].pole[s]) - 1, 0, 1))); } sm[i] = si_len(v) > 1e-3 ? si_unit(v) : o->f[i].pole[s]; }
+    for (int i = 0; i < n; i++) { o->f[i].pole[s] = sm[i]; o->f[i].poled |= (char)(1 << s); } free(sm); free(way); free(from); free(cost); free(own); free(pl); free(q);
+}
+/* "side": o mesmo movimento virado para um lado (90: esquerda). O corpo gira depressa no comeco, faz tudo virado e volta a olhar para onde olhava; o caminho ja sai de lado */
+static void mv_aside(const MvRig *r, const SiBone *B, MvClip *o, double side) {
+    const SiQ way = si_qaxis(si_v(0, 1, 0), side * MV_DG); for (int i = 0; i < o->n; i++) {
+        MvPose *p = &o->f[i]; const double t = (double)i / (o->n - 1), a = si_clamp((t - 0.01) / 0.17, 0, 1), z = si_clamp((t - 0.74) / 0.24, 0, 1), w = a * a * (3 - 2 * a) * (1 - z * z * (3 - 2 * z)); const SiQ q = si_qaxis(si_v(0, 1, 0), side * w * MV_DG);
+        const SiV g = si_v(p->go[0], 0, p->go[1]), g2 = si_qrot(way, g); for (int b = 0; b < r->nb; b++) if (B[b].parent >= 0 || p->on[b] || b == r->map[SH_HIPS]) p->D[b] = si_qnorm(si_qmul(q, p->D[b])); p->hip = si_add(g2, si_qrot(q, si_sub(p->hip, g))); p->go[0] = g2.x; p->go[1] = g2.z; mv_walk(r, B, p); }
+}
 /* ---- escrito em controles -> poses, com a queda livre e o equilibrio ---- */
 static int mv_down(const double *c, int s) { return c[MV_AIR + s] < 0.35 && c[MV_FOOT + 3 * s + 1] < 0.012; }
 static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMove *m, const MvHold *h, MvClip *o) {
-    const int n = (int)si_clamp(floor(m->dur * MV_FPS + 0.5) + 1, 2, MV_MAXF); memset(o, 0, sizeof *o); o->n = n; o->loop = m->loop; o->dur = m->dur; o->src = 'c'; o->f = xalloc((size_t)n, sizeof *o->f); double (*c)[MV_NC] = xalloc((size_t)n, sizeof *c); const double dt = m->dur / (n - 1), G = 9.81;
-    for (int i = 0; i < n; i++) { mv_eval(b, r, m, m->loop && i == n - 1 ? 0 : i * dt, c[i]); mv_solve(r, B, c[i], h, &o->f[i]); } SiV *cm = xalloc((size_t)n, sizeof *cm);
+    const int n = m->hasgait ? 2 * (int)si_clamp(floor(m->dur * MV_FPS + 0.5), 4, MV_MAXF / 2 - 1) + 1 /* 60 por segundo e par: o meio do ciclo cai num quadro e as duas pernas saem iguais */ : (int)si_clamp(floor(m->dur * MV_FPS + 0.5) + 1, 2, MV_MAXF); memset(o, 0, sizeof *o); o->n = n; o->loop = m->loop; o->dur = m->dur; o->src = 'c'; o->f = xalloc((size_t)n, sizeof *o->f); double (*c)[MV_NC] = xalloc((size_t)n, sizeof *c); const double dt = m->dur / (n - 1), G = 9.81;
+    for (int i = 0; i < n; i++) { mv_eval(b, r, m, m->loop && i == n - 1 ? 0 : i * dt, c[i]); o->f[i].gait = (char)m->hasgait; mv_solve(r, B, c[i], h, &o->f[i]); }
+    /* passada: o quadril inteiro desce o que a perna mais esticada pede. Ceder so nos quadros em que falta perna daria um tranco a cada passo */
+    if (m->hasgait) { double dr = 0; for (int i = 0; i < n; i++) dr = si_max(dr, o->f[i].drop); for (int i = 0; i < n; i++) { c[i][MV_HIP + 1] -= dr / r->L; mv_solve(r, B, c[i], h, &o->f[i]); } }
+    SiV *cm = xalloc((size_t)n, sizeof *cm);
     /* no ar: o centro de massa segue a parabola entre a saida e a chegada, e anda sem mudar de velocidade */
     if (m->fly[1] > m->fly[0]) { const double ta = m->fly[0], tb = m->fly[1]; for (int it = 0; it < 3; it++) { for (int i = 0; i < n; i++) cm[i] = mv_com(r, &o->f[i]); const int a = (int)ceil(ta / dt - 1e-6), z = (int)floor(tb / dt + 1e-6); if (z - a < 2 || z >= n) break; const double T = (z - a) * dt, y0 = cm[a].y, y1 = cm[z].y, v = (y1 - y0) / T + G * T / 2; double top = 0;
             for (int i = a; i <= z; i++) { const double t = (i - a) * dt, y = y0 + v * t - G * t * t / 2, f = (double)(i - a) / (z - a); c[i][MV_HIP + 1] += (y - cm[i].y) / r->L; c[i][MV_HIP] += (cm[a].x + (cm[z].x - cm[a].x) * f - cm[i].x) / r->L; c[i][MV_HIP + 2] += (cm[a].z + (cm[z].z - cm[a].z) * f - cm[i].z) / r->L; top = si_max(top, y - y0); mv_solve(r, B, c[i], h, &o->f[i]); } o->fall = top; } }
@@ -32,6 +74,8 @@ static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMo
         for (int i = 0; i < n; i++) { double sx = 0, sz = 0, sw = 0; for (int e = -6; e <= 6; e++) { int q = i + e; if (m->loop) q = ((q % (n - 1)) + n - 1) % (n - 1); if (q < 0 || q >= n) continue; const double w = 1 + cos(SI_PI * e / 7.0); sx += w * ex[2 * q]; sz += w * ex[2 * q + 1]; sw += w; } double edge = 1; if (!m->loop) edge = si_min(1, si_min(i, n - 1 - i) / 4.0); if (m->fly[1] > m->fly[0] && i * dt >= m->fly[0] && i * dt <= m->fly[1]) edge = 0; c[i][MV_HIP] += 0.55 * edge * sx / sw / r->L; c[i][MV_HIP + 2] += 0.55 * edge * sz / sw / r->L; for (int k = 0; k < 2; k++) c[i][MV_HIP + 2 * k] = si_clamp(c[i][MV_HIP + 2 * k], was[i][k] - 0.14, was[i][k] + 0.14); mv_solve(r, B, c[i], h, &o->f[i]); }
         free(ex);
     }
+    if (!m->hasgait || !(m->g.arms > 0) || h) { const int first = h ? h->hand : 1; for (int e = 0; e < 2; e++) { mv_swivel(r, o, e ? !first : first); for (int i = 0; i < n; i++) mv_solve(r, B, c[i], h, &o->f[i]); } }      /* a outra mao pode seguir a arma: vem depois */
+    if (m->side) mv_aside(r, B, o, m->side);
     if (m->hasgait) { o->speed = m->g.v; o->dir = m->g.dir; }
     free(c); free(cm); free(was);
 }
@@ -94,7 +138,7 @@ static void mv_vary(const MvRig *r, const SiBone *B, const MvWho *w, const MvMov
     for (int i = 0; i < n; i++) {
         MvPose *p = &o->f[i]; SiV an[2]; for (int s = 0; s < 2; s++) an[s] = p->P[q[s ? SH_RFOOT : SH_LFOOT]]; const SiQ top0 = p->D[r->spine[r->ns - 1]];
         if (loco && o->loop) { p->hip.x = hm.x + (p->hip.x - hm.x) * w->sway; }
-        p->hip.y += k * w->lift * r->L; const SiV right = si_qrot(p->D[q[SH_HIPS]], si_v(1, 0, 0)); const double st = k * w->stoop;
+        p->hip.y += k * (p->gait ? si_min(w->lift, 0) : w->lift) * r->L; const SiV right = si_qrot(p->D[q[SH_HIPS]], si_v(1, 0, 0)); const double st = k * w->stoop;
         for (int e = 0; e < r->ns; e++) p->D[r->spine[e]] = si_qmul(si_qaxis(right, st * (e + 1.0) / r->ns * MV_DG), p->D[r->spine[e]]);
         for (int e = 0; e < r->nn; e++) p->D[r->neck[e]] = si_qmul(si_qaxis(right, (st + 0.3 * k * w->chin) * MV_DG), p->D[r->neck[e]]); p->D[q[SH_HEAD]] = si_qmul(si_qaxis(right, k * (0.25 * w->stoop + w->chin) * MV_DG), p->D[q[SH_HEAD]]);
         const SiQ up = si_qmul(p->D[r->spine[r->ns - 1]], si_qinv(top0)); const SiV fr = si_qrot(p->D[r->spine[r->ns - 1]], si_v(0, 0, 1)); const int held = p->armed > 0.3 || p->two > 0.3;

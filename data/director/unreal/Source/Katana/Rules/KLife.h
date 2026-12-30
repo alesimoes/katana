@@ -260,7 +260,7 @@ public:
 			if (r < 0.45 && dodge(d.pick(std::vector<V3>{x, x * -1, axisZ(body->yaw)}))) return still;
 		} else if (o && o->state != "act") plan.clear();
 		if (stamina < 25) { speed = 1.2; return front * -1; }
-		if (gap > far) { speed = std::min(full, 2.2); return front; }
+		if (gap > far) { speed = std::min(full, 1.9); return front; }
 		if (brain <= 0 && crowd()) brain = 0.3;      // um de cada vez: os outros cercam
 		if (brain <= 0) { brain = d.range(0.7, 1.5); if (attack(d.next() < 0.25, who) && d.next() < 0.55) again(); return still; }
 		speed = 0.8; return cross(front, V3(0, 1, 0)) * ((long)std::floor(clock * 0.4) % 2 == 0 ? 1 : -1);

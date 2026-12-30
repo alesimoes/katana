@@ -60,7 +60,8 @@ Fighting stays by code even with a library, because the hit times, the reach and
 
 1. **Controls, not bones** (`human.c`). A movement says where the hip, feet and hands are, where the trunk and head turn and where the weapon points. Lengths are in legs and arms of the person, so a child and a tall man need no version of their own. Inverse kinematics finds the bones, and what is written is the difference from the rest pose. So one movement serves our skeleton and the names of Unreal, Mixamo and VRM.
 2. **Keys** (`keys.c`). The curve between two keys does not pass the written value (monotone cubic), and a `hit` key arrives with speed.
-3. **Gaits** come from period, speed and the share of time with the foot down. A planted foot goes back exactly at the speed of the body.
+3. **Gaits** come from period, speed and the share of time with the foot down. A planted foot goes back exactly at the speed of the body. The leg in the air follows the angles of hip and knee of human walking and running (published averages, rounded), corrected to leave and land where the planted foot is. The hip keeps one smooth curve, as high as the longest reach of the leg allows. Gaits are written at 60 keys per second, an even number per cycle, so the right leg does exactly what the left one does half a cycle later.
+   A pose of guard has one foot ahead. In a gait both feet return to the same line (`even` of the gait, 1 by default when walking forward or back; 0 keeps the pose), otherwise the person limps. The arms and the weapon stay where the pose puts them.
 4. **Variation** (`frames.c`). Weight, age and mood change the pace, stride, sway, arms, stoop and lift. In a strike they enter only in part: the posture changes, the aim does not.
 5. **Library clips** are transferred by the direction of each limb, then their feet are planted again.
 6. **Weapons** (`arms.c`). Grip at the origin, tip at +Y, edge at +Z. The main hand obeys the direction of the weapon and the other hand goes to the handle, or to the string.
@@ -83,6 +84,10 @@ The rules below are the same in Godot, in the browser and in Unreal, and their n
 | Tab | next weapon, then free hands |
 | G | throw the knife or spear |
 | M | map |
+
+The first time a weapon reaches the hand the screen says which button does what, and again in front of an enemy until the first strike. The menu (Esc) lists every key.
+
+The small map turns with the camera: the player stays in the centre, what is ahead is up, an N runs along the edge, and a target out of range stays on the edge with a tip pointing at it. The large map (M) has north up. Unreal does not have these two yet.
 
 `scripts/life.gd` is the state machine: `free`, `act`, `block`, `aim`, `stun`, `down`, `dead`.
 
@@ -173,4 +178,6 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 
 - `sh tools/tooltest/studio_motion.sh ./katana`: the tool and the commands, and the game when Godot is there.
 - `sh tools/movetest/build.sh <out>`: the same commands in a small program that compiles in seconds.
+- `movetest gait person.glb [walk run ..]` prints the angles of knee, thigh and foot over the cycle beside human ones; `movetest sheet person.glb walk out.png [weapon]` draws 12 frames from the side and the front.
+- `tools/movetest/walk.gd`: presses the keys in a built game and measures the bones in the world: time on the floor of each foot, sliding and pace; with a folder and a screen it takes pictures.
 - `tools/movetest/fight.gd`: the rules of the fight in an empty arena (86 checks with an adult that has every weapon). `tools/movetest/hands.gd`: every key of the player, pressed one by one.

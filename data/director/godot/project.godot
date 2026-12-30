@@ -16,6 +16,9 @@ window/stretch/aspect="expand"
 
 [importer_defaults]
 
+scene={
+"animation/fps": 60
+}
 texture={
 "compress/mode": 2,
 "mipmaps/generate": true,

@@ -52,7 +52,7 @@ export class View {
 	}
 	note(t) { this.hud.note(t); } card(a, b) { this.hud.card(a, b); } line(a, b) { this.hud.line(a, b); } options(a, b) { this.hud.options(a, b); } closeTalk() { this.hud.closeTalk(); }
 	save(d) { try { localStorage.setItem(this.key, JSON.stringify(d)); } catch (e) { console.warn("the game was not saved: " + e.message); } }
-	did(who, what) { this.sound.did(who, what); }
+	did(who, what) { this.sound.did(who, what); if (this.game && who === this.game.player && who.noted) who.noted(what); } tip(t) { this.hud.tip(t); } hideTip() { this.hud.hideTip(); }
 	struck(by, who, damage) { this.sound.struck(who.body); if (this.hits.length < 12) this.hits.push(who); }
 
 	// ---- cada quadro ----
