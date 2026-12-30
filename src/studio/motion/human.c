@@ -90,7 +90,7 @@ static SiV mv_ik(SiV a, SiV b, double l1, double l2, SiV pole, double lim, doubl
     const double ca = si_clamp((l1 * l1 + l * l - l2 * l2) / (2 * l1 * l), -1, 1); *end = si_add(a, si_mul(d, l)); return si_add(a, si_add(si_mul(d, l1 * ca), si_mul(mv_orth(pole, d), l1 * sqrt(1 - ca * ca))));
 }
 /* fecha a mao: cada falange vai para uma direcao escrita na mao (dedos, polegar, palma), entao os dedos abertos do descanso se juntam no punho */
-static double mv_under(const MvHold *h) { return h->str == 2 ? -0.054 : h->level && h->second > 0.05 ? -0.060 : 0; }      /* altura do meio da telha, onde a mao da frente segura por baixo */
+static double mv_under(const MvHold *h) { return h->str == 2 ? -0.060 : h->level && h->second > 0.05 ? -0.066 : 0; }      /* altura do meio da telha, onde a mao da frente segura por baixo */
 static void mv_fingers(const MvRig *r, MvPose *o, int s, SiQ hand, double grip, double thick, double slope, int trigger) {      /* trigger: o indicador segue reto ao lado da arma e so a ponta dobra no gatilho */
     static const double C[3] = {82, 178, 238}; static const SiV T[3] = {{0.80, 0.22, 0.56}, {0.42, -0.20, 0.88}, {0.05, -0.93, 0.36}}; const SiV hd = r->hd[s], th = r->th[s], pn = r->pn[s]; const double g = si_clamp(grip, 0, 1.05);
     /* cabo de raio thick: cada falange encosta nele e segue a volta; o polegar vem pelo outro lado. slope: quanto o cabo inclina na palma */
