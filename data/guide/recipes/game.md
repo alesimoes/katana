@@ -6,7 +6,7 @@ needs: GameProject, GameThing, GameMission
 ---
 1. Start it. For the browser or Unreal add `target` web or unreal; without it, Godot. For a real city:
 > GameProject {"op": "new", "city": "Belo Horizonte, MG", "language": "pt"}
-2. For the Middle Ages:
+2. For the Middle Ages. It already comes with one whole mission (talk, sword, fight, castle, reward): if the user asked for no story of his own, it is finished at `project build: ok`, add nothing:
 > GameProject {"op": "new", "era": "medieval", "title": "O Reino", "language": "pt"}
 3. If the answer has a question, ask the user and stop. Then give the choice:
 > GameProject {"op": "continue", "area": "Savassi"}
