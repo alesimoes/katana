@@ -11,6 +11,7 @@ w() { "$K" body wardrobe "$1" 2>&1; }
 o=$(w "túnica medieval de lã marrom com capuz"); has "tunic" "$o" "tunic : tunic"; has "wool" "$o" "mat=wool dye=brown"; has "hood takes the cloth" "$o" "hood mat=wool dye=brown"; has "legs come along" "$o" "hose : hose"; not "medieval only qualifies" "$o" "belt : belt"
 o=$(w "cota de malha"); has "mail" "$o" "mat=mail"; has "padding under it" "$o" "gambeson :"
 o=$(w "armadura de placas"); for p in cuirass pauldrons armguards gauntlets greaves sabatons; do has "plate armor: $p" "$o" "$p :"; done
+o=$(w "a strong man wearing a full suit of medieval plate armor"); has "a suit of armor" "$o" "cuirass :"; not "a suit of armor is no business suit" "$o" "coat :"; has "a suit is still one" "$(w "a dark gray suit")" "coat :"
 o=$(w "vestido longo de seda vermelha sem manga"); has "dress" "$o" "mat=silk dye=red"; has "long" "$o" "hem=3"; not "no sleeves" "$o" "sleeve="
 has "sneakers" "$(w "tênis branco")" "id=shoes05"; has "cap" "$(w "boné preto")" "dye=black limb=head"; has "english" "$(w "a black cap and white sneakers")" "sneakers :"; has "boots" "$(w "bota de couro")" "limb=shin"; has "crown" "$(w "coroa")" "mat=gold"
 o=$(w "camisa de linho, calça de lã e cinto"); has "list 1" "$o" "undershirt :"; has "list 2" "$o" "breeches :"; has "list 3" "$o" "belt :"

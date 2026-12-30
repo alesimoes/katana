@@ -66,7 +66,7 @@ def sound(sec, out):      # the XML formats send every value as text: a declared
     subprocess.run([K, "tool", "StudioSound", json.dumps({"kind": "sound_ambience", "type": "rain", "seconds": sec, "out": out})], capture_output=True)
     try: w = wave.open(out); return round(w.getnframes() / w.getframerate(), 2)
     except (OSError, EOFError, wave.Error) as e: return str(e)
-a, b, c = sound(3, "a.wav"), sound("3", "b.wav"), sound(5, "c.wav")
+a, b, c = sound(5, "a.wav"), sound("5", "b.wav"), sound(8, "c.wav")
 check("a number sent as text is the same number", a == b and a != c and not isinstance(a, str), (a, b, c))
 print(f"{N} checks, {F} failures"); sys.exit(F > 0)
 P
