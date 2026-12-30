@@ -148,6 +148,33 @@ To use a person in another Godot game: `katana studio life game`, then a `Charac
 - Bones that hang from other helper bones (sleeves and skirts of some VRM) do not follow the arm by themselves.
 - The cape and the skirt of a person made here have their own bones (`cape_c_e`, `skirt_c_e`; [wardrobe.md](../body/wardrobe.md)). `motion/swing.c` runs them as a net of points with weight, air and
   inertia over each finished movement, keeps them outside the legs, the torso and the floor, closes the loop, and writes the result as ordinary joint rotations: any engine that plays the clip shows the swing.
+- In a game project that baked swing is only the fallback, for people far away. Near the camera the cloth runs in real time (next section).
+
+### Cape, skirt and long hair in real time
+
+The same net of points runs in the three engines, after the animation of the frame and before it is drawn: `data/motion/godot/sway.gd`, `data/director/web/js/sway.js`, `data/director/unreal/Source/Katana/Rules/KSway.h`.
+Chains: `cape_c_e` (from the chest), `skirt_c_e` (from the pelvis), `hair_c_e` (from the head; only hair that passes the chin has it). Any model whose bones have these names swings, also one not made here.
+
+- Every step (120 a second, at most 4 per frame): weight, drag against the air (which is how running, stopping, turning, falling and wind get in), a pull towards the animated pose, distances along and across the net, no folding in half (`fold`), body, floor.
+- The body is capsules on the head, trunk, arms and legs. Each point of the cloth stops at the capsule, or where it already was in the rest pose if that was closer, so cloth does not start inside it. No capsule joins the two shoulders: hair came to rest on it and stayed up. The skirt is kept outside the outline of both legs seen from above.
+- The person moving more than `jump` metres in a frame carries the cloth along; a person seen again starts from the animation.
+- Numbers are in `rules.json`, `sway`: `shape` is the pull to the animated pose (more = stiffer), `top` the speed limit of the cloth against the body, `wide` how far the columns may open, `calm` how fast neighbouring points take the same speed (less flutter), `fold` how far a chain may bend back on itself (0.7 of two links), `wind` the wind of each weather in m/s, `far` and `people` how far from the camera and for how many people it runs. `"on": false` leaves the baked swing.
+- What is between two bones is skinned and not simulated, garments do not collide with each other, and the wind has no obstacles.
+
+`tools/movetest/sway.mjs person.glb trace.json` stands, runs, stops, turns, falls and gets wind, and prints how far the hem goes and how deep it enters a capsule; `sway.gd` and `sway.cpp` compare the other two engines with that trace.
+
+Measured on 2026-12-30 with a woman in a long dress, a cape and long hair, at 60 frames a second, on that one trace:
+
+| | Cape | Skirt | Hair |
+|---|---|---|---|
+| Farthest the hem goes from the pose: standing | 11 cm | 7 cm | 4 cm |
+| running at 5.2 m/s | 80 cm | 46 cm | 35 cm |
+| stopping | 63 cm | 38 cm | 30 cm |
+| at the end, seconds after the last wind and turn | 8 cm | 6 cm | 7 cm |
+| Deepest point inside a capsule, whole trace | 6 mm | 0 | 11 mm |
+
+The C++ stays within 0.01 mm of the JavaScript, and Godot, in 32 bits, within 1 mm. One person costs about 2.3 ms a frame in Godot, 1.7 in JavaScript and 0.06 in C++ on this laptop, with the processor hot, which is why `people` is 4.
+The capsules are the body, not the clothes: hair can still pass through a cape that lifts, and a cape through a skirt. Seen in the Godot frames: a lock at the front showed through the dress over the chest after a turn and a fall. In the Unreal project only the rules were compiled and compared; the engine never ran them.
 
 A generator of people only has to keep these names and the rest pose. Extra bones are kept still relative to their parent.
 
