@@ -908,11 +908,11 @@ func _pace(delta: float) -> void:      # placa lenta: tira um efeito de cada vez
 	calm = 0.0
 	thrift += 1
 	match thrift:
-		1:
-			air.ssil_enabled = false
-		2:
+		1:      # a sombra desenha o lugar inteiro uma vez por faixa: e o mais caro
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			sun.directional_shadow_max_distance = 120
+		2:
+			air.ssil_enabled = false
 		3:
 			air.ssao_enabled = false
 		4, 5:
