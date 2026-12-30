@@ -1,6 +1,7 @@
 #!/bin/bash
 # StudioMake (docs/studio/make-object.md): o pedido em palavras, o objeto por codigo e o recurso de FiveM. As etapas
-# com rede (imagem e 3D) nao rodam aqui: so se confere que avisam quando falta o modelo. Uso: tools/tooltest/studio_make.sh [katana]
+# com rede (imagem e 3D) nao rodam aqui: so se confere que avisam quando falta o modelo. Por padrao so compara texto
+# (--plan); VISUAL=1 tambem faz o taco e instala no servidor (minutos). Uso: tools/tooltest/studio_make.sh [katana]
 K=$(realpath "${1:-./katana}"); T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT; cd "$T" || exit 1; export HOME=$T KATANA_MODELS=$T/none KATANA_MODULES=-studio_tech KATANA_LOG=$T/log; unset KATANA_FIVEM_RESOURCES; N=0; F=0
 has() { N=$((N+1)); case "$2" in *"$3"*) ;; *) F=$((F+1)); echo "FAIL $1: wanted [$3] in:"; echo "$2" | head -12 | sed 's/^/     /' ;; esac; }
 not() { N=$((N+1)); case "$2" in *"$3"*) F=$((F+1)); echo "FAIL $1: has [$3]" ;; esac; }
@@ -27,10 +28,12 @@ has "two" "$(p "dois tacos de beisebol")" "more than one object"; has "shoots" "
 for q in "taco de beisebol" "cadeira de tres pernas" "caixa de som" "espada de liga de metal" "capacete com acessorios"; do not "nothing refused: $q" "$(p "$q")" "NOT DONE"; done; has "three legs" "$(p "cadeira de tres pernas")" "three"
 
 # o taco inteiro, ate o servidor
+if [ "${VISUAL:-}" = 1 ]; then
 mkdir -p srv/resources .katana; echo "fivem-resources=$T/srv" > .katana/katana.cfg
 o=$(t StudioMake '{"request":"faça um taco de beisebol e exporte para o FiveM"}'); has "made" "$o" "studio make-object: ok"; has "ensure" "$o" "ensure taco_de_beisebol"; has "chat" "$o" "/taco_de_beisebol puts one in front"; has "not a weapon, said" "$o" "not a weapon that hits"; not "progress stays out" "$o" "[1/"; not "no defect" "$o" "DEFECT"
 yes "installed" '"$K" studio fivem check "srv/resources/[katana]/taco_de_beisebol" >/dev/null 2>&1'; yes "real length" '"$K" studio import check objects/taco_de_beisebol/taco_de_beisebol.glb 2>&1 | grep -q "0\.8[45]"'
 o=$("$K" studio make-object "um taco de beisebol pro fivem" 2>&1); has "again: shape kept" "$o" "shape: kept"; has "again: finish kept" "$o" "finish: kept"
 rm -f objects/taco_de_beisebol/taco_de_beisebol.glb; o=$("$K" studio make-object "taco de beisebol" 2>&1); has "resumes at the finish" "$o" "finish: size"; has "resumes after the shape" "$o" "shape: kept"
 has "another request keeps the first" "$(p "taco de beisebol azul")" "objects/taco_de_beisebol_2"
+fi
 echo "$((N-F)) of $N"; [ $F = 0 ]
