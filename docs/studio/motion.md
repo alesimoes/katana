@@ -78,7 +78,10 @@ Fighting stays by code even with a library, because the hit times, the reach and
 4. **Variation** (`frames.c`). Weight, age and mood change the pace, stride, sway, arms, stoop and lift. In a strike they enter only in part: the posture changes, the aim does not.
 5. **Library clips** are transferred by the direction of each limb, then their feet are planted again.
 6. **Weapons** (`arms.c`). Grip at the origin, tip at +Y, edge at +Z. The main hand obeys the direction of the weapon and the other hand goes to the handle, or to the string. The fingers close by the bones of this hand until they touch a handle of `thick` metres, the thumb goes round the other side, and on a gun the index stays on the trigger.
-7. **Loose bodies** (`ground.c`). In falls and deaths `limp` hands the arms to gravity, `mvg_rest` lets the body settle on the floor by its own skin, and nothing passes through it.
+7. **Loose bodies** (`ground.c`). In falls and deaths `limp` hands the arms to gravity and `mvg_rest` settles the body on the floor by its own skin. When a movement ends lifeless, `mvg_lay` lowers the trunk and finds, for each leg, the lowest pose that enters neither the floor nor the other leg. An arm that has to change sides during a fall crosses over in the time an arm takes (`mvg_cross`), and a loose arm does not twist past the shoulder nor stay under the floor (`mvg_slack`). The lower arm of a body that falls on its side comes out in front of it; face down, both arms come out at the sides, and elbows without life drop to the floor.
+8. **Weight between the keys** (`mv_mass`, `mv_breathe`). Trunk, head and arms follow with a small delay, the chest after the hips; standing loops breathe and shift the weight, more so with a weapon in the hand.
+9. **Elbow and wrist** (`mv_swivel`, `mv_wrist`). The elbow is chosen over the whole movement, not frame by frame: away from the clothes, below the hand, without sudden turns. The wrist keeps the range of a wrist (roll, side, bend); when the weapon asks for more, the weapon gives way.
+10. **Dressed body** (`mvg_wall`, `mvg_clear`). The torso is measured from the mesh with its clothes, and a hand or forearm that would enter it is pushed out, a little before and a little after. A two-handed weapon is moved at most 5 cm, so that the strike stays where it was written.
 
 Transitions are made in the game, by blending (0.08 to 0.2 s) with the state machine below.
 
@@ -210,9 +213,10 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 ## Limits
 
 - Poses were judged by eye, by the assistant, on sheets and on films of the game. No athlete, fencer or capoeirista looked at them, and no person has played the fight yet.
-- In the `au` one hand leaves the floor for a moment, and the stirrup of the crossbow enters the floor a little while it is spanned.
+- The stirrup of the crossbow enters the floor a little while it is spanned.
 - No grappling and no fight on the ground. Vehicles, balls and gym machines are not made here: the movement is only of the body, and the game has to put the thing in the hands or under the feet.
-- `life check` still finds three a little outside the limits, by 1 to 3 mm of palm in the handle: `blade2_heavy`, `pole_thrust`, `pole_smash`. Another body changes the list a little: on a person with longer arms `au` and `negativa` turn a shoulder or a forearm too fast. The rolls keep the head and the back above the floor on every body: the hip rises what is missing, spread over neighbouring frames.
+- `life check` is clean on the three bodies used here (two dressed people of different build and the grey figure). Another body, with much longer or shorter arms, may still go past a limit by a little.
+- Palm skin up to 15 mm inside a handle passes the check: it is the flesh pressed by the grip, and closer hands looked worse.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
 - `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.
@@ -225,7 +229,9 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - `sh tools/tooltest/studio_motion.sh ./katana`: the tool and the commands, and the game when Godot is there.
 - `sh tools/movetest/build.sh <out>`: the same commands in a small program that compiles in seconds.
 - `movetest gait person.glb [walk run ..]` prints the angles of knee, thigh and foot over the cycle beside human ones; `movetest sheet person.glb walk out.png [weapon]` draws 12 frames from the side and the front.
-- `movetest arms person.glb` lists every movement whose elbow, shoulder or arm speed goes past what a person does; `movetest floor` the ones that go through the floor; `movetest check` the full check in text (hands on the handle, jumps, seams). `movetest where person.glb move [n]` prints where each hand is, in the numbers of `handL` and `handR`.
+- `movetest arms person.glb` lists every movement whose elbow, shoulder or arm speed goes past what a person does; `movetest floor` the ones that go through the floor; `movetest check` the full check in text (hands on the handle, jumps, seams); with names it prints every number of those movements and where the weapon points around the strike. `movetest trace person.glb move [L|R]` prints one arm frame by frame. `movetest where person.glb move [n]` prints where each hand is, in the numbers of `handL` and `handR`.
+- `movetest limbs person.glb`: length of every bone in every frame, bend of the wrist and depth of arm and hand in the clothes, in text. A flat hand that carries the body bends up to 90 degrees and is listed too.
+- `movetest scene person.glb`: the path of the body and its joints, one line of JSON per movement. `tools/movetest/props.json` has simple objects (wall, ball, net, motorcycle, chair) for the movements that need one; `MT_PROPS=<that file> movetest views person.glb out.png 9 170 vault wave@0.2-1.0 ..` draws them with the body from the side, the front and three quarters, without perspective. The objects are only for looking: they do not go into the `.glb` of the person.
 - `movetest face person.glb bow_aim@0.5 bow_release@0.1 ..`: the hand of the string against the face, in text: where each knuckle is from the chin, where the arrow points, and how many points of the hand and forearm are inside the head or the neck. While the string is drawn the bow turns in the wrist until the arrow points forward, so the string ends beside the jaw.
 - `movetest look person.glb out.png moves...` draws any movements, eight frames each, from the side and three quarters, with the weapon in the hand. Look at it after changing a movement: the numbers do not see a bent knee in someone who only stands.
 - `tools/movetest/walk.gd`: presses the keys in a built game and measures the bones in the world: time on the floor of each foot, sliding and pace; with a folder and a screen it takes pictures.
