@@ -45,24 +45,39 @@ static void rt_decl(Buf *o, const CtTool *t, const char *ex) {
     }
     buf_str(o, "}, \"required\": ["); buf_str(o, t->req); buf_str(o, "]}}}\n");
 }
+static int g_rt_on;      /* ha uma conversa com modelo neste processo (falso no servidor MCP e em `katana tool`) */
+/* as de v que faltam declarar, menos self; os nomes em names. Devolve quantas */
+static int rt_put(Buf *b, const ModPick *v, int n, const char *self, char *names, size_t cap) {
+    int k = 0; names[0] = 0;
+    for (int i = 0; i < n && k < RT_MAX; i++) {
+        const CtTool *t = ct_lookup(v[i].name); char mark[60]; snprintf(mark, sizeof mark, "|%s|", v[i].name);
+        if (!ct_ready(t) || !strcmp(t->name, self) || agent_tool_declared(t->name) || !launch_tool_allowed(t->name) || mr_hidden(t->name) || strstr(g_rt_given, mark)) continue;
+        rt_decl(b, t, v[i].ex); k++;
+        if (strlen(g_rt_given) + strlen(mark) < sizeof g_rt_given) strcat(g_rt_given, mark);
+        const size_t l = strlen(names); snprintf(names + l, cap - l, "%s%s", l ? ", " : "", t->name);
+    }
+    return k;
+}
 /* o bloco de ferramentas para o pedido; facts = o que os modulos disseram dele. 0 = nada a declarar */
 static size_t rt_block(const char *req, const char *facts, char *out, size_t cap) {
-    static ModPick v[RT_MAX]; out[0] = 0;
+    static ModPick v[RT_MAX]; out[0] = 0; g_rt_on = 1;
     const ModGuide *gd = (const ModGuide *)mod_plug("guide", 0);
     const int n = gd && gd->pick ? gd->pick(req, facts ? facts : "", v, RT_MAX) : 0;
-    Buf b = {0}; char names[200] = "", mark[RT_MAX][60]; int k = 0;
-    for (int i = 0; i < n; i++) {
-        const CtTool *t = ct_lookup(v[i].name); snprintf(mark[k], sizeof mark[k], "|%s|", v[i].name);
-        if (!ct_ready(t) || agent_tool_declared(t->name) || !launch_tool_allowed(t->name) || mr_hidden(t->name) || strstr(g_rt_given, mark[k])) continue;
-        rt_decl(&b, t, v[i].ex);
-        const size_t l = strlen(names); snprintf(names + l, sizeof names - l, "%s%s", l ? ", " : "", t->name); k++;
-    }
-    int w = 0;
-    if (k) w = snprintf(out, cap, KNF_CTX_TOOLS, names, b.p);
+    Buf b = {0}; char names[200]; int w = 0;
+    if (rt_put(&b, v, n, "", names, sizeof names)) w = snprintf(out, cap, KNF_CTX_TOOLS, names, b.p);
     free(b.p);
     if (w <= 0 || (size_t)w >= cap) { out[0] = 0; return 0; }
-    for (int i = 0; i < k; i++) if (strlen(g_rt_given) + strlen(mark[i]) < sizeof g_rt_given) strcat(g_rt_given, mark[i]);
     return (size_t)w;
+}
+/* a resposta de uma ferramenta do estudio manda chamar outra (next: GameThing(...)) que o modelo ainda nao tem: a declaracao vai na propria resposta */
+static void rt_named(const char *self, char *out, size_t cap) {
+    static ModPick v[8]; const ModGuide *gd = (const ModGuide *)mod_plug("guide", 0); int ow;
+    if (!g_rt_on || !gd || !gd->pick || !mod_tool(self, &ow)) return;
+    { char q[60]; snprintf(q, sizeof q, "%s(", self); if (!gd->pick(".", q, v, 1)) return; }      /* so a resposta de uma ferramenta do guia */
+    const int n = gd->pick(".", out, v, 8); const size_t o = strlen(out);
+    Buf b = {0}; char names[200];
+    if (rt_put(&b, v, n, self, names, sizeof names) && o + b.n + 400 < cap) { out[o] = '\n'; snprintf(out + o + 1, cap - o - 1, KNF_CTX_TOOLS, names, b.p); }
+    free(b.p);
 }
 
 /* o modelo procurou no shell uma ferramenta do katana (which StudioX, StudioX {...}): o resultado do Bash diz que ela e uma funcao e da o uso */

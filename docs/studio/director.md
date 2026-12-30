@@ -22,7 +22,7 @@ A game that grows by conversation: the user asks for a city, people, cars, a sto
 3. **Models**, the city first. What fails with the same request is not tried again by itself (`make` does), and the game uses a stand-in; without the city it stops and says why.
 4. **Game**, built and played to the end.
 
-The work runs in a separate process, one per project. A call waits up to 90 s (`KATANA_PROJECT_WAIT`) and answers `working, step 2 of 5: ...` with the last line of the part that is running, or the final report. It goes on when the conversation closes. After an interruption, `continue` starts from what is missing: what is ready is known by the files, and maps and photos stay in `work/map/`. A place that is made again replaces the old one only when the new one is whole.
+The work runs in a separate process, one per project. In a conversation with the local model the call waits until the game is ready and shows each step on the screen (the model stopped waiting when it was answered every minute). Elsewhere (MCP, terminal) it waits up to 90 s (`KATANA_PROJECT_WAIT` changes both) and answers `working, step 2 of 5: ...` with the last line of the part that is running, or the final report. It goes on when the conversation closes. After an interruption, `continue` starts from what is missing: what is ready is known by the files, and maps and photos stay in `work/map/`. A place that is made again replaces the old one only when the new one is whole.
 
 Another neighbourhood is another place: `GameThing(type="place", name="Lourdes", real="Lourdes, Belo Horizonte, MG")`. It is entered by a passage from the main one; cars do not cross.
 

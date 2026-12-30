@@ -59,6 +59,9 @@ def bash(c): return subprocess.run([K, "tool", "Bash", json.dumps({"command": c}
 check("which X: it is a function", "StudioVehicle is not a program" in bash("which StudioVehicle 2>/dev/null; echo ok"))
 check("X {..}: it is a function", "StudioMake is not a program" in bash("StudioMake '{}'"))
 check("a search in the code says nothing", "is not a program" not in bash("echo StudioVehicle | grep StudioVehicle"))
+o = subprocess.run([K, "toolrun", "notes"], input='SAY oi\nGameThing {"type":"character","name":"Rei"}\n', capture_output=True, text=True).stdout
+check("an answer that names another tool declares it", "GameProject" in [f["name"] for f in decl(o)], o)
+check("outside a conversation nothing is declared", "<tools>" not in subprocess.run([K, "tool", "GameThing", '{"type":"character","name":"Rei"}'], capture_output=True, text=True).stdout)
 def sound(sec, out):      # the XML formats send every value as text: a declared number must arrive as a number
     subprocess.run([K, "tool", "StudioSound", json.dumps({"kind": "sound_ambience", "type": "rain", "seconds": sec, "out": out})], capture_output=True)
     try: w = wave.open(out); return round(w.getnframes() / w.getframerate(), 2)

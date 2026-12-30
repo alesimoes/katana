@@ -48,7 +48,8 @@ From the project documents that KATANA.md points to (a selection that matches th
 The tools this request needs and the system prompt only names (`src/agent/reqtools.c`): a short declaration of one or two, in a
 `<tools>` block, once per conversation. The studio guide picks them (`docs/studio/guide.md`): its
 tools that a module names in the request hook, then the ones the words of the request ask for. The model treats as functions only what is declared, and looked in the shell for a tool it had only read about. If
-it still runs a tool name as a command, the result of Bash says that it is a function and gives the declaration.
+it still runs a tool name as a command, the result of Bash says that it is a function and gives the declaration. When the answer of a studio tool names another one as a call
+(`next: GameThing(...)`), the declaration of that one comes with the answer.
 
 Each item appears only when it changes something for this request. A request with no item gets no block at all.
 When the pre-model layer (UIOE, `docs/uioe.md`) produced a retrieval block, that block is the context block: its
