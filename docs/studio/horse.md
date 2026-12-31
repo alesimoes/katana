@@ -67,6 +67,23 @@ The rider has the **same origin as the horse**: put both at the same place, play
 
 Facts for the game are in the extras of the root node. Horse: `horse` (seat, stirrups, reins, `gaits` with speeds, `mount` with place and yaw) and `motion`. Rider: `rider` and `motion`, where each clip says the clip of the `horse` it goes with, `upper` when only the trunk and arms differ from the seated clip, `hit` with the path of the blade, and `event` with the instant of the arrow.
 
+## Riding in a game
+
+In a game project ([director.md](director.md)) a horse is a vehicle whose name or look says so, or with `kind` `"horse"`:
+
+```
+GameThing {"type": "vehicle", "name": "Relampago", "look": "cavalo alazao com sela e arreios"}
+```
+
+- `make` builds the horse with this tool and adds the saddle movements to the player. For that the request takes two more keys: `only` (just the seated clips, on a light horse that is not saved) and `as` (a suffix: the first horse has none, the others have `@id`, because each saddle fits its own horse).
+- **Keys**: E mounts, at any side: the player walks round to the left, mounts, and E again dismounts. W trots, Shift gallops, S stops and then goes back, A and D turn, Space jumps when it is moving, G rears when it stands. With a sword the attack button cuts to the side where the enemy is; with a bow the right button aims and the attack one shoots. Other weapons stay put away while riding.
+- The gait follows the real speed over the ground, so the hoof does not slide; between two gaits the phase is kept. Height and slope come from the ground under each hoof. In the jump, what is lower than 1 m passes under.
+- The rider plays the clip of the horse at its instant; sword and bow go over the trunk and arms only.
+- Rules: `horse` in `data/motion/rules.json` or the file with the rules of the game; `horse.js` in the browser and `horse.gd` in Godot are the same rule. A mission step `drive` works with a horse, and the automatic player rides it.
+- **Not in Unreal**: there a horse is still a plain vehicle, without mounting. People of the game other than the player do not ride, and a horse is not wounded.
+
+`node tools/horsetest/ride.mjs <web folder> <horse.glb> <player.glb>` and `tools/horsetest/ride.gd` ride without a screen: mount from the far side, gaits, turn, jump, cut, arrow, distance from the hips to the saddle, dismount.
+
 ## The check
 
 `katana studio horse check` measures every clip without drawing: hoof that slides, body or hoof under the floor, leg that does not reach, loop that does not close, bone that turns too fast. The rider is measured when it is made: hips against the seat, feet against the stirrups, rein hand against the rein, legs inside the horse, and the limits of a body ([motion.md](motion.md)); a clip outside them is named in the answer.
