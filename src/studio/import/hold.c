@@ -68,6 +68,15 @@ static void hd_track(SiClip *c, int bone, SiQ q) {      /* o osso passa a ter um
     int k = 0; for (int i = 0; i < c->n; i++) { if (c->tr[i].bone == bone && c->tr[i].path == 1) { free(c->tr[i].tm); free(c->tr[i].val); continue; } c->tr[k++] = c->tr[i]; } c->n = k; c->tr = realloc(c->tr, (size_t)(k + 1) * sizeof *c->tr); if (!c->tr) die("out of memory"); SiTrack *t = &c->tr[c->n++]; memset(t, 0, sizeof *t); t->bone = bone; t->path = 1; t->n = 2; t->tm = xalloc(2, sizeof(float)); t->val = xalloc(8, sizeof(float)); t->tm[1] = (float)c->dur; for (int i = 0; i < 2; i++) { t->val[4 * i] = (float)q.x; t->val[4 * i + 1] = (float)q.y; t->val[4 * i + 2] = (float)q.z; t->val[4 * i + 3] = (float)q.w; }
 }
 static void hd_lock(SiModel *m, int bone, SiQ q, CyBuf *ex) { for (int i = 0; i < m->nc; i++) hd_track(&m->C[i], bone, q); if (ex) si_pf(ex, "%s{\"bone\":\"%s\",\"turn\":[%.5f,%.5f,%.5f,%.5f]}", ex->n ? "," : "", m->B[bone].name, q.x, q.y, q.z, q.w); }
+/* a vara fica em pe quando o tronco se inclina: a mao desfaz a inclinacao do peito, ate 45 graus; o giro para os lados continua */
+static void hd_level(SiModel *m, int hand, int chest) {
+    SiM *R = xalloc((size_t)m->nb + 1, sizeof *R), *N = xalloc((size_t)m->nb + 1, sizeof *N); si_globals(m, R); const SiQ c0 = si_qinv(si_mrot(&R[chest])); const SiV Y = si_v(0, 1, 0); enum { K = 17 };
+    for (int i = 0; i < m->nc; i++) {
+        SiClip *c = &m->C[i]; float v[K][4]; for (int k = 0; k < K; k++) { si_pose(m, c, c->dur * k / (K - 1), N); const SiV up = si_unit(si_qrot(si_qmul(si_mrot(&N[chest]), c0), Y)); const double a = acos(si_clamp(up.y, -1, 1)); const SiV ax = si_cross(up, Y); const SiQ r = si_len(ax) < 1e-6 ? (SiQ){0, 0, 0, 1} : si_qaxis(si_unit(ax), si_min(a, SI_PI / 4)), l = si_qnorm(si_qmul(si_qinv(si_mrot(&N[m->B[hand].parent])), si_qmul(r, si_mrot(&N[hand])))); v[k][0] = (float)l.x; v[k][1] = (float)l.y; v[k][2] = (float)l.z; v[k][3] = (float)l.w; }
+        hd_track(c, hand, (SiQ){0, 0, 0, 1}); SiTrack *t = &c->tr[c->n - 1]; free(t->tm); free(t->val); t->n = K; t->tm = xalloc(K, sizeof(float)); t->val = xalloc(4 * K, sizeof(float)); memcpy(t->val, v, sizeof v); for (int k = 0; k < K; k++) t->tm[k] = (float)(c->dur * k / (K - 1));
+    }
+    free(R); free(N);
+}
 static SiQ hd_local(const HdBody *h, int bone, SiQ d, SiQ dp) { const int p = h->m->B[bone].parent; const SiQ g = si_qmul(d, si_mrot(&h->G[bone])), gp = p >= 0 ? si_qmul(dp, si_mrot(&h->G[p])) : (SiQ){0, 0, 0, 1}; return si_qnorm(si_qmul(si_qinv(gp), g)); }
 /* fecha os dedos ate encostar: ob sao os pontos da coisa no espaco da mao em descanso. Devolve a menor folga entre a mao e a coisa */
 static double hd_grip(SiModel *m, const HdBody *h, int s, const SiV *ob, int no, CyBuf *ex) {
@@ -117,9 +126,9 @@ static int hd_put(SiModel *m, const int *map, HdItem *it, CyBuf *ex, char *note,
             if (sz.z < sz.x) hd_move(m, T, si_qaxis(si_v(0, 1, 0), SI_PI / 2), mid, mid); int k; SiV *p = hd_points(m, T, &k, .01); double back = 1e9; for (int i = 0; i < k; i++) if (hypot(si_dot(si_sub(p[i], mid), pf), si_dot(si_sub(p[i], mid), si_cross(pn, pf))) < .045 * sc) back = si_min(back, si_dot(si_sub(p[i], mid), pn)); free(p); if (back > 1e8) back = -sml / 2; hd_move(m, T, I, mid, si_add(pc, si_mul(pn, .003 - back)));
         } else {
             const double tl = (gun ? 78 : bent ? 0 : 24) * SI_PI / 180; const SiV Y = pole ? si_v(0, 1, 0) : si_unit(si_add(si_mul(pl, cos(tl)), si_mul(pf, sin(tl)))), Z = hd_flat(pf, Y); SiQ q = si_qcols(si_cross(Y, Z), Y, Z); hd_move(m, T, q, g, si_add(pc, si_mul(pn, th + .002)));
-            if (pole) { hd_span(m, T, &lo, &hi); const SiV up2 = si_v(0, h.floor + .05 * sc - lo.y, 0); if (hi.y + up2.y > pc.y + .15) hd_move(m, T, I, si_v(0, 0, 0), up2); }      /* a ponta de baixo perto do chao; a vara corre na mao */
+            if (pole) { hd_span(m, T, &lo, &hi); const SiV up2 = si_v(0, h.floor + .1 * sc - lo.y, 0); if (hi.y + up2.y > pc.y + .15) hd_move(m, T, I, si_v(0, 0, 0), up2); }      /* a ponta de baixo perto do chao; a vara corre na mao */
         }
-        hd_bind(m, T, map[HD_ARM + 4 * s + 2]); if (bent) { hd_arm(m, &h, s, &a, ex); in = a.in; } int k; SiV *q = hd_inhand(m, T, &h, s, &a, &k); gap = hd_grip(m, &h, s, q, k, ex); free(q); free(bp); where = s ? "in the right hand" : "in the left hand"; snprintf(note, cap, "%s", bent ? "forearm raised" : "the arm hangs and swings");
+        hd_bind(m, T, map[HD_ARM + 4 * s + 2]); if (bent) { hd_arm(m, &h, s, &a, ex); in = a.in; if (pole) { const int hb = map[HD_ARM + 4 * s + 2]; hd_level(m, hb, chest); if (ex) si_pf(ex, ",{\"level\":\"%s\",\"by\":\"%s\"}", m->B[hb].name, m->B[chest].name); } } int k; SiV *q = hd_inhand(m, T, &h, s, &a, &k); gap = hd_grip(m, &h, s, q, k, ex); free(q); free(bp); where = s ? "in the right hand" : "in the left hand"; snprintf(note, cap, "%s", bent ? "forearm raised" : "the arm hangs and swings");
     } else {
         const int hip = !strcmp(it->place, "waist"), back = !strcmp(it->place, "back"), head = !strcmp(it->place, "head"), sho = !strcmp(it->place, "shoulder"); if (sho && big > .5 * sc) { hd_free(&h); return si_fail("ask for it in the hand or on the back", "a long thing over the shoulder is not made"); }
         const SiV out = hip ? si_v(sg, 0, 0) : back ? si_v(0, 0, -1) : si_v(0, 1, 0); SiV c;
@@ -140,6 +149,6 @@ static void hd_join(SiModel *m, const SiModel *a, const char *tag) {
 /* a pose guardada em extras.hold volta a valer em animacoes novas. free_: a arma que esta na mao sai, porque a animacao traz a arma dela */
 static int hd_again(SiModel *m, const SiJ *j, int hold, int free_) {
     int n = 0; for (int q = hold >= 0 ? j->v[hold].kid : -1; q >= 0; q = j->v[q].next) { const char *tag = si_jtxt(j, q, "tag", "held?"); if (free_ && si_jnum(j, q, "weapon", 0) > 0) { int k = 0; for (int t = 0; t < m->nt; t++) if (!hd_isobj(m, m->T[t].obj, tag)) m->T[k++] = m->T[t]; m->nt = k; continue; } n++;
-        const int a = si_jget(j, q, "arm"); for (int b = a >= 0 ? j->v[a].kid : -1; b >= 0; b = j->v[b].next) { float f[4]; const char *nm = si_jtxt(j, b, "bone", ""); if (!si_jarr(j, b, "turn", f, 4)) continue; for (int i = 0; i < m->nb; i++) if (!strcmp(m->B[i].name, nm)) hd_lock(m, i, (SiQ){f[0], f[1], f[2], f[3]}, NULL); } }
+        const int a = si_jget(j, q, "arm"); for (int b = a >= 0 ? j->v[a].kid : -1; b >= 0; b = j->v[b].next) { float f[4]; const char *nm = si_jtxt(j, b, "bone", ""); if (!si_jarr(j, b, "turn", f, 4)) { int hb = -1, cb = -1; for (int i = 0; i < m->nb; i++) { if (!strcmp(m->B[i].name, si_jtxt(j, b, "level", ""))) hb = i; if (!strcmp(m->B[i].name, si_jtxt(j, b, "by", ""))) cb = i; } if (hb >= 0 && cb >= 0 && m->B[hb].parent >= 0) hd_level(m, hb, cb); continue; } for (int i = 0; i < m->nb; i++) if (!strcmp(m->B[i].name, nm)) hd_lock(m, i, (SiQ){f[0], f[1], f[2], f[3]}, NULL); } }
     return n;
 }

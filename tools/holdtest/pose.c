@@ -1,6 +1,6 @@
 /* ---------- tools/holdtest/pose.c: poe coisas numa pessoa pronta e mede: a coisa entra no corpo? a mao encosta? em quantos quadros o braco a atravessa? ----------
  * gcc -O2 -Isrc tools/holdtest/pose.c -o pose -lm && ./pose pessoa.glb saida "tag;nome;lugar;L|R;tipo;duas maos;arquivo.glb" ...
- * O tag de uma coisa que ja esta no arquivo (held1_) dispensa o arquivo. Sai saida.glb, saida.png e uma linha por coisa; saida "-": so o texto. */
+ * O tag de uma coisa que ja esta no arquivo (held1_) dispensa o arquivo. Sai saida.glb, saida.png, saida-near.png e uma linha por coisa; saida "-": so o texto. */
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
@@ -35,5 +35,10 @@ int main(int c, char **v) {
         if (f[6][0]) { SiModel a; memset(&a, 0, sizeof a); if (!si_load(f[6], &a)) { printf("FAIL %s: %s\n", it.what, g_si_err); bad++; continue; } hd_join(&m, &a, it.tag); si_free(&a); }
         char note[500] = ""; CyBuf ex = {0}; if (hd_put(&m, map, &it, &ex, note, sizeof note)) printf("ok   %s\n", note); else { printf("FAIL %s: %s\n", it.what, g_si_err); bad++; } cy_free(&ex);
     }
-    if (!strcmp(v[2], "-")) return bad != 0; si_compact(&m); char o[1300]; snprintf(o, sizeof o, "%s.glb", v[2]); if (!si_glb_write(&m, "held", "{}", o)) { printf("error: %s\n", g_si_err); return 1; } snprintf(o, sizeof o, "%s.png", v[2]); si_sheet(&m, "walk", o); return bad != 0;
+    if (!strcmp(v[2], "-")) return bad != 0; si_compact(&m); char o[1300]; snprintf(o, sizeof o, "%s.glb", v[2]); if (!si_glb_write(&m, "held", "{}", o)) { printf("error: %s\n", g_si_err); return 1; } snprintf(o, sizeof o, "%s.png", v[2]); si_sheet(&m, "walk", o);
+    {   /* de perto, no primeiro quadro de idle: frente, tres quartos dos dois lados e de lado */
+        const SiClip *k = NULL; for (int i = 0; i < m.nc; i++) if (!strcmp(m.C[i].name, "idle")) k = &m.C[i]; SiTx tx = si_textures(&m, 1); SiPic q = si_pic(4 * 480, 640); SiM *R = xalloc((size_t)m.nb, sizeof *R), *N = xalloc((size_t)m.nb, sizeof *N); SiV *p = xalloc((size_t)m.nv + 1, sizeof *p), *n = xalloc((size_t)m.nv + 1, sizeof *n); si_globals(&m, R); si_pose(&m, k, 0, N); si_skin(&m, R, N, p, n);
+        static const double Y[4] = {0, 40, 90, -40}; const SiV at = si_mp(&N[map[SH_CHEST] >= 0 ? map[SH_CHEST] : map[SH_SPINE]], si_v(0, 0, 0)); for (int i = 0; i < 4; i++) si_view1(&q, i * 480, 0, 480, 640, &m, &tx, p, n, Y[i], 6, si_add(at, si_v(0, -.02, 0)), 1.25); snprintf(o, sizeof o, "%s-near.png", v[2]); si_png(o, q.px, q.w, q.h, 3);
+    }
+    return bad != 0;
 }

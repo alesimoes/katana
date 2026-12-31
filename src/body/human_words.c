@@ -112,13 +112,16 @@ static int hw_number(HwAsk *q, const char *t, const char *bare, int said) {
     }
     return hit;
 }
+/* oficio e titulo dizem o sexo so quando nada mais diz: "cavaleiro" saia mulher metade das vezes */
+#define HW_HE "cavaleiro*|guerreiro*|soldado*|pescador|pescadores|professor|professores|rei|reis|principe|padre|monge|bruxo*|mago*|feiticeiro*|medico*|enfermeiro*|cozinheiro*|ferreiro*|fazendeiro*|bombeiro*|mecanico*|marinheiro*|velho|velhos|pai|filho|lutador|lutadores|jogador|jogadores|vendedor|king|prince|priest|monk|wizard|father|grandfather|son|policeman|fireman|fisherman|businessman"
+#define HW_SHE "cavaleira*|guerreira*|soldada|pescadora*|professora*|rainha*|princesa*|freira*|bruxa*|maga|feiticeira*|medica|medicas|enfermeira*|cozinheira*|ferreira|fazendeira*|bombeira|marinheira|velha|velhas|mae|filha|lutadora*|jogadora*|vendedora*|noiva|queen|princess|nun|witch|mother|grandmother|daughter|policewoman|bride"
 /* o que a frase diz de cada campo ainda vazio. Vale o termo mais comprido: "castanho claro" antes de "castanho" */
 static void hw_text(HwAsk *q, const char *text, int said) {
     char full[4000], skinless[4000], *t = full; hw_plain(text, full, sizeof full); hw_number(q, t, NULL, said); memcpy(skinless, full, sizeof full);
     for (char *p = skinless; *p; p++) if (hw_starts(skinless, p, "cabelo*|cabeleira|olho*|barba|bigode|sobrancelha*|hair|eye*|beard")) { while (isalpha((unsigned char)*p)) p++; for (int i = 0; i < 3 && *p == ' '; i++) { char *w = p + 1; while (isalpha((unsigned char)*++p)) {} if (hw_starts(w, w, "negr*|afro")) memset(w, '.', (size_t)(p - w)); } if (!*p) break; }      /* "cabelo negro" nao diz a cor da pessoa */
     for (int k = 0; k < HW_NK; k++) {
         t = strcmp(HW_KEYS[k], "ancestry") ? full : skinless;
-        if (q->v[k].val[0]) continue; size_t best = 0; const char *val = NULL; const int an = !strcmp(HW_KEYS[k], "ancestry"); char two[64] = "";
+        if (q->v[k].val[0]) continue; size_t best = 0; const char *val = NULL; if (!k) { const size_t a = hw_says(t, HW_HE), b = hw_says(t, HW_SHE); best = 0; if (a != b) val = a > b ? "male" : "female"; } const int an = !strcmp(HW_KEYS[k], "ancestry"); char two[64] = "";
         for (int i = 0; i < HW_NT; i++) if (!strcmp(HW_T[i].key, HW_KEYS[k])) { const size_t n = hw_says(t, HW_T[i].text); if (n > best) { best = n; val = HW_T[i].val; } if (n && an && strlen(two) + strlen(HW_T[i].val) + 2 < sizeof two) { if (two[0]) strcat(two, ","); strcat(two, HW_T[i].val); } }
         if (val) hw_put(q, HW_KEYS[k], an && strchr(two, ',') && hw_says(t, "half|mixed|mix|mestic*|mistur*|filho de|filha de") ? two : val, said);
     }
