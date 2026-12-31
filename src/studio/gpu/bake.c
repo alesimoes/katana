@@ -34,10 +34,10 @@ static void sg_part_hair(SgPart *a, const SgHold *H, const SgGroom *g, const SgS
     }
     free(o);
 }
-static void sg_part_core(SgPart *a, const SgHold *H, const SgChar *c, const SgMass *m, float from) {      /* triangulos; from: quanto cabelo nasce onde o couro entra. Com a pele pintada ele fica so no meio, e a testa nao mostra a quina dos triangulos */
+static void sg_part_core(SgPart *a, const SgHold *H, const SgChar *c, const SgMass *m, float from, const float *hide) {      /* triangulos; hide: a barba de cada ponto, que tambem entra em c->root mas ja vai pintada; from: quanto cabelo nasce onde o couro entra. Com a pele pintada ele fica so no meio, e a testa nao mostra a quina dos triangulos */
     for (int i = 0; i < m->nv; i++) sg_part_v(a, H, m->p[i], m->n[i], .60f); for (int i = 0; i < m->nt * 3; i++) sg_part_i(a, m->ix[i]);
     int *id = xalloc((size_t)c->all.nv + 1, sizeof *id); memset(id, 255, (size_t)c->all.nv * sizeof *id);
-    for (int t = 0; t < c->all.nt; t++) { const uint32_t *x = c->all.ix + t * 3L; if (c->root[x[0]] < from || c->root[x[1]] < from || c->root[x[2]] < from) continue; for (int e = 0; e < 3; e++) { const uint32_t v = x[e]; if (id[v] < 0) id[v] = (int)sg_part_v(a, H, vw3_add(c->all.p[v], vw3_mul(c->all.n[v], .0008f + .0014f * sg_smooth(.45f, .9f, c->root[v]))), c->all.n[v], .55f); sg_part_i(a, (uint32_t)id[v]); } }
+    for (int t = 0; t < c->all.nt; t++) { const uint32_t *x = c->all.ix + t * 3L; if (hide && hide[x[0]] + hide[x[1]] + hide[x[2]] > 0) continue; if (c->root[x[0]] < from || c->root[x[1]] < from || c->root[x[2]] < from) continue; for (int e = 0; e < 3; e++) { const uint32_t v = x[e]; if (id[v] < 0) id[v] = (int)sg_part_v(a, H, vw3_add(c->all.p[v], vw3_mul(c->all.n[v], .0008f + .0014f * sg_smooth(.45f, .9f, c->root[v]))), c->all.n[v], .55f); sg_part_i(a, (uint32_t)id[v]); } }
     free(id);
 }
 /* o miolo da barba: a pele que ela cobre, erguida um pouco menos que os fios. Na beira ele entra na pele, e o contorno que se ve e o dos fios:
@@ -130,7 +130,7 @@ static int sg_bake(const SgOpt *o) {      /* 0 = feito */
     F = K; if (!bald && sg_chains(&F, &s.g[0], &s.sdf) && !sg_bones(root, &b, &F, head, &nn)) F.chain = 0;
     for (int i = 0; i < s.ng; i++) {
         if (!i && bald) continue; SgPart a = {0}; const int beard = i && sg_is_beard(&s.g[i].st), lash = i && !beard && fabsf(s.g[i].st.len - .010f) < 1e-5f, stub = beard && s.g[i].st.len < .005f; SgStyle st = s.g[i].st; if (lash) st = sg_lash_tint(&st, &s.g[0].st); const int mat = sg_hair_mat(root, &st, i && (!beard || stub));
-        if (!i) { SgHair h; sg_hair_build(&h, &s.g[0], &s.sdf, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), o->deep, NULL, NULL, 0); sg_part_core(&a, &F, &s.c, &h.mass, painted ? .65f : .45f); tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a); sg_hair_free(&h); }
+        if (!i) { SgHair h; sg_hair_build(&h, &s.g[0], &s.sdf, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), o->deep, NULL, NULL, 0); float *hide = NULL; for (int k = 1; k < s.ng && painted && !hide; k++) if (sg_is_beard(&s.g[k].st)) hide = sg_beard_cover(&s.c, &s.g[k]); sg_part_core(&a, &F, &s.c, &h.mass, painted ? .65f : .45f, hide); free(hide); tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a); sg_hair_free(&h); }
         else if (beard && s.g[i].st.len > (painted ? .03f : .012f)) {      /* com a pele pintada o miolo rente so apareceria em manchas entre os fios.
              * a barba que sai da pele tem miolo proprio; a comprida, tambem o do volume que cai do queixo. Na curta basta a pele pintada */
             if (!painted) sg_part_beard(&a, &K, &s.c, &s.g[i]); if (s.g[i].st.len > .03f) { SgHair h; sg_hair_build(&h, &s.g[i], NULL, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), 3.f, NULL, NULL, 0); const uint32_t v0 = (uint32_t)a.nv; uint8_t *near_ = xalloc((size_t)h.mass.nv + 1, 1);

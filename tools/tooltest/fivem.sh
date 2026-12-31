@@ -178,7 +178,7 @@ if __name__ == "__main__":
     C.update({f"skirt_{c}_{e}": (f"skirt_{c}_{e-1}" if e else "pelvis", ((.2+.05*e)*x, .95-.25*e, (.16+.05*e)*z)) for c, (x, z) in enumerate(ring) for e in range(3)})
     piece = lambda k: [((q[0]-.05, q[1]-.24, q[2]-.01), (q[0]+.05, q[1], q[2]+.01), [(n, 1)]) for n, (_, q) in C.items() if n.startswith(k)]
     glb("caped.glb", {**P, "cape_wool": piece("cape"), "dress_wool": piece("skirt")}, J={**J, **C})
-    glb("steel.glb", {**P, "cuirass": [tube(1.0, 1.5, .24, 24, [("chest",1)])]})
+    glb("steel.glb", {**P, "cuirass": [("mesh", [(x*(.35+.65*math.sin(math.pi*(y-1)/.5)), y, z*(.35+.65*math.sin(math.pi*(y-1)/.5))) for x, y, z in V], *q) for _, V, *q in [tube(1.0, 1.5, .24, 24, [("chest",1)])]]})      # um barril: em cima olha para o ceu, embaixo para o chao
     Y = {}
     sw = lambda k: k and (k[:-1]+{"L":"R","R":"L"}[k[-1]] if k[-2:] in ("_L","_R") else k)
     for k, (p, v) in J.items(): Y[sw(k)] = (sw(p), v)
@@ -265,7 +265,7 @@ for y in range(h):
     for i in range(w*q):
         A=c[i-q] if i>=q else 0; B=u[i]; C=u[i-q] if i>=q else 0; P=A+B-C; c[i]=(c[i]+[0,A,B,(A+B)//2,min((abs(P-A),0,A),(abs(P-B),1,B),(abs(P-C),2,C))[2]][f])&255
     u=c; L.append(sum(c[0::q])/w)
-assert max(L)<200 and max(L)-min(L)>4,(max(L),min(L)); assert any("metallicRoughnessTexture" in m["pbrMetallicRoughness"] for m in j["materials"])
+q=h//4; dn,up=sum(L[:q])/q,sum(L[-q:])/q; assert max(L)<200 and up>dn+20,(max(L),dn,up); assert any("metallicRoughnessTexture" in m["pbrMetallicRoughness"] for m in j["materials"])
 Q'
 ok "same person, same bytes" '$F make man.glb -o m3 --name bob --kind ped >/dev/null 2>&1; diff -r m1 m3'
 o=$($F make caped.glb -o m10 --name bob --kind ped 2>&1); c=$?; ok "cape and skirt become bones with springs" '[ $c = 0 ] && grep -q "swing: 20 bones" <<<"$o" && $F check m10 >/dev/null 2>&1 && grep -q "<ExpressionName>bob<" m10/peds.meta && grep -q "<ExpressionSetName>null<" m10/peds.meta && [ ! -e m1/stream/bob.yed ] && grep -q "<ExpressionName>null<" m1/peds.meta && python3 - <<"Q"
