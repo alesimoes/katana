@@ -91,10 +91,9 @@ static int sg_bones(StJ *root, SgBuf *b, SgHold *H, int head, int *nn) {
     const size_t n = (size_t)(nj + SG_HC * SG_HL) * 64, w = sg_bin_put(b, M, n); free(M); StJ *view = sg_view_add(root, w, n, 0);
     sj_set(S, "inverseBindMatrices", sg_acc_add(root, view, 5126, "MAT4", nj + SG_HC * SG_HL, 0, NULL)); H->chain = nj; return 1;
 }
-static int sg_hair_mat(StJ *root, const SgStyle *st, int soft) {      /* a cor do fio espalhada muitas vezes, vista de longe */
+static int sg_hair_mat(StJ *root, const SgStyle *st, int soft) {
     StJ *M = (StJ *)sj_get(root, "materials"), *m = sj_new(SJ_OBJ), *p = sj_new(SJ_OBJ), *c = sj_new(SJ_ARR); float o[3];
-    static const float K[3][4] = {{.38f, -2.18f, .04f, -.17f}, {.54f, -3.20f, .38f, -.99f}, {.28f, -3.88f, .69f, -1.78f}};      /* ajustado a cor que cada cabelo tem de longe: a absorcao de um fio so fazia do castanho e do ruivo um louro escuro */
-    for (int k = 0; k < 3; k++) o[k] = vw_clampf(expf(K[k][0] + K[k][1] * sqrtf(fmaxf(st->eu, 0)) + K[k][2] * st->eu + K[k][3] * st->ph), .004f, .9f);
+    sg_hair_lin(st, o);
     if (st->ph < 0) { const VwV3 g = sg_hair_rgb(st); for (int k = 0; k < 3; k++) o[k] = powf((&g.x)[k], 2.2f) * 1.45f; }      /* grisalho e branco nao amarelam */
     for (int k = 0; k < 3; k++) sj_push(c, sg_i(o[k])); sj_push(c, sg_i(1));
     sj_set(p, "baseColorFactor", c); sj_set(p, "metallicFactor", sg_i(0)); sj_set(p, "roughnessFactor", sg_i(.62)); sj_set(m, "name", sj_str("hair")); sj_set(m, "pbrMetallicRoughness", p); sj_set(m, "doubleSided", sj_bool(1)); if (soft) sj_set(m, "alphaMode", sj_str("BLEND")); const long i = sj_len(M); sj_push(M, m); return (int)i;

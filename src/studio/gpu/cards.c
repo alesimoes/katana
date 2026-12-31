@@ -4,10 +4,14 @@
  * (no jogo sao do rosto, nao do cabelo). O desenho normal nao usa nada daqui: continua em curvas. */
 typedef struct { float *px; int w, h; } SgCv;      /* cor (como na tela) e alfa */
 static SgCv sg_cv(int w, int h, VwV3 c) { SgCv q = {xalloc((size_t)w * h, 16), w, h}; for (int i = 0; i < w * h; i++) { q.px[i * 4] = c.x; q.px[i * 4 + 1] = c.y; q.px[i * 4 + 2] = c.z; q.px[i * 4 + 3] = 0; } return q; }
+static void sg_hair_lin(const SgStyle *st, float o[3]) {      /* a cor do fio espalhada muitas vezes, vista de longe, em luz */
+    static const float K[3][4] = {{.38f, -2.18f, .04f, -.17f}, {.54f, -3.20f, .38f, -.99f}, {.28f, -3.88f, .69f, -1.78f}};      /* ajustado a cor que cada cabelo tem de longe: a absorcao de um fio so fazia do castanho e do ruivo um louro escuro */
+    for (int k = 0; k < 3; k++) o[k] = vw_clampf(expf(K[k][0] + K[k][1] * sqrtf(fmaxf(st->eu, 0)) + K[k][2] * st->eu + K[k][3] * st->ph), .004f, .9f);
+}
 /* cor de um cabelo cheio, como a tela mostra, a partir da melanina */
 static VwV3 sg_hair_rgb(const SgStyle *st) {
     if (st->ph < 0) { const float y = vw_clampf(.92f - .63f * sqrtf(fmaxf(st->eu, 0)), .30f, .84f); return vw_v3(y, y * .965f, y * .925f); }      /* sem pigmento o fio nao puxa para o castanho */
-    const float s[3] = {st->eu * .419f + st->ph * .187f, st->eu * .697f + st->ph * .4f, st->eu * 1.37f + st->ph * 1.05f}; float o[3]; for (int k = 0; k < 3; k++) { static const float K[3] = {1.55f, 2.65f, 2.9f}; const float l = .46f * expf(-K[k] * sqrtf(fmaxf(s[k], 0)) - (k ? 0 : .36f * fmaxf(0, st->eu - 1.5f))); o[k] = powf(vw_clampf(l, .0045f, 1), 1 / 2.2f); } return vw_v3(o[0], o[1], o[2]);
+    float o[3]; sg_hair_lin(st, o); for (int k = 0; k < 3; k++) o[k] = powf(o[k] * .85f, 1 / 2.2f); return vw_v3(o[0], o[1], o[2]);
 }
 typedef struct { int n; float in, out, l0, l1, px, wave, turns, drift, dark; int tile; float root, salt; } SgLock;      /* n fios; largura da mecha na raiz e na ponta; onde os fios acabam; meia grossura em pontos; onda e quantas voltas; tile: sem emenda; root: ate onde os fios comecam, para a raiz da faixa nao ser um corte reto; salt: parte dos fios que fica escura, no grisalho */
 static void sg_lock(SgCv *q, int x0, int cw, const SgLock *L, VwV3 c, uint32_t seed) {
@@ -133,7 +137,7 @@ static int sg_cards(SgShot *s, const char *out) {
     if (s->ng > 1) {      /* rosto: 8 colunas de 256: 0-2 sobrancelha, 3-4 cilios, 5-7 barba. A pele por baixo vem pintada (paint.c): aqui so vai o que sai dela */
         SgCv q = sg_cv(2048, 512, vw3_mul(rgb, .5f)); int kind[4] = {0}; for (int i = 1; i < s->ng; i++) kind[i] = sg_face_kind(&s->g[i].st); GeoMesh *m = geo_new(); geo_attr(m, GEO_UV | GEO_NR);
         for (int k = 0; k < 8; k++) {
-            const int f = k < 3 ? 0 : k < 5 ? 1 : 2; const SgStyle *t = st; for (int i = 1; i < s->ng; i++) if (kind[i] == f) t = &s->g[i].st; SgStyle ls; if (f == 1) { ls = sg_lash_tint(t, st); t = &ls; } const VwV3 c = vw3_mul(sg_hair_rgb(t), f == 1 ? .80f : f ? 1.25f : .92f); const float sa = f == 1 ? 0 : sg_salt(t);
+            const int f = k < 3 ? 0 : k < 5 ? 1 : 2; const SgStyle *t = st; for (int i = 1; i < s->ng; i++) if (kind[i] == f) t = &s->g[i].st; SgStyle ls; if (f == 1) { ls = sg_lash_tint(t, st); t = &ls; } const VwV3 c = vw3_mul(sg_hair_rgb(t), f == 1 ? .80f : f ? 1.12f : .92f); const float sa = f == 1 ? 0 : sg_salt(t);
             if (f == 2 && t->len < .005f) { sg_dashes(&q, k * 256, 256, 46 - 12 * (k - 5), 512 * .22f, 1.5f, c, sa, 5000u + (uint32_t)k * 331u); continue; }
             const SgLock l = f == 0 ? (SgLock){7, .80f, .55f, .70f, 1, 3.6f, 0, 0, .06f, .3f, 0, .5f, sa} : f == 1 ? (SgLock){4, .25f, .90f, .75f, 1, 3.2f, 0, 0, .02f, .2f, 0, 0} : t->len > .03f ? (SgLock){46 - 8 * (k - 5), .92f, .55f, .55f, 1, 1.5f, .05f, 2, .12f, .50f, 0, .6f, sa} : (SgLock){34 - 7 * (k - 5), .95f, .80f, .50f, 1, 1.7f, .03f, 1.5f, .12f, .45f, 0, .7f, sa}; sg_lock(&q, k * 256, 256, &l, c, 5000u + (uint32_t)k * 331u);
         }
