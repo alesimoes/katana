@@ -24,6 +24,8 @@ Where the thing comes from, in this order: a `.glb` named in the request; a weap
 
 The thing becomes part of the person's mesh, fixed to one bone. The arm that holds it keeps one pose relative to the chest in every animation (idle, walk, run); it is written in the file, in `extras.hold`. StudioMotion puts the same pose back in the movements it makes, so a knight fights with the helmet still under the arm; a weapon in the hand is removed when the movements bring their own weapon. The answer measures it: how far the hand is from the thing and how deep the arm enters what is around it.
 
+Known gap: the sheet of views (`<name>_sheet.png`) is drawn in the rest pose, arms open, so there the thing under the arm seems to float beside the hip. In idle, walk and run the arm is around it. The sheet should be drawn in idle when something is held.
+
 Limits: soft clothes and pieces of armor can only be worn, not carried. A long thing over the shoulder is not made. The pose is searched by code, not captured.
 
 ## What was being lost

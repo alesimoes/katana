@@ -26,7 +26,7 @@ static void *xalloc(size_t n, size_t s) { void *p = calloc(n ? n : 1, s); if (!p
 #include "compute/deflate.c"
 #include "studio/import/all.c"
 int main(int c, char **v) {
-    if (c < 4) { fprintf(stderr, "usage: pose person.glb out \"tag;name;place;L|R;kind;two;file\" ...\n"); return 2; }
+    if (c < 3) { fprintf(stderr, "usage: pose person.glb out \"tag;name;place;L|R;kind;two;file\" ...\n"); return 2; }
     static SiModel m; int map[SH_N], bad = 0; if (!si_load(v[1], &m)) { printf("error: %s\n", g_si_err); return 1; } if (si_mapbones(&m, map)) { printf("error: no skeleton\n"); return 1; }
     int have = 0; for (int i = 0; i < m.nc; i++) have |= !strcmp(m.C[i].name, "walk"); if (!have) { si_gait(&m, map, "idle", 0, 1); si_gait(&m, map, "walk", 1, 1); }
     for (int i = 3; i < c; i++) {
