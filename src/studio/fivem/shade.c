@@ -129,14 +129,14 @@ static void fh_metal(const FvSrc *g, int mat, const FhVox *x, FvTex *t, const Fv
                 float n[3], T[3], B[3]; for (int k = 0; k < 3; k++) { n[k] = b0 * v[0]->n[k] + b1 * v[1]->n[k] + b2 * v[2]->n[k]; T[k] = b0 * v[0]->t[k] + b1 * v[1]->t[k] + b2 * v[2]->t[k]; } f3_norm(n);
                 if (nm) { f3_cross(n, T, B); const float l = sqrtf(f3_dot(B, B)); if (l > 1e-4f) { const uint8_t *c = nm->px + 4 * ((o / (size_t)W * (size_t)nm->h / (size_t)H) * (size_t)nm->w + o % (size_t)W * (size_t)nm->w / (size_t)W); const float u = (float)c[0] / 127.5f - 1, w = ((float)c[1] / 127.5f - 1) * v[0]->t[3], z = (float)c[2] / 127.5f - 1; for (int k = 0; k < 3; k++) n[k] = T[k] * u + B[k] / l * w + n[k] * z; f3_norm(n); } }
                 float ro = m->rough; if (mr) ro *= (float)mr->px[4 * ((o / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + o % (size_t)W * (size_t)mr->w / (size_t)W) + 1] / 255.f; const float ao = b0 * op[ix[0]] + b1 * op[ix[1]] + b2 * op[ix[2]];
-                a[2 * o] += wt * fh_sky(n, ro) * (.42f + .58f * fh_step(.05f, .75f, ao)); a[2 * o + 1] += wt;
+                a[2 * o] += wt * fh_sky(n, ro) * (.50f + .50f * fh_step(.05f, .75f, ao)); a[2 * o + 1] += wt;
             }
         }
         free(op);
     }
     for (int k = 0; k < 6; k++) for (int y = 0; y < H; y++) for (int z = 0; z < W; z++) { float *c = a + 2 * ((size_t)y * (size_t)W + (size_t)z); if (c[1] > 0) continue; float s = 0, w = 0; if (z && a[2 * ((size_t)y * (size_t)W + (size_t)z - 1) + 1] > 0) { s += c[-2] / c[-1]; w++; } if (y) { const float *u = c - 2 * W; if (u[1] > 0) { s += u[0] / u[1]; w++; } } if (z + 1 < W && c[3] > 0) { s += c[2] / c[3]; w++; } if (y + 1 < H && c[2 * W + 1] > 0) { s += c[2 * W] / c[2 * W + 1]; w++; } if (w > 0) { c[0] = s / w * 1e-6f; c[1] = 1e-6f; } }      /* a beira dos pedacos cresce, para a copia menor nao trazer cor de fora */
     for (size_t i = 0; i < N; i++) {
-        float me = m->metal; if (mr) me *= (float)mr->px[4 * ((i / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + i % (size_t)W * (size_t)mr->w / (size_t)W) + 2] / 255.f; if (me < .02f) continue; const float k = .05f + .62f * (a[2 * i + 1] > 0 ? a[2 * i] / a[2 * i + 1] : .5f), z = 1 + me * (k - 1);
+        float me = m->metal; if (mr) me *= (float)mr->px[4 * ((i / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + i % (size_t)W * (size_t)mr->w / (size_t)W) + 2] / 255.f; if (me < .02f) continue; const float k = .17f + .54f * (a[2 * i + 1] > 0 ? a[2 * i] / a[2 * i + 1] : .5f), z = 1 + me * (k - 1);
         for (int c = 0; c < 3; c++) { const float q = (float)t->px[4 * i + c] / 255; t->px[4 * i + c] = (uint8_t)fh_srgb((q <= .04045f ? q / 12.92f : powf((q + .055f) / 1.055f, 2.4f)) * z); }
     }
     free(a);
