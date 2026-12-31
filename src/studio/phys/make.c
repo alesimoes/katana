@@ -12,10 +12,11 @@ static const char *gp_js_skip(const char *p) {      /* fim do valor; NULL se nao
     if (*p == '{' || *p == '[') { int d = 0; for (; *p; p++) { if (*p == '"') { p = gp_js_skip(p); if (!p) return NULL; p--; } else if (*p == '{' || *p == '[') d++; else if (*p == '}' || *p == ']') { if (!--d) return p + 1; } } return NULL; }
     const char *s = p; while (*p && !strchr(",]} \n\t\r", *p)) p++; return p > s ? p : NULL;
 }
+#include "studio/asked.c"
 static const char *gp_js_get(const char *o, const char *key) {      /* valor de uma chave do objeto de fora */
     if (!o) return NULL;
     o = gp_js_ws(o); if (*o != '{') return NULL;
-    const size_t n = strlen(key); for (o = gp_js_ws(o + 1); *o == '"';) { const char *e = gp_js_skip(o); if (!e) return NULL; const int hit = (size_t)(e - o) == n + 2 && !memcmp(o + 1, key, n); o = gp_js_ws(e); if (*o != ':') return NULL; o = gp_js_ws(o + 1); if (hit) return o; o = gp_js_skip(o); if (!o) return NULL; o = gp_js_ws(o); if (*o == ',') o = gp_js_ws(o + 1); }
+    const size_t n = strlen(key); for (o = gp_js_ws(o + 1); *o == '"';) { const char *e = gp_js_skip(o); if (!e) return NULL; const int hit = (size_t)(e - o) == n + 2 && !memcmp(o + 1, key, n); o = gp_js_ws(e); if (*o != ':') return NULL; o = gp_js_ws(o + 1); if (hit) { asked_got(key); return o; } o = gp_js_skip(o); if (!o) return NULL; o = gp_js_ws(o); if (*o == ',') o = gp_js_ws(o + 1); }
     return NULL;
 }
 typedef struct { const StAsk *a; StGot *g; int bad; } GpAsk;

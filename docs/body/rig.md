@@ -21,6 +21,8 @@ at the ground, with no geometry.
 | horse | the same | `scapula`, `humerus`, `radius`, `metacarpus`, `fore_pastern`, `fore_hoof` | `femur`, `tibia`, `metatarsus`, `hind_pastern`, `hind_hoof` |
 | bird | `pelvis` (rigid trunk), `neck_1..4`, `head`, `jaw`, `eye_*`, `tail_1` | `humerus`, `ulna`, `manus` | `femur`, `tibiotarsus`, `tarsometatarsus`, `toes`, `hallux` |
 
+A person with movements also has helper bones whose names contain `twist`; they are added with the movements, not by the body ([motion.md](../studio/motion.md), How it is made).
+
 A model may lack some of them: people made here have no `neck_2`, `jaw` or `eye_*`.
 
 **`role`** names the function, equal in all species, so one gait or ragdoll works on any body: `root`, `pelvis`, `spine`,

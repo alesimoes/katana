@@ -83,7 +83,7 @@ static const struct { const char *n, *w; } WR_COL[] = {{"dark_green", "verde esc
 
 #define WR_MAXP 6
 enum { WR_T = 1, WR_B = 2, WR_F = 4, WR_H = 8, WR_G = 16, WR_OVER = 32, WR_BIFLONG = 64 };
-typedef struct { char name[24], with[64]; int cover, layer, like, n; WrPart p[WR_MAXP]; char glb[400]; } WrPiece;      /* glb: peca pronta, de um arquivo (StudioMake ou do usuario) */
+typedef struct { char name[24], with[64]; int cover, layer, like, n, held; WrPart p[WR_MAXP]; char glb[400]; } WrPiece;      /* glb: peca pronta, de um arquivo (StudioMake ou do usuario); held: 1.. = feita na medida desta pessoa, mas levada na mao ou debaixo do braco (studio/import/hold.c) */
 typedef struct { WrPiece *v; int n; char note[600]; } WrList;
 static void wr_say(WrList *l, const char *fmt, ...) { const size_t n = strlen(l->note); if (n + 8 > sizeof l->note) return; va_list a; if (n) strcat(l->note, "; "); va_start(a, fmt); vsnprintf(l->note + strlen(l->note), sizeof l->note - strlen(l->note), fmt, a); va_end(a); }
 static int wr_param(const char *n) { for (int i = 0; i < WP_N; i++) if (!strcmp(WR_PN[i].name, n)) return i; return -1; }
@@ -159,6 +159,6 @@ static void wr_finish(WrList *l) {
     for (int i = 0; i < l->n; i++) for (int k = 0; k < l->v[i].n; k++) { WrPart *p = &l->v[i].p[k]; if (!strcmp(p->type, "cloth") && p->v[WP_torso] > 0) { if (belt && l->v[i].layer < 6 && p->v[WP_open] <= 0) p->v[WP_belted] = 1; if (plate && l->v[i].layer < 4) p->v[WP_belted] = 1; } }
     for (int i = 1; i < l->n; i++) for (int j = i; j && l->v[j].layer < l->v[j - 1].layer; j--) { const WrPiece t = l->v[j]; l->v[j] = l->v[j - 1]; l->v[j - 1] = t; }      /* de dentro para fora */
 }
-static int wr_cover(const WrList *l) { int c = 0; for (int i = 0; i < l->n; i++) c |= l->v[i].cover & (l->v[i].cover & WR_OVER ? 28 : 31); return c; }      /* casaco e colete vao por cima: a camisa fica */
+static int wr_cover(const WrList *l) { int c = 0; for (int i = 0; i < l->n; i++) if (!l->v[i].held) c |= l->v[i].cover & (l->v[i].cover & WR_OVER ? 28 : 31); return c; }      /* casaco e colete vao por cima: a camisa fica */
 /* numa descricao de pessoa: o que o pacote ja veste (camiseta, calca, tenis...) fica com ele; layer=0 nao existe no catalogo */
 static void wr_unpack(WrList *l) { static const char PK[] = "|tshirt|sweater|trousers|shorts|skirt|shoes|sneakers|cardigan|"; char k[40]; int any = 0; for (int i = 0; i < l->n; i++) { snprintf(k, sizeof k, "|%s|", l->v[i].name); any |= !strstr(PK, k) && !(l->v[i].cover & (WR_OVER | WR_H)); } if (any) return; for (int i = 0; i < l->n; i++) { snprintf(k, sizeof k, "|%s|", l->v[i].name); if (strstr(PK, k)) { memmove(l->v + i, l->v + i + 1, sizeof(WrPiece) * (size_t)(l->n - i - 1)); l->n--; i--; } } }

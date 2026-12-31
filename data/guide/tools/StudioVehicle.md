@@ -16,5 +16,6 @@ Not: a bus, truck, van, motorcycle or boat is not made here; StudioMake tries it
 More keys: pictures (front34, rear34, side, driver, dash, engine, trunk, open), texture, lods.
 Back: vehicles/<name>/ with the .glb, copies, collision, pictures and `studio vehicle: ok`; with `fivem` the ensure line and the chat command.
 Time: some minutes, almost all of it for the two pictures (several minutes each on a busy machine). The car itself takes less than a minute at 512 textures; pictures=[] leaves them out, and StudioRender shows it in seconds.
+Answer: repeat every line `NOT DONE` to the user: it is a detail of the request that was not made.
 Error: an unknown body or color is answered with the valid ones.
 Limit: generic designs, no brands or plates. Not driven inside GTA V by anyone yet.

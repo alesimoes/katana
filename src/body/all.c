@@ -8,6 +8,7 @@
 #ifndef BODY_ALONE
 #include "body/check_all.c"
 #include "body/human_words.c"
+#include "body/hold_words.c"
 #include "body/human_data.c"
 #include "body/human_shape.c"
 #include "body/human_cloth.c"

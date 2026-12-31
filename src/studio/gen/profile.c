@@ -15,4 +15,5 @@ static double sn_lodtris(int l) { static const double K[5] = {.5, .2, .08, .032,
 
 /* ---- a descricao em palavras (ingles ou portugues) vira os campos da pessoa: a tabela e a mesma do corpo ---- */
 #include "body/human_words.c"
+#include "body/hold_words.c"
 static const char *sn_role(const char *text) { char t[4000]; hw_plain(text, t, sizeof t); return hw_says(t, "background|crowd|distant|far away|figurante*|multidao|ao fundo") ? "distant" : hw_says(t, "secondary|supporting|secundari*|coadjuvante") ? "medium" : ""; }
