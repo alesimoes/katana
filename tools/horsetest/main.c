@@ -18,7 +18,8 @@
 #include <pthread.h>
 #define ST_NO_PAGE
 #include "studio/api.h"
-static void die(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fputc('\n', stderr); exit(1); }
+#include <termios.h>      /* os mesmos nomes tomados que no katana inteiro */
+static void die(const char *msg) { fprintf(stderr, "%s\n", msg); exit(1); }
 static void *xalloc(size_t n, size_t s) { void *p = calloc(n ? n : 1, s); if (!p) die("out of memory"); return p; }
 static const StMaker *stu_part_at(int k);
 static int stt_in(const char *list, const char *w) { char a[600], b[80]; snprintf(a, sizeof a, "|%s|", list); snprintf(b, sizeof b, "|%.70s|", w); return w[0] && !strchr(w, '|') && strstr(a, b) != NULL; }
@@ -85,7 +86,7 @@ int main(int c, char **v) {
     if (c > 1 && !strcmp(v[1], "check")) return hz_check(c > 2, c > 2 && strcmp(v[2], "all") ? v[2] : NULL);
     if (c > 2 && !strcmp(v[1], "rider")) {      /* rider pessoa.glb [saida.glb]: o cavaleiro no cavalo de 1,60 m com sela */
         static SiModel m, h; static HrMan q; static HzClip bank[HZ_NCLIP]; HzRide r; HzSpec s; hz_spec0(&s); s.tack = 1; s.tris = 3000; s.tex = 256; s.cut.mane = 0; s.cut.tail = 0; if (!si_load(v[2], &m) || !hz_make(&s, &h, &r) || !hr_open(&q, &m, &r, 1, 0)) { puts(g_si_err); return 1; } printf("seat %.3f treads %.3f %.3f %.3f hold %.3f %.3f %.3f, leg %.3f arm %.3f\n", r.seat, r.tread[0].x, r.tread[0].y, r.tread[0].z, r.hold.x, r.hold.y, r.hold.z, q.r.L, q.r.A); int bad = 0; char why[300]; const char *only = c > 4 ? v[4] : NULL;
-        for (int i = 0; i < HR_NCLIP + 2; i++) { MvClip k; const MvMove *u = NULL; const char *n = i < HR_NCLIP ? HR_CLIPS[i].name : i == HR_NCLIP ? "mount" : "dismount"; if (only && !strstr(n, only)) continue; if (!(i < HR_NCLIP ? hr_clip(&q, bank, &HR_CLIPS[i], &k, &u) : hr_mount(&q, bank, i > HR_NCLIP, &k))) { puts(g_si_err); return 1; } bad += i < HR_NCLIP ? hr_check1(&q, bank, &HR_CLIPS[i], &k, u, 1, why, sizeof why) : hr_checkmount(&q, bank, n, &k, 1); mvl_bake(&m, &q.r, &k, n); mv_clipfree(&k); }
+        for (int i = 0; i < HR_NCLIP + 2; i++) { MvClip k; const MvMove *u = NULL; const char *n = i < HR_NCLIP ? HR_CLIPS[i].name : i == HR_NCLIP ? "mount" : "dismount"; if (only && !strstr(n, only)) continue; if (!(i < HR_NCLIP ? hr_fit(&q, bank, &HR_CLIPS[i], &k, &u, why, sizeof why) >= 0 : hr_mount(&q, bank, i > HR_NCLIP, &k))) { puts(g_si_err); return 1; } bad += i < HR_NCLIP ? hr_check1(&q, bank, &HR_CLIPS[i], &k, u, 1, why, sizeof why) : hr_checkmount(&q, bank, n, &k, 1); mvl_bake(&m, &q.r, &k, n); mv_clipfree(&k); }
         printf("rider: %d past the limits\n", bad); return c > 3 && strcmp(v[3], "-") ? !si_glb_write(&m, "rider", NULL, v[3]) : bad != 0; }
     return 2;
 }

@@ -111,6 +111,7 @@ static void hz_field(HzField *f, double bulk) {      /* bulk: -1 leve (puro-sang
     hz_pair(f, 0.075, 1.305, -0.782, 0.075, 1.285, -0.780, 0.035, 0.040, 0.035, 0.040, 0.06, HB_PELVIS, HB_PELVIS, 0);      /* ponta da nadega */
     hz_pair(f, 0.176, 0.93, -0.478, 0.156, 0.76, -0.575, 0.040 * lg, 0.070 * lg, 0.026 * lg, 0.034 * lg, 0.04, HB_TIB_L, HB_TIB_L, 0);      /* perna */
     hz_pair(f, 0.150, 0.80, -0.615, 0.145, 0.665, -0.742, 0.014 * lg, 0.017 * lg, 0.015 * lg, 0.016 * lg, 0.022, HB_TIB_L, HB_MET_L, 0);      /* tendao do jarrete */
+    hz_pair(f, 0.150, 0.79, -0.600, 0.145, 0.655, -0.712, 0.013 * lg, 0.036 * lg, 0.014 * lg, 0.026 * lg, 0.03, HB_TIB_L, HB_MET_L, 0);      /* pele entre a perna e o tendao */
     hz_pair(f, 0.145, 0.668, -0.742, 0.144, 0.575, -0.728, 0.019 * lg, 0.021 * lg, 0.021 * lg, 0.024 * lg, 0.03, HB_MET_L, HB_MET_L, 0);      /* ponta do jarrete */
     hz_pair(f, 0.085, 1.45, 0.43, 0.150, 1.16, 0.675, 0.075 * mu, 0.090, 0.070 * mu, 0.105, 0.07, HB_SCAP_L, HB_SCAP_L, 0);      /* escapula */
     hz_pair(f, 0.160, 1.135, 0.715, 0.160, 1.09, 0.700, 0.048 * mu, 0.072, 0.044 * mu, 0.066, 0.06, HB_SCAP_L, HB_HUM_L, 0);      /* ponta do ombro */
@@ -123,11 +124,12 @@ static void hz_field(HzField *f, double bulk) {      /* bulk: -1 leve (puro-sang
     hz_pair(f, 0.060 * nk, 1.72, 0.80, 0.105, 1.47, 0.52, 0.050, 0.080, 0.065, 0.10, 0.07, HB_NECK3, HB_SCAP_L, 0);      /* lateral do pescoco */
     hz_pair(f, 0.235 * tw, 1.05, -0.05, 0.215 * tw, 1.02, 0.18, 0.045, 0.13, 0.040, 0.12, 0.09, HB_BODY, HB_BODY, 0);      /* costelas */
     hz_pair(f, 0.045, 1.545, -0.36, 0.045, 1.50, -0.05, 0.045, 0.045, 0.045, 0.040, 0.05, HB_LOIN, HB_BODY, 0);      /* lombo, dos dois lados da espinha */
+    hz_prim(f, gv(0, 1.37, 0.855), gv(0, 1.13, 0.795), 0.085, 0.050, 0.085, 0.050, 0.07, HB_NECK1, HB_CHEST);      /* base do pescoco, na frente */
     /* o que afunda */
     hz_pair(f, 0.118 * nk, 1.70, 1.045, 0.150, 1.29, 0.815, 0.012, 0.012, 0.016, 0.016, 0.045, HB_NECK1, HB_NECK1, 1);      /* sulco da jugular */
     hz_pair(f, 0.322 * tw, 1.31, -0.255, 0.318 * tw, 1.20, -0.275, 0.040, 0.055, 0.035, 0.050, 0.07, HB_LOIN, HB_LOIN, 1);      /* vazio */
     hz_pair(f, 0.236, 1.10, 0.545, 0.232, 1.26, 0.61, 0.018, 0.018, 0.014, 0.014, 0.05, HB_SCAP_L, HB_SCAP_L, 1);      /* entre a escapula e o triceps */
-    hz_pair(f, 0.205, 0.94, -0.500, 0.215, 1.18, -0.600, 0.012, 0.014, 0.010, 0.012, 0.045, HB_FEM_L, HB_FEM_L, 1);      /* sulco da coxa */
+    hz_pair(f, 0.205, 0.94, -0.500, 0.215, 1.18, -0.600, 0.004, 0.006, 0.004, 0.005, 0.045, HB_FEM_L, HB_FEM_L, 1);      /* sulco da coxa */
     hz_pair(f, 0.0, 1.16, 0.875, 0.0, 1.00, 0.80, 0.014, 0.020, 0.014, 0.024, 0.05, HB_CHEST, HB_CHEST, 1);      /* meio do peito */
     hz_pair(f, 0.0, 1.20, -0.86, 0.0, 0.98, -0.72, 0.022, 0.055, 0.020, 0.050, 0.05, HB_PELVIS, HB_PELVIS, 1);      /* entre as nadegas */
 
@@ -147,14 +149,15 @@ static void hz_field(HzField *f, double bulk) {      /* bulk: -1 leve (puro-sang
     hz_pair(f, HD(0.555, -0.062, 0.0), HD(0.575, -0.052, 0.0), 0.026 * hk, 0.018 * hk, 0.026 * hk, 0.016 * hk, 0.02, HB_JAW, HB_JAW, 0);      /* queixo */
     for (int g = 0; g < 2; g++) {      /* orelha: concha virada para a frente e para fora */
         const double m = g ? -1 : 1; const int b = g ? HB_EAR_R : HB_EAR_L; const GV3 a = hz_hd(f, -0.010, 0.068, m * 0.050), t = gv(m * 0.078 * hk, a.y + 0.165 * hk, a.z + 0.030 * hk); const GV3 md = gv_lerp(a, t, 0.42); HzPrim *p;
-        hz_prim(f, a, gv(md.x + m * 0.006, md.y, md.z), 0.026 * hk, 0.026 * hk, 0.034 * hk, 0.027 * hk, 0.018, b, b); hz_prim(f, gv(md.x + m * 0.006, md.y, md.z), t, 0.034 * hk, 0.027 * hk, 0.007 * hk, 0.007 * hk, 0.012, b, b);
-        p = hz_prim(f, gv(md.x + m * 0.010, md.y - 0.040, md.z + 0.024), gv(t.x, t.y - 0.022, t.z + 0.010), 0.019 * hk, 0.018 * hk, 0.004 * hk, 0.006 * hk, 0.010, b, b); p->cut = 1; }
+        const GV3 e1 = gv(gv_lerp(a, t, 0.30).x + m * 0.007, gv_lerp(a, t, 0.30).y, gv_lerp(a, t, 0.30).z), e2 = gv(gv_lerp(a, t, 0.68).x + m * 0.007, gv_lerp(a, t, 0.68).y, gv_lerp(a, t, 0.68).z + 0.002);
+        hz_prim(f, a, e1, 0.024 * hk, 0.024 * hk, 0.030 * hk, 0.023 * hk, 0.018, b, b); hz_prim(f, e1, e2, 0.030 * hk, 0.023 * hk, 0.023 * hk, 0.016 * hk, 0.012, b, b); hz_prim(f, e2, t, 0.023 * hk, 0.016 * hk, 0.005 * hk, 0.005 * hk, 0.010, b, b);
+        p = hz_prim(f, gv(md.x + m * 0.012, md.y - 0.048, md.z + 0.023), gv(t.x + m * 0.002, t.y - 0.018, t.z + 0.009), 0.017 * hk, 0.019 * hk, 0.004 * hk, 0.006 * hk, 0.007, b, b); p->cut = 1; }
 #undef HD
 }
 /* casco: tronco de cone inclinado, chato embaixo */
 static const double HZ_HC[2][2] = {{0.540, 0.568}, {-0.632, -0.606}};      /* centro em z na coroa e na sola */
 static double hz_hoof_d(const HzField *f, GV3 p, int hind) {
-    const double hx = hind ? 0.142 : 0.148, H = 0.098, u = geo_clamp(p.y / H, 0, 1), c = HZ_HC[hind][1] + (HZ_HC[hind][0] - HZ_HC[hind][1]) * u, w = ((hind ? 0.064 : 0.067) + (0.046 - 0.066) * u) * f->hoof, l = ((hind ? 0.073 : 0.074) + (0.048 - 0.074) * u) * f->hoof, x = fabs(p.x) - hx, z = p.z - c, e = 2.3;
+    const double hx = hind ? 0.142 : 0.148, H = 0.098, u = geo_clamp(p.y / H, 0, 1), c = HZ_HC[hind][1] + (HZ_HC[hind][0] - HZ_HC[hind][1]) * u, w = ((hind ? 0.064 : 0.067) + (0.053 - 0.066) * u) * f->hoof, l = ((hind ? 0.073 : 0.074) + (0.055 - 0.074) * u) * f->hoof, x = fabs(p.x) - hx, z = p.z - c, e = 2.3;
     const double q = pow(pow(fabs(x) / w, e) + pow(fabs(z) / l, e), 1 / e), len = hypot(x, z), d = q < 1e-6 ? -w : fmax(len * (1 - 1 / q), -w); return fmax(d * 0.93, fmax(-p.y, p.y - H));
 }
 /* o campo inteiro. part: 0 pele, 1 casco (de qual forma o ponto e) */
@@ -162,7 +165,7 @@ static double hz_eval(const HzField *f, GV3 p, int *part) {
     double d = 10, u; if (part) *part = 0; for (int i = 0; i < f->nt; i++) { const double e = hz_tube_d(&f->t[i], p, &u); if (e < d + f->t[i].k) d = hz_smin(d, e, f->t[i].k); }
     for (int i = 0; i < f->np; i++) if (!f->p[i].cut) { const double e = hz_prim_d(&f->p[i], p, &u); if (e < d + f->p[i].k) d = hz_smin(d, e, f->p[i].k); }
     for (int i = 0; i < f->np; i++) if (f->p[i].cut) { const double e = -hz_prim_d(&f->p[i], p, &u); if (e > d - f->p[i].k) d = -hz_smin(-d, -e, f->p[i].k); }
-    if (p.y < 0.22) { const double h = hz_hoof_d(f, p, p.z < 0); if (part) *part = h < d; d = hz_smin(d, h, 0.004); d = fmax(d, -p.y); } return d;
+    if (p.y < 0.22) { const double h = hz_hoof_d(f, p, p.z < 0); if (part) *part = h < d; d = hz_smin(d, h, 0.010); d = fmax(d, -p.y); } return d;
 }
 static double hz_evalf(GV3 p, void *u) { return hz_eval((const HzField *)u, p, NULL); }
 static GV3 hz_grad(const HzField *f, GV3 p, double e) { return gv_norm(gv(hz_eval(f, gv(p.x + e, p.y, p.z), NULL) - hz_eval(f, gv(p.x - e, p.y, p.z), NULL), hz_eval(f, gv(p.x, p.y + e, p.z), NULL) - hz_eval(f, gv(p.x, p.y - e, p.z), NULL), hz_eval(f, gv(p.x, p.y, p.z + e), NULL) - hz_eval(f, gv(p.x, p.y, p.z - e), NULL))); }
