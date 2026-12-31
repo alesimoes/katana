@@ -185,7 +185,8 @@ static void gr_moto(SiModel *m, const ObLook *k) {
 static void gr_spoked(SiModel *m, const ObLook *k, SiV c, double R, double hub) {
     { const double w = .0125, p[][2] = {{-w, R}, {-w - .002, R - .002}, {-w, R - .018}, {-.006, R - .024}, {.006, R - .024}, {w, R - .018}, {w + .002, R - .002}, {w, R}, {w - .003, R - .006}, {-w + .003, R - .006}, {-w, R}}; double q[11][2]; for (int i = 0; i < 11; i++) memcpy(q[i], p[10 - i], sizeof q[i]); gr_lathe(m, k, (const double (*)[2])q, 11, ARM_BLACK, c, GR_AX); }
     for (int e = -1; e < 2; e += 2) for (int i = 0; i < 16; i++) { const double a = 2 * GEO_PI * (i + (e > 0 ? .5 : 0)) / 16, b = a + (i & 1 ? 1 : -1) * .95; gr_rod(m, k, si_add(c, si_v(e * hub, .026 * cos(b), .026 * sin(b))), si_add(c, si_v(0, (R - .022) * cos(a), (R - .022) * sin(a))), .0013, ARM_STEEL); }
-    for (int e = -1; e < 2; e += 2) GL(ARM_ALU, si_add(c, si_v(e * hub, 0, 0)), GR_AX, {-.002, 0}, {-.002, .029}, {-.001, .030}, {.001, .030}, {.002, .029}, {.002, 0}); gr_rod(m, k, si_add(c, si_v(-hub, 0, 0)), si_add(c, si_v(hub, 0, 0)), .014, ARM_ALU); gr_tyre(m, k, c, .340, .0195, .0195, 1);
+    for (int e = -1; e < 2; e += 2) GL(ARM_ALU, si_add(c, si_v(e * hub, 0, 0)), GR_AX, {-.002, 0}, {-.002, .029}, {-.001, .030}, {.001, .030}, {.002, .029}, {.002, 0});
+    gr_rod(m, k, si_add(c, si_v(-hub, 0, 0)), si_add(c, si_v(hub, 0, 0)), .014, ARM_ALU); gr_tyre(m, k, c, .340, .0195, .0195, 1);
 }
 static void gr_bike(SiModel *m, const ObLook *k0) {
     ObLook kk = *k0; if (!kk.has_body) { ob_hex(0x14549c, kk.body); kk.has_body = 1; } const ObLook *k = &kk; gr_part = 0; const SiV bb = {0, GR_BCY, GR_BCZ}, st = {0, .745, -.0315}, h1 = {0, .765, .5351}, h0 = {0, .885, .4915}, rx = {0, .34, -.30}, fx = {0, .34, .735};
@@ -287,5 +288,6 @@ static int gr_rig(const char *heavy, const char *done, const GrKind *g, double s
     for (int i = 0; i < m->nv; i++) { u[i] = i; const uint32_t w = gr_cell(1e-4, m->V[i].p, 0, 0, 0) & 0xfffff; for (int e = hs[w]; e >= 0; e = nx[e]) if (!memcmp(m->V[e].p, m->V[i].p, 12)) { u[i] = gr_root(u, e); break; } nx[i] = hs[w]; hs[w] = i; }
     part = xalloc((size_t)m->nt, sizeof *part); for (int t = 0; t < m->nt; t++) { const int *v = m->T[t].v; for (int e = 1; e < 3; e++) u[gr_root(u, v[e])] = gr_root(u, v[0]); float c3[3]; for (int e = 0; e < 3; e++) c3[e] = (m->V[v[0]].p[e] + m->V[v[1]].p[e] + m->V[v[2]].p[e]) / 3; int n = gr_nearest(&G, c3); for (int e = 0; e < 3 && n < 0; e++) n = gr_nearest(&G, m->V[v[e]].p); part[t] = n < 0 ? -1 : hp[n]; }
     int (*vote)[GR_MAXP + 1] = xalloc((size_t)m->nv, sizeof *vote); for (int t = 0; t < m->nt; t++) { int *w = vote[gr_root(u, m->T[t].v[0])]; w[GR_MAXP]++; if (part[t] >= 0) w[part[t]]++; } for (int t = 0; t < m->nt; t++) { const int *w = vote[gr_root(u, m->T[t].v[0])]; int e = 0; for (int i = 1; i < GR_MAXP; i++) if (w[i] > w[e]) e = i; if (part[t] < 0 || w[e] >= .85 * w[GR_MAXP]) part[t] = e; }
-    for (int i = 0; i < m->nv; i++) si_put3(m->V[i].p, si_mul(si_f3(m->V[i].p), k)); gr_bones(m, g, part, k); free(vote); free(part); free(u); free(hs); free(nx); free(G.head); free(G.next); free(hp); si_free(&h); return 1;
+    for (int i = 0; i < m->nv; i++) si_put3(m->V[i].p, si_mul(si_f3(m->V[i].p), k));
+    gr_bones(m, g, part, k); free(vote); free(part); free(u); free(hs); free(nx); free(G.head); free(G.next); free(hp); si_free(&h); return 1;
 }
