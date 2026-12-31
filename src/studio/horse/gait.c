@@ -41,7 +41,7 @@ static void hz_pose(const double *c, HzPose *o) {
     static const double NK[4] = {0.40, 0.22, 0.18, 0.20}; for (int i = 0; i < 4; i++) HZ_J(HB_NECK1 + i, si_qmul(HZ_RY(c[HC_NYAW] * 0.22), HZ_RX(c[HC_NECK] * NK[i]))); HZ_J(HB_HEAD, si_qmul(HZ_RY(c[HC_NYAW] * 0.12), HZ_RX(c[HC_HEAD]))); HZ_J(HB_JAW, HZ_RX(c[HC_JAW])); for (int s = 0; s < 2; s++) HZ_J(HB_EAR_L + s, si_qmul(HZ_RY((s ? 1 : -1) * c[HC_EAR] * 0.6), HZ_RX(-c[HC_EAR])));
     for (int i = 0; i < 4; i++) hz_limb(o, i, c, c[HC_PITCH] + c[HC_CHEST], c[HC_PITCH] + c[HC_LOIN]);
     for (int i = 0; i < 6; i++) { static const double L[6] = {0.75, 0.45, -0.15, -0.10, -0.05, 0}, W[6] = {0.10, 0.18, 0.20, 0.20, 0.18, 0.14}; HZ_J(HB_TAIL1 + i, si_qmul(HZ_RZ(c[HC_TSW] * W[i] * 1.5), HZ_RX(c[HC_TAIL] * L[i]))); }
-    for (int i = 0; i < 4; i++) HZ_J(HB_MANE1 + i, HZ_RX(c[HC_BACK])); HZ_J(HB_FORE, HZ_RX(-0.5 * c[HC_BACK] - 0.6 * c[HC_MANE])); HZ_J(HB_SADDLE, ((SiQ){0, 0, 0, 1})); HZ_J(HB_STIR_L, HZ_RX(c[HC_STIR])); HZ_J(HB_STIR_R, HZ_RX(c[HC_STIR])); HZ_J(HB_HOLD, ((SiQ){0, 0, 0, 1}));
+    for (int i = 0; i < 4; i++) HZ_J(HB_MANE1 + i, HZ_RX(c[HC_BACK])); HZ_J(HB_FORE, HZ_RX(-0.5 * c[HC_BACK] - 0.6 * c[HC_MANE])); HZ_J(HB_SADDLE, ((SiQ){0, 0, 0, 1})); HZ_J(HB_STIR_L, HZ_RX(c[HC_STIR])); HZ_J(HB_STIR_R, HZ_RX(c[HC_STIR])); HZ_J(HB_HOLD, ((SiQ){0, 0, 0, 1})); { const SiV f = si_qrot(o->D[HB_BODY], si_v(0, 0, 1)); const double up = geo_clamp(asin(geo_clamp(f.y, -1, 1)) / HZ_DEG, 0, 60); o->P[HB_HOLD] = gv_add(o->P[HB_HOLD], hz_rot(o->D[HB_SADDLE], gv(0, -0.0010 * up, 0.0030 * up))); }      /* ele empina, e a mao avanca pelo pescoco */
 #undef HZ_J
 }
 typedef struct { char name[24]; int loop, n; double T, speed, *c, rise; HzPose *f; } HzClip;      /* n quadros, o ultimo no fim; speed: m/s de um cavalo de 1,60 m */
@@ -128,7 +128,7 @@ static void hz_track(SiClip *a, int bone, int path, int n, double T, const float
 static void hz_store(SiModel *m, const HzClip *k, double scale) {
     m->C = realloc(m->C, (size_t)(m->nc + 1) * sizeof *m->C); SiClip *a = &m->C[m->nc++]; memset(a, 0, sizeof *a); snprintf(a->name, sizeof a->name, "%s", k->name); a->dur = k->T; float *v = xalloc((size_t)k->n * 4, 4);
     for (int b = 1; b < HB_N; b++) { double mv = 0; const int p = HZ_B[b].par; SiQ last = {0, 0, 0, 1}; for (int i = 0; i < k->n; i++) { SiQ q = si_qnorm(si_qmul(si_qinv(k->f[i].D[p]), k->f[i].D[b])); if (q.x * last.x + q.y * last.y + q.z * last.z + q.w * last.w < 0) q = (SiQ){-q.x, -q.y, -q.z, -q.w}; last = q; v[4 * i] = (float)q.x; v[4 * i + 1] = (float)q.y; v[4 * i + 2] = (float)q.z; v[4 * i + 3] = (float)q.w; mv = fmax(mv, 1 - fabs(q.w)); } if (mv > 1e-9) hz_track(a, b, 1, k->n, k->T, v); }
-    for (int i = 0; i < k->n; i++) si_put3(v + 3 * i, hz_si(gv_mul(k->f[i].P[HB_BODY], scale))); hz_track(a, HB_BODY, 0, k->n, k->T, v); free(v);
+    for (int i = 0; i < k->n; i++) si_put3(v + 3 * i, hz_si(gv_mul(k->f[i].P[HB_BODY], scale))); hz_track(a, HB_BODY, 0, k->n, k->T, v); double far_ = 0; for (int i = 0; i < k->n; i++) { const HzPose *o = &k->f[i]; const GV3 l = hz_rot(si_qinv(o->D[HB_SADDLE]), gv_sub(o->P[HB_HOLD], o->P[HB_SADDLE])); far_ = fmax(far_, gv_dist(l, gv_sub(hz_r(HB_HOLD), hz_r(HB_SADDLE)))); si_put3(v + 3 * i, hz_si(gv_mul(l, scale))); } if (far_ > 1e-4) hz_track(a, HB_HOLD, 0, k->n, k->T, v); free(v);
 }
 
 /* ---- conferencia em texto ---- casco no chao parado, pernas dentro do alcance, ciclo que fecha, angulos das juntas */

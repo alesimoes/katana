@@ -11,6 +11,7 @@
 #include "studio/horse/tack.c"      /* sela e arreios */
 #include "studio/horse/gait.c"      /* andamentos */
 #include "studio/horse/make.c"      /* do pedido ao modelo */
+#include "studio/horse/rider.c"     /* o cavaleiro na sela */
 #ifdef __clang__
 #pragma float_control(pop)
 #endif

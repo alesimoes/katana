@@ -5,15 +5,15 @@ typedef struct { const char *name, *words; float body[3], low[3], point[3], mane
 static const HzCoat HZ_COATS[] = {
     {"bay", "castanho|baio-escuro|zaino", C3(0x74401F), C3(0x9A6235), C3(0x17110E), C3(0x14100E), C3(0x2C2723), 0.62f, 0.10f, 0.35f, 0.75f, 0},
     {"dark_bay", "castanho-escuro|marrom-escuro", C3(0x3E2417), C3(0x6B4024), C3(0x120E0C), C3(0x100D0C), C3(0x2A2522), 0.70f, 0.08f, 0.55f, 0.65f, 0},
-    {"chestnut", "alazao|ruivo|avermelhado|vermelho|marrom", C3(0x8A4420), C3(0xA9683A), C3(0x7C3B1B), C3(0x7E3F1E), C3(0x6B5A48), 0, 0.06f, 0.25f, 0.30f, 0},
-    {"black", "preto|negro|murzelo", C3(0x1B1816), C3(0x2A231F), C3(0x110F0E), C3(0x0E0D0D), C3(0x24211F), 0.6f, 0.05f, 0.1f, 0.2f, 0},
-    {"gray", "tordilho|cinza|rodado", C3(0xA7A6A3), C3(0xC4C2BD), C3(0x4B4947), C3(0x6E6C6A), C3(0x37332F), 0.55f, 0.75f, 0.15f, 0.8f, 0},
-    {"white", "branco", C3(0xDEDAD1), C3(0xE6E2DA), C3(0xD4CEC4), C3(0xE6E2D8), C3(0x7A6D5C), 0, 0.02f, 0.05f, 0.7f, 0},
-    {"palomino", "palomino|dourado|amarilho|loiro", C3(0xB98343), C3(0xD0A468), C3(0xC08E50), C3(0xE4D9BF), C3(0x6B5A48), 0, 0.18f, 0.2f, 0.35f, 0},
-    {"buckskin", "baio|bege|areia", C3(0xB58E57), C3(0xC9A872), C3(0x1C1613), C3(0x16110F), C3(0x2C2723), 0.6f, 0.12f, 0.35f, 0.75f, 0},
-    {"dun", "lobuno|gateado|rato", C3(0x8E7B66), C3(0xA6947E), C3(0x2A221D), C3(0x231C19), C3(0x2C2723), 0.58f, 0.04f, 0.2f, 0.7f, 0},
-    {"pinto", "malhado|pampa|manchado", C3(0x6E3A1D), C3(0x8A5530), C3(0x6E3A1D), C3(0x2A1A12), C3(0x6B5A48), 0, 0.03f, 0.2f, 0.4f, 1},
-    {"appaloosa", "appaloosa|pintado|pintas", C3(0x7A4526), C3(0x935C38), C3(0x4A2A19), C3(0x2E1C14), C3(0x5A4C40), 0.4f, 0.03f, 0.25f, 0.5f, 2} };
+    {"chestnut", "alazao|alaza|ruivo|ruiva|avermelhado|vermelho|vermelha|marrom|brown|sorrel", C3(0x8A4420), C3(0xA9683A), C3(0x7C3B1B), C3(0x7E3F1E), C3(0x6B5A48), 0, 0.06f, 0.25f, 0.30f, 0},
+    {"black", "preto|preta|negro|negra|murzelo|murzela", C3(0x1B1816), C3(0x2A231F), C3(0x110F0E), C3(0x0E0D0D), C3(0x24211F), 0.6f, 0.05f, 0.1f, 0.2f, 0},
+    {"gray", "tordilho|tordilha|cinza|rodado|grey", C3(0xA7A6A3), C3(0xC4C2BD), C3(0x4B4947), C3(0x6E6C6A), C3(0x37332F), 0.55f, 0.75f, 0.15f, 0.8f, 0},
+    {"white", "branco|branca", C3(0xDEDAD1), C3(0xE6E2DA), C3(0xD4CEC4), C3(0xE6E2D8), C3(0x7A6D5C), 0, 0.02f, 0.05f, 0.7f, 0},
+    {"palomino", "palomino|palomina|dourado|dourada|amarilho|amarilha|loiro|loira|golden", C3(0xB98343), C3(0xD0A468), C3(0xC08E50), C3(0xE4D9BF), C3(0x6B5A48), 0, 0.18f, 0.2f, 0.35f, 0},
+    {"buckskin", "baio|baia|bege|areia", C3(0xB58E57), C3(0xC9A872), C3(0x1C1613), C3(0x16110F), C3(0x2C2723), 0.6f, 0.12f, 0.35f, 0.75f, 0},
+    {"dun", "lobuno|lobuna|gateado|gateada|rato", C3(0x8E7B66), C3(0xA6947E), C3(0x2A221D), C3(0x231C19), C3(0x2C2723), 0.58f, 0.04f, 0.2f, 0.7f, 0},
+    {"pinto", "malhado|malhada|pampa|manchado|manchada|paint|spotted", C3(0x6E3A1D), C3(0x8A5530), C3(0x6E3A1D), C3(0x2A1A12), C3(0x6B5A48), 0, 0.03f, 0.2f, 0.4f, 1},
+    {"appaloosa", "appaloosa|pintado|pintada|pintas", C3(0x7A4526), C3(0x935C38), C3(0x4A2A19), C3(0x2E1C14), C3(0x5A4C40), 0.4f, 0.03f, 0.25f, 0.5f, 2} };
 #undef C3
 #define HZ_NCOAT ((int)(sizeof HZ_COATS / sizeof *HZ_COATS))
 static uint32_t hz_h3(int x, int y, int z) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u + 0x9E3779B9u; h = (h ^ h >> 13) * 1274126177u; return h ^ h >> 16; }
@@ -31,7 +31,7 @@ static GV3 hz_flow(const HzField *f, GV3 p, GV3 n) {
     GV3 d; const double k = f->head, y = (p.y - HZ_HY) / k, z = (p.z - HZ_HZ) / k, s = -HZ_HA * y + HZ_HB * z; if (z > -0.03 && p.y > 1.3 && s > 0.0) d = gv(0, -HZ_HA * 0.6 - 0.2, HZ_HB * 0.3 - 0.5); else if (p.y < 0.85) d = gv(0, -1, -0.12); else if (p.z > 0.55) d = gv(0, -0.75, -0.75); else d = gv(0, -0.40 - 0.5 * hz_step(1.2, 0.85, p.y), -1);
     d = gv_mad(d, n, -gv_dot(d, n)); return gv_len(d) < 1e-3 ? gv_perp(n) : gv_norm(d);
 }
-typedef struct { const HzCoat *coat; float body[3]; int own, face; double socks[4]; unsigned seed; } HzLook;      /* own: a cor do corpo veio do pedido; face: 0 nada, 1 estrela, 2 faixa, 3 frente aberta, 4 estrela e focinho; socks: altura do branco em cada pata (dianteiras E, D, traseiras E, D) */
+typedef struct { const HzCoat *coat; float body[3], hair[3]; int own, hairown, face; double socks[4]; unsigned seed; } HzLook;      /* own: a cor do corpo veio do pedido; face: 0 nada, 1 estrela, 2 faixa, 3 frente aberta, 4 estrela e focinho; socks: altura do branco em cada pata (dianteiras E, D, traseiras E, D) */
 /* cor, rugosidade do ponto p (corpo de referencia) */
 static void hz_color(const HzField *f, const HzLook *l, GV3 p, GV3 n, double *c, double *rough) {
     const HzCoat *k = l->coat; const float *body = l->own ? l->body : k->body; for (int i = 0; i < 3; i++) c[i] = body[i]; *rough = 0.62; const GV3 q = gv_add(p, gv(l->seed % 97 * 3.1, l->seed % 89 * 2.3, l->seed % 83 * 1.7)); float low[3]; for (int i = 0; i < 3; i++) low[i] = l->own ? (float)fmin(1, body[i] * 1.22 + 0.02) : k->low[i];

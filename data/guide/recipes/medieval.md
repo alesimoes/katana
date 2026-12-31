@@ -15,4 +15,4 @@ needs: StudioEra
 5. FiveM: the realm as a map.
 > StudioFivem {"file": "places/realm.glb", "kind": "map", "name": "realm", "at": "-2000,6000,2", "out": "resources/realm"}
 6. A medieval game: do not put the pieces together by hand; start with GameProject and `era`.
-Period clothes, armour and horses are not made: say so.
+A horse, with or without its rider, is StudioHorse. Period clothes are not made: say so.

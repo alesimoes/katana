@@ -104,7 +104,7 @@ s = Stdio("--studio")
 check("initialize", s.hello["result"]["protocolVersion"] == "2025-11-25" and s.hello["result"]["serverInfo"]["name"] == "katana-studio", s.hello)
 check("instructions", "StudioTaskStatus" in s.hello["result"]["instructions"], s.hello)
 tools = {t["name"]: t for t in s.ask("tools/list")["result"]["tools"]}
-want = "Studio StudioMake StudioVehicle StudioCity StudioWorld StudioCharacter StudioRender StudioFinish StudioFivem StudioSound StudioMotion GameProject GameThing GameChapter GameMission StudioTaskStart StudioTaskStatus StudioTaskCancel"
+want = "Studio StudioMake StudioVehicle StudioHorse StudioCity StudioWorld StudioCharacter StudioRender StudioFinish StudioFivem StudioSound StudioMotion GameProject GameThing GameChapter GameMission StudioTaskStart StudioTaskStatus StudioTaskCancel"
 check("every studio tool", all(t in tools for t in want.split()), sorted(tools))
 check("only the studio", not {"Read", "Write", "Bash", "Grep"} & set(tools), sorted(tools))
 bad = [n for n, t in tools.items() if len(t["description"]) < 60 or t["inputSchema"]["type"] != "object" or not arrays_ok(t["inputSchema"]) or not set(t["inputSchema"].get("required", [])) <= set(t["inputSchema"]["properties"])]

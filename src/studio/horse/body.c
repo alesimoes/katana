@@ -21,7 +21,7 @@ static const HzBone HZ_B[HB_N] = {
     {"tail_1", HB_PELVIS, 0, 1.495, -0.735}, {"tail_2", HB_TAIL1, 0, 1.455, -0.835}, {"tail_3", HB_TAIL2, 0, 1.31, -0.885}, {"tail_4", HB_TAIL3, 0, 1.12, -0.895}, {"tail_5", HB_TAIL4, 0, 0.90, -0.895}, {"tail_6", HB_TAIL5, 0, 0.66, -0.89},
     {"mane_1", HB_NECK1, 0, 1.66, 0.53}, {"mane_2", HB_NECK2, 0, 1.79, 0.69}, {"mane_3", HB_NECK3, 0, 1.90, 0.82}, {"mane_4", HB_NECK4, 0, 2.00, 0.94}, {"forelock", HB_HEAD, 0, 2.05, 1.12},
     {"saddle", HB_BODY, 0, 1.52, 0.06}, {"stirrup_L", HB_SADDLE, 0.24, 1.42, 0.12}, {"stirrup_R", HB_SADDLE, -0.24, 1.42, 0.12},
-    {"rein_hold", HB_SADDLE, 0, 1.76, 0.30} };
+    {"rein_hold", HB_SADDLE, 0, 1.730, 0.365} };
 
 typedef struct { double x, y, z, rf, rb, w, ef, eb, b; } HzSt;      /* centro; raio do lado de cima (ou da frente) e de baixo; meia largura; expoentes da secao; b: posicao na lista de ossos do tubo */
 #define HZ_SUB 6
