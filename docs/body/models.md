@@ -58,6 +58,11 @@ joints are in the right place in that mesh, so it is the mesh that is corrected:
 until each segment, measured from joint centre to joint centre, has the length wanted for the age and sex. The same shapes move skin, joints and clothes together,
 so weights stay valid. The reference is de Leva (1996) for adults, cited from memory; for children it is interpolated and approximate.
 
+Thickness is corrected the same way (`hu_girths`). The base mesh gave an average woman an upper arm of 24 cm around, below the 5th percentile of women, and everybody a wrist of 12 to 14 cm.
+Each limb is measured on its own skin as a tape does, and the skin moves away from the bone by what is missing; clothes, gloves and armour follow because they rest on it. The upper arm follows
+NCHS, Vital and Health Statistics 3(46) (2015-2018): men of 30 to 39 years, 29.2 cm at the 5th percentile and 35.2 at the median; women, 25.1 and 32.0. The average body here has 33.5 and 29.5 cm,
+a little below the median, because that population is overweight. Elbow, forearm, wrist, palm, thigh and calf are proportions of the arm, by approximation.
+
 Around that mean each person has a place of their own, drawn from the seed: height, fat, muscle, trunk against legs, arms, hands, shoulders, hips, neck, head and
 23 traits of the face (`hu_frame`, `hu_face`). A word moves the draw, it does not fix it: two people asked with the same words still differ. In a game project
 a character of role `civil` or `enemy` with `count` above 1 gets up to three bodies, which share sex and clothes and differ in the rest.
