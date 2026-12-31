@@ -4,7 +4,7 @@
 typedef struct { float r[3][3], t[3]; } FvXf;
 typedef struct { float p[3], n[3], t[4], uv[2]; } FvVx;
 typedef struct { int mat, bone, node, level; FvVx *v; uint32_t *ix; uint32_t nv, ni; int uv, tan; } FvPrim;      /* pontos no espaco do objeto */
-typedef struct { char name[64], sh[40], layer[16], col[40]; int light, img[3], blend, cut; float base[4], em[3], rough, metal; } FvMat;      /* img: cor, relevo, rugosidade e metal */
+typedef struct { char name[64], sh[40], layer[16], col[40]; int light, img[3], blend, cut; float base[4], em[3], rough, metal; int bare; } FvMat;      /* img: cor, relevo, rugosidade e metal; bare: o arquivo nao diz nada do metal */
 typedef struct { uint8_t *f; size_t n; } FvImg;
 typedef struct { FvPrim *p; int np, cp; FvMat *m; int nm; FvImg *im; int nim; } FvSrc;
 typedef struct { char name[64]; int parent, tag, flags, lim; FvXf w, l; float lo[3], hi[3]; } FvBone;      /* w: no objeto; l: em relacao ao pai */
@@ -83,7 +83,7 @@ static void fs_mats(const StJ *r, FvSrc *g, int vehicle) {
     for (int i = 0; i < g->nm; i++) {
         const StJ *m = none ? NULL : sj_at(ms, i), *pb = sj_get(m, "pbrMetallicRoughness"), *x = sj_get(sj_get(m, "extras"), "katana"); FvMat *o = &g->m[i]; for (int k = 0; k < 4; k++) o->base[k] = 1;
         snprintf(o->name, sizeof o->name, "%s", sj_s(m, "name", "")); if (!o->name[0]) snprintf(o->name, sizeof o->name, "material_%d", i);
-        fs_nums(sj_get(pb, "baseColorFactor"), o->base, 4); fs_nums(sj_get(m, "emissiveFactor"), o->em, 3); o->rough = (float)sj_d(pb, "roughnessFactor", 1); o->metal = (float)sj_d(pb, "metallicFactor", 1);
+        fs_nums(sj_get(pb, "baseColorFactor"), o->base, 4); fs_nums(sj_get(m, "emissiveFactor"), o->em, 3); o->rough = (float)sj_d(pb, "roughnessFactor", 1); o->metal = (float)sj_d(pb, "metallicFactor", 1); o->bare = !sj_get(pb, "metallicFactor") && !sj_get(pb, "metallicRoughnessTexture");
         o->img[0] = fs_tex(r, pb, "baseColorTexture"); o->img[1] = fs_tex(r, m, "normalTexture"); o->img[2] = fs_tex(r, pb, "metallicRoughnessTexture"); const char *al = sj_s(m, "alphaMode", "OPAQUE"); o->blend = !strcmp(al, "BLEND"); o->cut = !strcmp(al, "MASK");
         o->light = (int)sj_d(x, "light_id", 0); snprintf(o->layer, sizeof o->layer, "%s", sj_s(x, "layer", "")); snprintf(o->col, sizeof o->col, "%s", sj_s(x, "gta_collision", "")); const int em = o->em[0] + o->em[1] + o->em[2] > .02f;
         const char *sh = sj_s(x, "gta", ""); const int paint = !strncmp(o->name, "paint", 5) || !strncmp(o->name, "body", 4);

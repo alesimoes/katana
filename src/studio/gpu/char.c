@@ -144,6 +144,8 @@ static float *sg_beard_cover(const SgChar *c, const SgGroom *g) {
     for (int v = 0; v < nv; v++) w[v] = mid > 0 ? vw_clampf(w[v] / mid, 0, 1) : 0; free(s); free(skin); free(head); free(next); return w;
 }
 static int sg_is_beard(const SgStyle *st) { return fabsf(st->len - .009f) > 1e-5f && fabsf(st->len - .010f) > 1e-5f; }      /* os outros penteados do rosto: sobrancelha e cilios */
+/* os cilios sao um pouco mais escuros que o cabelo, e nao pretos em todo mundo: no loiro e no grisalho sao castanhos */
+static SgStyle sg_lash_tint(const SgStyle *lash, const SgStyle *hair) { SgStyle s = *lash; s.eu = vw_clampf(1.5f * hair->eu + 1.3f, 1.5f, 8); s.ph = hair->ph > 0 ? fminf(.5f * hair->ph, .5f) : .15f; return s; }
 #define SG_LID 20
 static int sg_lashes(SgGroom *g, const SgChar *c, const SgStyle *hair) {      /* a tira do arquivo diz onde estao as palpebras; delas sai uma linha de raizes por palpebra, e os fios nascem por igual ao longo dela */
     const SgSurf *b = &c->lash; if (!b->nt) return 0; float *d = xalloc((size_t)b->nv, 4); VwV3 *q = xalloc((size_t)b->nv, sizeof *q), nn; for (int i = 0; i < b->nv; i++) { q[i] = b->p[i]; d[i] = sg_near(&c->scalp, b->p[i], &q[i], &nn); }
@@ -165,5 +167,5 @@ static int sg_lashes(SgGroom *g, const SgChar *c, const SgStyle *hair) {      /*
             }
         }
     }
-    SgStyle st = *hair; st.np = 12; st.len = .010f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = 0; st.rad = 48e-6f; st.tip = .12f; st.eu = 8; if (n) sg_hairlets(g, h, n, &st); free(h); free(d); free(q); return n;
+    SgStyle st = *hair; st.np = 12; st.len = .010f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = 0; st.rad = 48e-6f; st.tip = .12f; st = sg_lash_tint(&st, hair); if (n) sg_hairlets(g, h, n, &st); free(h); free(d); free(q); return n;
 }

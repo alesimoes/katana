@@ -146,7 +146,7 @@ def glb(path, parts, J=J, turn=0, skin=True, drop=(), image=None):
             for i in range(8): e = [(ix[j], v) for j, v in w]+[(0,0)]*(4-len(w)); K.append([a for a, _ in e]); Q.append([v for _, v in e])
         at = {"POSITION": put(b"".join(struct.pack("<3f",*v) for v in V), 5126, len(V), "VEC3", min=[min(v[k] for v in V) for k in range(3)], max=[max(v[k] for v in V) for k in range(3)]), "TEXCOORD_0": put(b"".join(struct.pack("<2f",*v) for v in U), 5126, len(U), "VEC2")}
         if skin: at["JOINTS_0"] = put(b"".join(struct.pack("<4B",*v) for v in K), 5121, len(K), "VEC4"); at["WEIGHTS_0"] = put(b"".join(struct.pack("<4f",*v) for v in Q), 5126, len(Q), "VEC4")
-        prims.append({"attributes": at, "indices": put(struct.pack("<%dI"%len(F),*F), 5125, len(F), "SCALAR"), "material": len(mats)}); mats.append({"name": mat, "pbrMetallicRoughness": {"baseColorFactor": [.6,.4,.3,1]}})
+        prims.append({"attributes": at, "indices": put(struct.pack("<%dI"%len(F),*F), 5125, len(F), "SCALAR"), "material": len(mats)}); mats.append({"name": mat, "pbrMetallicRoughness": {"baseColorFactor": [.6,.4,.3,1], **({"metallicFactor": 1, "roughnessFactor": .35} if mat == "cuirass" else {})}})
     nodes = [{"name": k, "translation": [W[k][i]-(W[J[k][0]][i] if J[k][0] in W else 0) for i in range(3)], "children": [ix[q] for q in N if J[q][0] == k]} for k in N]
     for n in nodes:
         if not n["children"]: del n["children"]
@@ -178,6 +178,7 @@ if __name__ == "__main__":
     C.update({f"skirt_{c}_{e}": (f"skirt_{c}_{e-1}" if e else "pelvis", ((.2+.05*e)*x, .95-.25*e, (.16+.05*e)*z)) for c, (x, z) in enumerate(ring) for e in range(3)})
     piece = lambda k: [((q[0]-.05, q[1]-.24, q[2]-.01), (q[0]+.05, q[1], q[2]+.01), [(n, 1)]) for n, (_, q) in C.items() if n.startswith(k)]
     glb("caped.glb", {**P, "cape_wool": piece("cape"), "dress_wool": piece("skirt")}, J={**J, **C})
+    glb("steel.glb", {**P, "cuirass": [tube(1.0, 1.5, .24, 24, [("chest",1)])]})
     Y = {}
     sw = lambda k: k and (k[:-1]+{"L":"R","R":"L"}[k[-1]] if k[-2:] in ("_L","_R") else k)
     for k, (p, v) in J.items(): Y[sw(k)] = (sw(p), v)
@@ -253,6 +254,19 @@ V=f.verts(d); assert all(abs(((p[0]/.2)**2+(p[1]/.14)**2)**.5-1)<.04 and sum(w.v
 Q'
 o=$($F make densetee.glb -o w9 --name street --kind clothes --sex m 2>&1); c=$?; ok "a heavy garment is made lighter" '[ $c = 0 ] && grep -q "96800 triangles became 1[0-9]*$" <<<"$o" && ! grep -q "heavy" <<<"$o"'
 cp man.glb hairy.glb; echo broken > hairy.kgroom; o=$($F make hairy.glb -o m9 --name bob --kind ped 2>&1); c=$?; ok "hair that does not open is a warning, not a failure" '[ $c = 0 ] && grep -q "goes without it" <<<"$o"'
+o=$($F make steel.glb -o m11 --name bob --kind ped 2>&1); c=$?; ok "metal has the reflection painted in, light above and dark below, and only metal" '[ $c = 0 ] && grep -q "metal: 1 materials" <<<"$o" && ! grep -q "metal:" <<<"$($F make man.glb -o m12 --name bob --kind ped 2>&1)" && $F open m11 -o m11.glb >/dev/null 2>&1 && python3 - <<"Q"
+import struct,json,zlib
+b=open("m11.glb","rb").read(); n=struct.unpack("<I",b[12:16])[0]; j=json.loads(b[20:20+n]); b=b[28+n:]; k=[i for i in j["images"] if "task_diff" in i["name"]]; assert len(k)==1,[i["name"] for i in j["images"]]
+v=j["bufferViews"][k[0]["bufferView"]]; p=b[v["byteOffset"]:v["byteOffset"]+v["byteLength"]]; w,h=struct.unpack(">II",p[16:24]); z=b""; o=8
+while o<len(p): l=struct.unpack(">I",p[o:o+4])[0]; z+=p[o+8:o+8+l] if p[o+4:o+8]==b"IDAT" else b""; o+=12+l
+r=zlib.decompress(z); q=(len(r)//h-1)//w; L=[]; u=bytearray(w*q)
+for y in range(h):
+    f=r[y*(w*q+1)]; c=bytearray(r[y*(w*q+1)+1:(y+1)*(w*q+1)])
+    for i in range(w*q):
+        A=c[i-q] if i>=q else 0; B=u[i]; C=u[i-q] if i>=q else 0; P=A+B-C; c[i]=(c[i]+[0,A,B,(A+B)//2,min((abs(P-A),0,A),(abs(P-B),1,B),(abs(P-C),2,C))[2]][f])&255
+    u=c; L.append(sum(c[0::q])/w)
+assert max(L)<200 and max(L)-min(L)>4,(max(L),min(L)); assert any("metallicRoughnessTexture" in m["pbrMetallicRoughness"] for m in j["materials"])
+Q'
 ok "same person, same bytes" '$F make man.glb -o m3 --name bob --kind ped >/dev/null 2>&1; diff -r m1 m3'
 o=$($F make caped.glb -o m10 --name bob --kind ped 2>&1); c=$?; ok "cape and skirt become bones with springs" '[ $c = 0 ] && grep -q "swing: 20 bones" <<<"$o" && $F check m10 >/dev/null 2>&1 && grep -q "<ExpressionName>bob<" m10/peds.meta && grep -q "<ExpressionSetName>null<" m10/peds.meta && [ ! -e m1/stream/bob.yed ] && grep -q "<ExpressionName>null<" m1/peds.meta && python3 - <<"Q"
 from ydd import *

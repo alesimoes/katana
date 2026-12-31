@@ -29,7 +29,7 @@ static VwV3 sg_shade_at(const SgHair *h, VwV3 p, VwV3 T, float jit) {
 }
 static void sg_shade_job(void *c, int b) {
     SgHair *h = c; const int np = h->g->st.np;
-    for (int i = b * 256; i < (b + 1) * 256 && i < h->g->ns; i++) { const float (*p)[4] = (const float (*)[4])h->pt + (size_t)i * np; for (int k = 0; k < np; k++) { const VwV3 q = sg_shade_at(h, vw_v3(p[k][0], p[k][1], p[k][2]), sg_tan(p, k, np), sg_rnd(h->g->s[i].seed, 40)); float *o = h->col[(size_t)i * np + k]; o[0] = q.x; o[1] = q.y; o[2] = q.z; } }
+    for (int i = b * 256; i < (b + 1) * 256 && i < h->g->ns; i++) { const float (*p)[4] = (const float (*)[4])h->pt + (size_t)i * np; const float tone = sg_strand_tone(&h->g->s[i], h->f.sigma[3]); for (int k = 0; k < np; k++) { const VwV3 q = vw3_mul(sg_shade_at(h, vw_v3(p[k][0], p[k][1], p[k][2]), sg_tan(p, k, np), sg_rnd(h->g->s[i].seed, 40)), tone); float *o = h->col[(size_t)i * np + k]; o[0] = q.x; o[1] = q.y; o[2] = q.z; } }
 }
 static void sg_hair_free(SgHair *h) { free(h->pt); free(h->col); if (!h->shared) { sg_vol_free(&h->vol); for (int l = 0; l < SG_NLIGHT; l++) { free(h->dom[l].z); free(h->dom[l].l); free(h->sun[l].z); } } sg_mass_free(&h->mass); memset(h, 0, sizeof *h); }
 static void sg_frame_hair(SgFrame *f, const SgGroom *g) {      /* partes por trecho: o bastante para a curva nao mostrar quina */

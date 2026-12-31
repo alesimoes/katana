@@ -48,8 +48,14 @@ describe the file, but it is a whole mesh with edges, pins and collision that mu
 
 Our hair is curves (`person.kgroom` beside the `.glb`), and the game only draws triangles. When that file is there, the hair module makes the same style in triangles (`katana studio draw --glb person.glb --groom person.kgroom --triangles hair.glb`,
 `src/studio/gpu/cards.c`) and the exporter adds it to the person: an inner mass with a closed texture of strands, and over it strips that follow real strands of the style, with locks painted in a texture with cut-out transparency.
-Eyebrows, lashes and beard are small strips that go with the head. Hair and strips hang on the head; what falls below the chin also follows the neck and the chest. The `.glb` and our own pictures keep the curves.
+Eyebrows, lashes and beard are small strips that go with the head, kept a little above the skin; a full beard also has an inner mass. Under them the skin texture carries the start of every strand ([hair.md](hair.md)), so no clean skin shows between the strips. Hair and strips hang on the head; what falls below the chin also follows the neck and the chest. The `.glb` and our own pictures keep the curves.
 Without the module `studio_gpu` the person is still made, without hair, and a warning says so. The smaller copies of a cut-out texture keep the same covered area, or the strands would vanish from afar.
+
+### Metal
+
+The material of a person in the game has no metal: the color of steel was drawn as light cloth, and plate armour looked like porcelain. A metal reflects and has almost no color of its own, so what it would reflect
+standing outdoors is painted in its texture (`fh_metal` in `shade.c`): light sky above, a dark line at the horizon, ground below, streaks of light around, the relief of the piece, and shadow where one plate covers another.
+Leather and cloth in the same texture are not touched. The highlight that moves with the light is still the one of the game. The painted light turns with the piece: an arm raised over the head keeps the light it had at rest.
 
 ### Weight
 

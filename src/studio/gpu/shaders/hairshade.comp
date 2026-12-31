@@ -19,7 +19,10 @@ float sunSolid(int l, vec3 p) {
     return v * 1.6;
 }
 #include "fiber.glsl"
+float strandTone(int s) {      // sg_strand_tone de fiber.c
+    float w = f.sigma.w; if (w <= 0) return 1; uint c = 0; for (int k = 0; k < 3; k++) c = hash(c ^ uint(int(floor(uintBitsToFloat(sd[s * 8 + k]) * 480.0)) + 4096)); uint e = sd[s * 8 + 7]; float r = rnd(e, 72); return (rnd(e, 73) < w ? .30 + .25 * r : .85 + .40 * r) * (.62 + .76 * rnd(c, 74));
+}
 void main() {
     int np = f.cnt.y, i = int(gl_GlobalInvocationID.x) + first; if (i >= f.cnt.x * np) return; int s = i / np, k = i % np; vec3 T = nrm(pt[k + 1 < np ? i + 1 : i].xyz - pt[k > 0 ? i - 1 : i].xyz);
-    vec3 c = min(fiberShade(pt[i].xyz, T, rnd(sd[s * 8 + 7], 40)), vec3(6e4)); col[i] = uvec2(packHalf2x16(c.xy), packHalf2x16(vec2(c.z, 0)));
+    vec3 c = min(fiberShade(pt[i].xyz, T, rnd(sd[s * 8 + 7], 40)) * strandTone(s), vec3(6e4)); col[i] = uvec2(packHalf2x16(c.xy), packHalf2x16(vec2(c.z, 0)));
 }

@@ -1,17 +1,17 @@
 /* ---------- studio/fivem/read.c: le .yft, .ydr, .ytd e .ybn de volta e confere ----------
  * Nao confia no que o gravador sabe: parte so do arquivo, segue cada ponteiro com limite e refaz as contas. Serve para arquivos daqui e de fora.
  * Tambem devolve a malha com texturas num .glb, para olhar o que o jogo vai ler. */
-typedef struct { float (*p)[3], (*n)[3], (*uv)[2]; uint32_t *ix; uint32_t nv, ni; int wheel; char tex[64], over[64], sh[40]; } FiMesh;
+typedef struct { float (*p)[3], (*n)[3], (*uv)[2]; uint32_t *ix; uint32_t nv, ni; int wheel; char tex[64], over[64], sh[40], bump[64], spec[64]; } FiMesh;
 typedef struct { FiMesh *m; int nm, cm; float wh[10][3]; int nwh; long tris[4], verts; int geos, shaders, bones, childs, polys; double mass; char need[256][64]; int nneed; float lo[3], hi[3]; int inside, skel, lights, tag[128]; float rl[32][3], rh[32][3]; } FiGot;      /* inside: peca de interior, a colisao fica fora dela; rl, rh: caixa do piso de cada sala */
 static void fi_drop(FiGot *g) { for (int i = 0; i < g->nm; i++) { free(g->m[i].p); free(g->m[i].n); free(g->m[i].uv); free(g->m[i].ix); } free(g->m); memset(g, 0, sizeof *g); }
 static float fi_f(const uint8_t *p) { return sg_f(p); }
-static int fi_shader(FrIn *r, const uint8_t *s, char *tex, char *over, char *name, FiGot *g, const char *what, FvSay *say) {
+static int fi_shader(FrIn *r, const uint8_t *s, char *tex, char *over, char *bump, char *spec, char *name, FiGot *g, const char *what, FvSay *say) {
     const int n = s[0x10], ps = (int)fi_u16(s + 0x14); const uint8_t *p = fi_at(r, fi_u64(s), (size_t)ps + 4 * (size_t)n); const uint32_t h = sg_u32(s + 8), hf = sg_u32(s + 0x18); tex[0] = over[0] = 0; snprintf(name, 40, "%08x", h);
     for (size_t i = 0; i < sizeof FV_SHADES / sizeof *FV_SHADES; i++) if (fr_hash(FV_SHADES[i].name) == h) { snprintf(name, 40, "%s", FV_SHADES[i].name); if (fh_file(&FV_SHADES[i]) == hf && FV_SHADES[i].bucket != s[0x11]) fv_say(say, 1, "%s: the shader %s is in the drawing order %d, expected %d", what, name, s[0x11], FV_SHADES[i].bucket); }
     if (!p) return 0;
     for (int i = 0; i < n; i++) {
         const uint32_t k = sg_u32(p + ps + 4 * i); if (p[16 * i]) { if (!fi_at(r, fi_u64(p + 16 * i + 8), 16 * (size_t)p[16 * i])) return 0; continue; } const uint64_t a = fi_u64(p + 16 * i + 8); if (!a) continue;
-        const uint8_t *t = fi_at(r, a, 0x50); if (!t) return 0; char nm[64]; fi_name(r, fi_u64(t + 0x28), nm, sizeof nm); if (k == fr_hash("DiffuseSampler")) snprintf(tex, 64, "%s", nm); if (k == fr_hash("DiffuseSampler2")) snprintf(over, 64, "%s", nm);
+        const uint8_t *t = fi_at(r, a, 0x50); if (!t) return 0; char nm[64]; fi_name(r, fi_u64(t + 0x28), nm, sizeof nm); if (k == fr_hash("DiffuseSampler")) snprintf(tex, 64, "%s", nm); if (k == fr_hash("DiffuseSampler2")) snprintf(over, 64, "%s", nm); if (k == fr_hash("BumpSampler")) snprintf(bump, 64, "%s", nm); if (k == fr_hash("SpecSampler")) snprintf(spec, 64, "%s", nm);
         int seen = 0; for (int j = 0; j < g->nneed; j++) seen |= !strcmp(g->need[j], nm); if (!seen && nm[0] && g->nneed < 256) snprintf(g->need[g->nneed++], 64, "%s", nm);
     }
     return 1;
@@ -40,9 +40,9 @@ static void fi_draw(FrIn *r, uint64_t a, uint64_t sg, int nbone, int wheel, int 
                 }
                 if (ix_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld indices past the last point", what, L, j, ix_bad); if (pos_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld points outside the box of the model", what, L, j, pos_bad);
                 if (bi_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld points tied to no bone", what, L, j, bi_bad); if (nr_bad) fv_say(s, 1, "%s: level %d, geometry %d: %ld normals are not unit length", what, L, j, nr_bad);
-                const uint8_t *sa = sl ? fi_at(r, fi_u64(sl + 8 * sx), 0x30) : NULL; char tex[64] = "", ov[64] = "", nm2[40] = ""; if (sa) { bk |= 1u << (sa[0x11] & 31); fi_shader(r, sa, tex, ov, nm2, g, what, s); }
+                const uint8_t *sa = sl ? fi_at(r, fi_u64(sl + 8 * sx), 0x30) : NULL; char tex[64] = "", ov[64] = "", nm2[40] = "", bu[64] = "", sp[64] = ""; if (sa) { bk |= 1u << (sa[0x11] & 31); fi_shader(r, sa, tex, ov, bu, sp, nm2, g, what, s); }
                 if (keep && L == fi_level && plain && !ix_bad) {
-                    if (g->nm == g->cm) { g->cm = g->cm * 2 + 32; g->m = realloc(g->m, (size_t)g->cm * sizeof *g->m); if (!g->m) abort(); } FiMesh *o = &g->m[g->nm++]; memset(o, 0, sizeof *o); o->nv = nv; o->ni = ni; o->wheel = wheel; snprintf(o->tex, 64, "%s", tex); snprintf(o->over, 64, "%s", ov); snprintf(o->sh, 40, "%s", nm2);
+                    if (g->nm == g->cm) { g->cm = g->cm * 2 + 32; g->m = realloc(g->m, (size_t)g->cm * sizeof *g->m); if (!g->m) abort(); } FiMesh *o = &g->m[g->nm++]; memset(o, 0, sizeof *o); o->nv = nv; o->ni = ni; o->wheel = wheel; snprintf(o->tex, 64, "%s", tex); snprintf(o->over, 64, "%s", ov); snprintf(o->sh, 40, "%s", nm2); snprintf(o->bump, 64, "%s", bu); snprintf(o->spec, 64, "%s", sp);
                     o->p = calloc((size_t)nv + 1, 12); o->n = calloc((size_t)nv + 1, 12); o->uv = calloc((size_t)nv + 1, 8); o->ix = malloc(((size_t)ni + 1) * 4); if (!o->p || !o->n || !o->uv || !o->ix) abort(); for (uint32_t k = 0; k < ni; k++) o->ix[k] = fi_u16(id + 2 * k);
                     for (uint32_t v = 0; v < nv; v++) { const uint8_t *e = vd + (size_t)v * st; for (int k = 0; k < 3; k++) { o->p[v][k] = fi_f(e + 4 * k); if (fl & 8) o->n[v][k] = fi_f(e + of[3] + 4 * k); } if (fl & 64) for (int k = 0; k < 2; k++) o->uv[v][k] = fi_f(e + of[6] + 4 * k); }
                 }
@@ -136,12 +136,16 @@ static int fi_glb(const char *out, const FiGot *g, const FvTexs *t) {
         const int v0 = nv; FG_VIEW(p, 12 * (size_t)m->nv); FG_VIEW(n, 12 * (size_t)m->nv); FG_VIEW(m->uv, 8 * (size_t)m->nv); FG_VIEW(m->ix, 4 * (size_t)m->ni); free(p); free(n);
         sb_f(&a, "%s{\"bufferView\":%d,\"componentType\":5126,\"count\":%u,\"type\":\"VEC3\",\"min\":[%.6f,%.6f,%.6f],\"max\":[%.6f,%.6f,%.6f]},{\"bufferView\":%d,\"componentType\":5126,\"count\":%u,\"type\":\"VEC3\"},{\"bufferView\":%d,\"componentType\":5126,\"count\":%u,\"type\":\"VEC2\"},{\"bufferView\":%d,\"componentType\":5125,\"count\":%u,\"type\":\"SCALAR\"}", na ? "," : "", v0, m->nv, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], v0 + 1, m->nv, v0 + 2, m->nv, v0 + 3, m->ni);
         sb_f(&me, "%s{\"primitives\":[{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d,\"TEXCOORD_0\":%d},\"indices\":%d,\"material\":%d}]}", i ? "," : "", na, na + 1, na + 2, na + 3, i); na += 4;
-        int k = m->over[0] ? ft_find(t, m->over) : -1; if (k >= 0 && t->t[k].w == 16) k = -1; if (k < 0) k = ft_find(t, m->tex); sb_f(&mt, "%s{\"name\":\"%s\",%s\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0.5", i ? "," : "", m->sh, strstr(m->sh, "glass") || strstr(m->sh, "alpha") ? "\"alphaMode\":\"BLEND\"," : !strcmp(m->sh, "ped_default") || strstr(m->sh, "cutout") ? "\"alphaMode\":\"MASK\"," : "");
-        if (k >= 0) {
-            if (ti[k] < 0) { char tp[4400]; size_t pn; snprintf(tp, sizeof tp, "%s.tex%d.png", out, (int)getpid()); if (rgba_png_write(tp, t->t[k].px, t->t[k].w, t->t[k].h)) { char *f = stu_slurp(tp, &pn); if (f) { sb_f(&im, "%s{\"name\":\"%s\",\"mimeType\":\"image/png\",\"bufferView\":%d}", ni ? "," : "", t->t[k].name, nv); sb_f(&tx, "%s{\"source\":%d}", ni ? "," : "", ni); FG_VIEW(f, pn); free(f); ti[k] = ni++; } remove(tp); } }
-            if (ti[k] >= 0) sb_f(&mt, ",\"baseColorTexture\":{\"index\":%d}", ti[k]);
+        int k = m->over[0] ? ft_find(t, m->over) : -1; if (k >= 0 && t->t[k].w == 16) k = -1; if (k < 0) k = ft_find(t, m->tex); sb_f(&mt, "%s{\"name\":\"%s\",%s\"pbrMetallicRoughness\":{\"metallicFactor\":0", i ? "," : "", m->sh, strstr(m->sh, "glass") || strstr(m->sh, "alpha") ? "\"alphaMode\":\"BLEND\"," : !strcmp(m->sh, "ped_default") || strstr(m->sh, "cutout") ? "\"alphaMode\":\"MASK\"," : "");
+        /* cor, brilho e relevo como o jogo os le: o material de la nao tem metal, e a rugosidade e o contrario da concentracao do brilho (verde) */
+        int kk[3] = {k, ft_find(t, m->spec), ft_find(t, m->bump)}; if (kk[1] >= 0 && strncmp(m->sh, "ped", 3)) kk[1] = -1; if (kk[2] >= 0 && (t->t[kk[2]].w == 16 || strncmp(m->sh, "ped", 3))) kk[2] = -1;
+        for (int c = 0; c < 3; c++) {
+            const int z = kk[c]; if (z < 0) { if (c == 1) sb_s(&mt, ",\"roughnessFactor\":0.5"); if (c == 1) sb_s(&mt, "}"); continue; }
+            if (ti[z] < 0) { const FvTex *x = &t->t[z]; const size_t N = (size_t)x->w * (size_t)x->h * 4; uint8_t *px = malloc(N); if (!px) abort(); memcpy(px, x->px, N); if (c == 1) for (size_t q = 0; q < N; q += 4) { px[q + 1] = (uint8_t)(255 - px[q + 1]); px[q] = 255; px[q + 2] = 0; px[q + 3] = 255; }
+                char tp[4400]; size_t pn; snprintf(tp, sizeof tp, "%s.tex%d.png", out, (int)getpid()); if (rgba_png_write(tp, px, x->w, x->h)) { char *f = stu_slurp(tp, &pn); if (f) { sb_f(&im, "%s{\"name\":\"%s\",\"mimeType\":\"image/png\",\"bufferView\":%d}", ni ? "," : "", x->name, nv); sb_f(&tx, "%s{\"source\":%d}", ni ? "," : "", ni); FG_VIEW(f, pn); free(f); ti[z] = ni++; } remove(tp); } free(px); }
+            if (c == 0 && ti[z] >= 0) sb_f(&mt, ",\"baseColorTexture\":{\"index\":%d}", ti[z]); if (c == 1) { if (ti[z] >= 0) sb_f(&mt, ",\"roughnessFactor\":1,\"metallicRoughnessTexture\":{\"index\":%d}", ti[z]); sb_s(&mt, "}"); } if (c == 2 && ti[z] >= 0) sb_f(&mt, ",\"normalTexture\":{\"index\":%d}", ti[z]);
         }
-        sb_s(&mt, "}}"); for (int w = 0; w < (m->wheel ? g->nwh : 1); w++) { const float *q = g->wh[w]; sb_f(&sc, "%s%d", nn ? "," : "", nn); sb_f(&no, "%s{\"mesh\":%d", nn++ ? "," : "", i); if (m->wheel) sb_f(&no, ",\"translation\":[%.6f,%.6f,%.6f]%s", q[0], q[2], -q[1], q[0] > 0 ? ",\"rotation\":[0,1,0,0]" : ""); sb_s(&no, "}"); }
+        sb_s(&mt, "}"); for (int w = 0; w < (m->wheel ? g->nwh : 1); w++) { const float *q = g->wh[w]; sb_f(&sc, "%s%d", nn ? "," : "", nn); sb_f(&no, "%s{\"mesh\":%d", nn++ ? "," : "", i); if (m->wheel) sb_f(&no, ",\"translation\":[%.6f,%.6f,%.6f]%s", q[0], q[2], -q[1], q[0] > 0 ? ",\"rotation\":[0,1,0,0]" : ""); sb_s(&no, "}"); }
     }
 #undef FG_VIEW
     sb_f(&j, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana\"},\"scene\":0,\"scenes\":[{\"nodes\":["); sb_s(&j, sc.p ? sc.p : ""); sb_s(&j, "]}],\"nodes\":["); sb_s(&j, no.p ? no.p : ""); sb_s(&j, "],\"meshes\":["); sb_s(&j, me.p ? me.p : ""); sb_s(&j, "],\"materials\":["); sb_s(&j, mt.p ? mt.p : ""); sb_s(&j, "],\"accessors\":["); sb_s(&j, a.p ? a.p : ""); sb_s(&j, "],\"bufferViews\":["); sb_s(&j, v.p ? v.p : "");

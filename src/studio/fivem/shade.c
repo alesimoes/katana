@@ -87,9 +87,63 @@ static void fh_tint(FvTex *t, const float *c) {      /* a cor do material multip
     uint8_t to[3][256]; for (int k = 0; k < 3; k++) for (int i = 0; i < 256; i++) { const float x = (float)i / 255; to[k][i] = (uint8_t)fh_srgb((x <= .04045f ? x / 12.92f : powf((x + .055f) / 1.055f, 2.4f)) * c[k]); }
     for (size_t i = 0; i < (size_t)t->w * (size_t)t->h; i++) for (int k = 0; k < 3; k++) t->px[4 * i + k] = to[k][t->px[4 * i + k]];
 }
+/* ---- metal ----
+ * O material de pessoa do jogo nao tem metal: a cor do aco entrava como a de um tecido claro, e a placa parecia louca. Metal quase nao tem cor
+ * propria, so reflete; entao o que ele refletiria de pe, ao ar livre, vai pintado na textura: ceu claro em cima, linha escura no horizonte, chao
+ * embaixo, faixas de luz em volta, e sombra onde uma placa cobre a outra. O brilho que se move com a luz continua sendo o do jogo. */
+#define FH_VOX .012f
+typedef struct { float lo[3]; int n[3]; uint8_t *v; } FhVox;      /* onde ha superficie, para a sombra entre as pecas */
+static void fh_vox(const FvSrc *g, FhVox *x) {
+    float hi[3] = {-1e9f, -1e9f, -1e9f}; for (int k = 0; k < 3; k++) x->lo[k] = 1e9f; for (int i = 0; i < g->np; i++) for (uint32_t j = 0; j < g->p[i].nv; j++) for (int k = 0; k < 3; k++) { x->lo[k] = fminf(x->lo[k], g->p[i].v[j].p[k]); hi[k] = fmaxf(hi[k], g->p[i].v[j].p[k]); }
+    size_t N = 1; for (int k = 0; k < 3; k++) { x->n[k] = (int)((hi[k] - x->lo[k]) / FH_VOX) + 2; if (x->n[k] < 2 || x->n[k] > 1000) { x->v = NULL; return; } N *= (size_t)x->n[k]; } if (N > 60000000) { x->v = NULL; return; } x->v = calloc(N, 1); if (!x->v) abort();
+    for (int i = 0; i < g->np; i++) for (uint32_t t = 0; t + 2 < g->p[i].ni; t += 3) {
+        const float *a = g->p[i].v[g->p[i].ix[t]].p, *b = g->p[i].v[g->p[i].ix[t + 1]].p, *c = g->p[i].v[g->p[i].ix[t + 2]].p; float e = 0; for (int k = 0; k < 3; k++) e = fmaxf(e, fmaxf(fabsf(b[k] - a[k]), fmaxf(fabsf(c[k] - a[k]), fabsf(c[k] - b[k])))); int m = 1 + (int)(e / (FH_VOX * .7f)); if (m > 200) m = 200;
+        for (int u = 0; u <= m; u++) for (int w = 0; u + w <= m; w++) { int q[3]; for (int k = 0; k < 3; k++) q[k] = (int)((a[k] + ((b[k] - a[k]) * (float)u + (c[k] - a[k]) * (float)w) / (float)m - x->lo[k]) / FH_VOX); x->v[((size_t)q[2] * x->n[1] + q[1]) * x->n[0] + q[0]] = 1; }
+    }
+}
+static float fh_open(const FhVox *x, const float *p, const float *n) {      /* quanto do lado de fora se ve deste ponto */
+    if (!x->v) return 1; float free_ = 0, all = 0;
+    for (int i = 0; i < 24; i++) {
+        const float z = 1 - (2 * (float)i + 1) / 24, r = sqrtf(1 - z * z), f = 2.39996f * (float)i; const float d[3] = {n[0] + .92f * r * cosf(f), n[1] + .92f * r * sinf(f), n[2] + .92f * z}; const float l = sqrtf(f3_dot(d, d)); if (l < .1f) continue; float open = 1;
+        for (float s = 2.2f; s < 11 && open > 0; s += .8f) { int q[3], in = 1; for (int k = 0; k < 3; k++) { q[k] = (int)floorf((p[k] + d[k] / l * s * FH_VOX - x->lo[k]) / FH_VOX); in &= q[k] >= 0 && q[k] < x->n[k]; } if (!in) break; if (x->v[((size_t)q[2] * x->n[1] + q[1]) * x->n[0] + q[0]]) open = fminf(1, (s - 2.2f) / 12); }
+        free_ += open; all += 1;
+    }
+    return all > 0 ? free_ / all : 1;
+}
+static float fh_step(float a, float b, float x) { x = fminf(1, fmaxf(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
+static float fh_sky(const float *n, float ro) {      /* claridade do reflexo para quem olha de frente e na altura dos olhos; n: z para cima */
+    const float z = fminf(1, fmaxf(-1, n[2])), e = z > .7071f ? 1 : z < -.7071f ? -1 : 2 * z * sqrtf(1 - z * z), k = .05f + .55f * ro, up = fh_step(-k, k, e + .04f), az = atan2f(fabsf(n[0]), n[1]), side = fh_step(1, .55f, fabsf(z));
+    const float sky = 1.f - .42f * fh_step(.10f, 1, e), gnd = .13f + .26f * fh_step(-.15f, -1, e); float s = gnd + (sky - gnd) * up; const float a = (az - .75f) / (.16f + .35f * ro), b = (az - 2.3f) / (.20f + .35f * ro), c = (az - 1.45f) / (.22f + .3f * ro);
+    return s + side * (.42f * expf(-a * a) + .30f * expf(-b * b) - .22f * expf(-c * c) * up);
+}
+static void fh_metal(const FvSrc *g, int mat, const FhVox *x, FvTex *t, const FvTex *mr, const FvTex *nm) {
+    const FvMat *m = &g->m[mat]; const int W = t->w, H = t->h; const size_t N = (size_t)W * (size_t)H; float *a = calloc(N, 8); if (!a) abort();      /* soma e peso da claridade por ponto */
+    for (int i = 0; i < g->np; i++) {
+        const FvPrim *p = &g->p[i]; if (p->mat != mat) continue; float *op = malloc(((size_t)p->nv + 1) * 4); if (!op) abort(); for (uint32_t v = 0; v < p->nv; v++) op[v] = fh_open(x, p->v[v].p, p->v[v].n);
+        for (uint32_t q = 0; q + 2 < p->ni; q += 3) {
+            const uint32_t *ix = p->ix + q; const FvVx *v[3] = {&p->v[ix[0]], &p->v[ix[1]], &p->v[ix[2]]}; float X[3], Y[3]; for (int k = 0; k < 3; k++) { X[k] = v[k]->uv[0] * (float)W - .5f; Y[k] = v[k]->uv[1] * (float)H - .5f; } const float D = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]); if (fabsf(D) < 1e-6f) continue;
+            const int x0 = (int)floorf(fminf(X[0], fminf(X[1], X[2]))), x1 = (int)ceilf(fmaxf(X[0], fmaxf(X[1], X[2]))), y0 = (int)floorf(fminf(Y[0], fminf(Y[1], Y[2]))), y1 = (int)ceilf(fmaxf(Y[0], fmaxf(Y[1], Y[2]))); if (x1 - x0 > 2 * W || y1 - y0 > 2 * H) continue;
+            for (int yy = y0; yy <= y1; yy++) for (int xx = x0; xx <= x1; xx++) {
+                float b1 = (((float)xx - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * ((float)yy - Y[0])) / D, b2 = ((X[1] - X[0]) * ((float)yy - Y[0]) - ((float)xx - X[0]) * (Y[1] - Y[0])) / D, b0 = 1 - b1 - b2; const float out = fminf(b0, fminf(b1, b2)); if (out < -.35f) continue; const float wt = out >= 0 ? 1 : .001f;
+                b0 = fmaxf(0, b0); b1 = fmaxf(0, b1); b2 = fmaxf(0, b2); const float sb = b0 + b1 + b2; b0 /= sb; b1 /= sb; b2 /= sb; const size_t o = (size_t)((yy % H + H) % H) * (size_t)W + (size_t)((xx % W + W) % W);
+                float n[3], T[3], B[3]; for (int k = 0; k < 3; k++) { n[k] = b0 * v[0]->n[k] + b1 * v[1]->n[k] + b2 * v[2]->n[k]; T[k] = b0 * v[0]->t[k] + b1 * v[1]->t[k] + b2 * v[2]->t[k]; } f3_norm(n);
+                if (nm) { f3_cross(n, T, B); const float l = sqrtf(f3_dot(B, B)); if (l > 1e-4f) { const uint8_t *c = nm->px + 4 * ((o / (size_t)W * (size_t)nm->h / (size_t)H) * (size_t)nm->w + o % (size_t)W * (size_t)nm->w / (size_t)W); const float u = (float)c[0] / 127.5f - 1, w = ((float)c[1] / 127.5f - 1) * v[0]->t[3], z = (float)c[2] / 127.5f - 1; for (int k = 0; k < 3; k++) n[k] = T[k] * u + B[k] / l * w + n[k] * z; f3_norm(n); } }
+                float ro = m->rough; if (mr) ro *= (float)mr->px[4 * ((o / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + o % (size_t)W * (size_t)mr->w / (size_t)W) + 1] / 255.f; const float ao = b0 * op[ix[0]] + b1 * op[ix[1]] + b2 * op[ix[2]];
+                a[2 * o] += wt * fh_sky(n, ro) * (.18f + .82f * fh_step(.10f, .85f, ao)); a[2 * o + 1] += wt;
+            }
+        }
+        free(op);
+    }
+    for (int k = 0; k < 6; k++) for (int y = 0; y < H; y++) for (int z = 0; z < W; z++) { float *c = a + 2 * ((size_t)y * (size_t)W + (size_t)z); if (c[1] > 0) continue; float s = 0, w = 0; if (z && a[2 * ((size_t)y * (size_t)W + (size_t)z - 1) + 1] > 0) { s += c[-2] / c[-1]; w++; } if (y) { const float *u = c - 2 * W; if (u[1] > 0) { s += u[0] / u[1]; w++; } } if (z + 1 < W && c[3] > 0) { s += c[2] / c[3]; w++; } if (y + 1 < H && c[2 * W + 1] > 0) { s += c[2 * W] / c[2 * W + 1]; w++; } if (w > 0) { c[0] = s / w * 1e-6f; c[1] = 1e-6f; } }      /* a beira dos pedacos cresce, para a copia menor nao trazer cor de fora */
+    for (size_t i = 0; i < N; i++) {
+        float me = m->metal; if (mr) me *= (float)mr->px[4 * ((i / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + i % (size_t)W * (size_t)mr->w / (size_t)W) + 2] / 255.f; if (me < .02f) continue; const float k = .05f + .62f * (a[2 * i + 1] > 0 ? a[2 * i] / a[2 * i + 1] : .5f), z = 1 + me * (k - 1);
+        for (int c = 0; c < 3; c++) { const float q = (float)t->px[4 * i + c] / 255; t->px[4 * i + c] = (uint8_t)fh_srgb((q <= .04045f ? q / 12.92f : powf((q + .055f) / 1.055f, 2.4f)) * z); }
+    }
+    free(a);
+}
 /* as texturas de cada material: a imagem dele ou uma cor lisa. O brilho do jogo (r = forca, g = concentracao) sai da rugosidade e do metal */
 static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *sign, FvUse *u, FvTexs *tx, FvSay *s) {
-    char er[200]; int alpha_paint = 0;
+    char er[200]; int alpha_paint = 0, metal = 0; FhVox vox = {{0}, {0}, NULL};
     for (int i = 0; i < g->nm; i++) {
         const FvMat *m = &g->m[i]; FvUse *o = &u[i]; memset(o, 0, sizeof *o); int used = 0; for (int p = 0; p < g->np; p++) used |= g->p[p].mat == i;
         o->s = fh_find(m->sh); if (!o->s) { const char *alt = vehicle ? "vehicle_generic" : "normal_spec"; if (used) fv_say(s, 1, "material %s asks for the shader %s, which is not in the table: %s was used", m->name, m->sh, alt); o->s = fh_find(alt); }
@@ -109,6 +163,15 @@ static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *s
             snprintf(o->diff, sizeof o->diff, "%.20s_%.40s", name, mn); const int lamp = strstr(o->s->name, "emissive") && m->em[0] + m->em[1] + m->em[2] > .02f; const float *c = lamp ? m->em : m->base; const float top = fmaxf(1, fmaxf(c[0], fmaxf(c[1], c[2])));
             ft_flat(tx, o->diff, fh_srgb(c[0] / top), fh_srgb(c[1] / top), fh_srgb(c[2] / top), m->blend ? (int)(m->base[3] * 255 + .5f) : 255, 0);
         }
+        if (!vehicle && !strncmp(o->s->name, "ped", 3) && m->metal > .3f && !m->bare) {      /* metal numa pessoa: a cor vira uma textura so deste material, com o reflexo pintado */
+            FvTexs q = {0}; const FvTex *mr = NULL, *nm = NULL; if (m->img[2] >= 0 && m->img[2] < g->nim && g->im[m->img[2]].f && ft_image(&q, "mr", g->im[m->img[2]].f, g->im[m->img[2]].n, 1, er, sizeof er)) mr = &q.t[q.n - 1]; double me = 0; if (mr) { const size_t N = (size_t)mr->w * (size_t)mr->h; for (size_t k = 0; k < N; k += 7) me += mr->px[4 * k + 2]; me /= 255. * (double)(N / 7 + 1); } else me = 1;
+            if (me * m->metal > .15) {
+                if (m->img[1] >= 0 && m->img[1] < g->nim && g->im[m->img[1]].f && ft_image(&q, "nm", g->im[m->img[1]].f, g->im[m->img[1]].n, 1, er, sizeof er)) { nm = &q.t[q.n - 1]; mr = mr ? &q.t[0] : NULL; } if (!metal++) fh_vox(g, &vox);
+                char mk[64]; snprintf(mk, sizeof mk, "%.20s_%.36s_m", name, mn); const int from = ft_find(tx, o->diff); const int big = from >= 0 && tx->t[from].w > 16; int S = big ? tx->t[from].w : 1024, T = big ? tx->t[from].h : 1024; while (S > 2048 || T > 2048) { S /= 2; T /= 2; }
+                if (from >= 0 && ft_find(tx, mk) < 0) { FvTex *n = ft_add(tx, mk, S, T, 0); const FvTex *f = &tx->t[from]; n->alpha = f->alpha; n->cut = f->cut; ft_scale(f->px, f->w, f->h, n->px, S, T, 0); fh_metal(g, i, &vox, n, mr, nm); int more = 0; for (int k = 0; k < i; k++) more |= !strcmp(u[k].diff, o->diff); for (int k = i + 1; k < g->nm; k++) more |= g->m[k].img[0] == m->img[0]; if (!more) { free(tx->t[from].px); memmove(&tx->t[from], &tx->t[from + 1], (size_t)(tx->n - from - 1) * sizeof *tx->t); tx->n--; } snprintf(o->diff, sizeof o->diff, "%s", mk); }
+            }
+            ft_free(&q);
+        }
         if (strstr(o->s->par, " BumpSampler ")) { snprintf(o->bump, sizeof o->bump, "%.20s_flat_n", name); if (m->img[1] >= 0 && m->img[1] < g->nim && g->im[m->img[1]].f) { char q[64]; snprintf(q, sizeof q, "%.20s_img%d_n", name, m->img[1]); if (ft_image(tx, q, g->im[m->img[1]].f, g->im[m->img[1]].n, 1, er, sizeof er)) memcpy(o->bump, q, sizeof q); } if (ft_find(tx, o->bump) < 0) ft_flat(tx, o->bump, 128, 128, 255, 255, 1); }
         if (strstr(o->s->par, "SpecSampler")) {
             int done = 0; if (m->img[2] >= 0 && m->img[2] < g->nim && g->im[m->img[2]].f) {
@@ -118,4 +181,5 @@ static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *s
             if (!done) { const int a = (int)(255 * fminf(1, (1 - m->rough) * (.6f + .4f * m->metal) + .05f)), b = (int)(255 * fmaxf(0, 1 - m->rough)); snprintf(o->spec, sizeof o->spec, "%.20s_spec_%02x%02x", name, a, b); ft_flat(tx, o->spec, a, b, 0, 255, 1); }
         }
     }
+    if (metal) fv_say(s, 0, "metal: %d materials of %s with what steel reflects painted in, because the game draws a person without metal", metal, name); free(vox.v);
 }

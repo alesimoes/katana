@@ -8,7 +8,7 @@ typedef struct { float dir[3], z0; float col[3], ext; float r[4], u[4], f[4]; } 
 typedef struct {
     float eye[4], R[4], U[4], F[4];       /* R.w, U.w: centro em pixels; F.w: foco em pixels */
     float sky[4], gnd[4];                 /* luz do ambiente; sky.w: exposicao */
-    float sigma[4], v[4];                 /* absorcao; variancias dos lobos 0..2; v.w: s da logistica */
+    float sigma[4], v[4];                 /* absorcao, e parte dos fios que e escura; variancias dos lobos 0..2; v.w: s da logistica */
     float alpha[4];                       /* seno e cosseno da inclinacao; z: profundidade do mapa de opacidade; w: lado da celula de densidade */
     float grid[4]; int32_t gdim[4];       /* origem da grade de densidade; medidas */
     int32_t w, h, nlight, dom;            /* imagem; luzes; lado do mapa de opacidade */
@@ -56,7 +56,15 @@ static void sg_fiber_tab(SgFrame *f) {      /* quanto passa e quanto volta de um
         f->tab[i][0] = fw.x; f->tab[i][1] = fw.y; f->tab[i][2] = fw.z; f->tabb[i][0] = bk.x; f->tabb[i][1] = bk.y; f->tabb[i][2] = bk.z;
     }
 }
+/* parte dos fios que e escura. Grisalho e mistura de fio escuro e fio claro, nao um tom so; e na barba, crespa e sem mechas, os fios variam mais que
+ * no cabelo: com todos iguais a barba clara era uma mancha sem fio nenhum */
+static int sg_is_beard(const SgStyle *st);      /* char.c */
+static float sg_salt(const SgStyle *st) { return st->ph >= 0 ? 0 : .38f * sg_smooth(.08f, .40f, st->eu); }
+static float sg_strand_tone(const SgStrand *s, float w) {      /* claridade do fio em volta da cor do penteado; shaders/hairshade.comp faz o mesmo */
+    if (w <= 0) return 1; uint32_t c = 0; for (int k = 0; k < 3; k++) c = sg_hash(c ^ (uint32_t)((int)floorf(s->root[k] * 480.f) + 4096)); const float r = sg_rnd(s->seed, 72); return (sg_rnd(s->seed, 73) < w ? .30f + .25f * r : .85f + .40f * r) * (.62f + .76f * sg_rnd(c, 74));      /* o segundo fator e do tufo: 2 mm de pele */
+}
 static void sg_fiber_setup(SgFrame *f, const SgStyle *st) {
+    f->sigma[3] = st->clump == 0 && st->flat == 1 && sg_is_beard(st) ? fmaxf(.16f, sg_salt(st)) : sg_salt(st);
     const float bm = st->bm, bn = st->bn, q = .726f * bm + .812f * bm * bm + 3.7f * powf(bm, 20);
     f->sigma[0] = st->eu * .419f + st->ph * .187f; f->sigma[1] = st->eu * .697f + st->ph * .4f; f->sigma[2] = st->eu * 1.37f + st->ph * 1.05f;
     f->v[0] = q * q; f->v[1] = .25f * f->v[0]; f->v[2] = 4 * f->v[0]; f->v[3] = .626657069f * (.265f * bn + 1.194f * bn * bn + 5.372f * powf(bn, 22));

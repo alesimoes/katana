@@ -52,6 +52,12 @@ Another engine does not read `.kgroom`. `katana studio draw --glb person.glb --g
 strands (hair, beard, brows, lashes) as lines one pixel wide, so what is seen is still a curve, over the inner mass and the scalp under them, in triangles. It follows the
 head, and below the chin the chest. Hair that passes the chin also gets 6 chains of 4 bones (`hair_c_e`), and swings in the game ([motion.md](motion.md)). A game project does this for everyone by itself.
 
+**Skin under the hair** (`paint.c`): a game has far fewer strands than ours, and clean skin showed between them. So every strand of the groom, not only the ones the game draws, leaves its
+first millimetres in the color texture of the skin, at its real width, in its place and direction. That is the shade under a beard, the eyebrows and the hairline; a stubble is almost only this.
+Loose strands go over it. `--bake` does it in the skin of the game model, and the FiveM exporter gets the same picture with `--paint`. A skin without a color texture is left as it is.
+Lashes, eyebrows and stubble are transparent lines: a line is always one pixel wide, many times a lash, and opaque ones looked like a black stroke.
+Lashes are a little darker than the hair, so they are brown on blond and gray people, not black on everyone. Gray hair is a mix of dark and light strands, not one middle tone.
+
 ## Styles, length, beard
 
 `straight wavy curly coily braids back crop fade buzz none`. `--length` (metres) changes the length of the first five and of `back`. `none` leaves a bald head
@@ -64,8 +70,8 @@ with brows and lashes.
   vertex on the base mesh, where the place of the mouth, jaw and neck is the same for everyone. A model of your own has no such guide and gets no beard.
   The mustache comes down past the corners of the mouth into the beard; ears and earlobes stay clean. The skin under a beard is shaded like the scalp
   (`sg_beard_cover`, counted from the roots), and a light hair gets a beard somewhat darker and warmer than the hair: in the same colour, light strands over light
-  skin looked like sprinkled salt. In the game version (`--bake`) the beard has its own hidden core, the covered skin raised a little less than the strands, with
-  its edge sunk into the skin, and up to 16,000 lines; a full beard also has the core of the volume below the chin. Hair colour there is fitted to how each
+  skin looked like sprinkled salt. In the game version (`--bake`) a beard longer than 12 mm has its own hidden core, the covered skin raised a little less than the strands, with
+  its edge sunk into the skin; all have up to 16,000 lines, and a full beard also has the core of the volume below the chin. Hair colour there is fitted to how each
   colour looks from afar (`sg_hair_mat`), because the absorption of one strand alone turned brown and red into dark blonde.
 
 ## Hairline
