@@ -11,7 +11,7 @@ static const MtlPreset g_mtl_presets[] = {
 "a = mul g1 0.45\nb = mul g2 0.3\nc = mul und 0.2\nd = mul psoft -0.35\nheight = add a b c d 0.1\n"
 "spots = noise scale=9 octaves=5\nsp = levels spots lo=0.62 hi=0.85 to0=0 to1=0.10\nmv = levels und lo=0.2 hi=0.8 to0=-0.03 to1=0.03\nmp = mul psoft 0.06\nmel = add $melanin sp mv mp\n"
 "flush = noise scale=4 octaves=4\nfl = levels flush lo=0.25 hi=0.8 to0=-0.1 to1=0.28\nfine = noise scale=60 octaves=3\nff = levels fine lo=0.2 hi=0.8 to0=-0.08 to1=0.08\nbl = add $blood fl ff\n"
-"sk = skintone mel bl\nalbedo = tone sk g1 vary=0.08\nrr = levels und lo=0.2 hi=0.8 to0=0.42 to1=0.56\npr = mul psoft 0.15\nrough = add rr pr\n"},
+"sk = skintone mel bl\nalbedo = tone sk g1 vary=0.08\nrr = levels und lo=0.2 hi=0.8 to0=0.67 to1=0.81\npr = mul psoft 0.15\nrough = add rr pr\n"},
 {"scales", "escama escamas skin pele reptil reptile lizard lagarto cobra snake dragon dragao fish peixe",
 "param color #5c7040\nset size_m=0.2 height_m=0.004 density=1100 friction=0.5\n"
 "wx = noise scale=5 octaves=2\nwy = noise scale=5 octaves=2 seed=1\ne = cells wx wy sx=16 sy=22 jitter=0.45 out=edge warp=0.03\nid = cells wx wy sx=16 sy=22 jitter=0.45 out=id warp=0.03\n"
