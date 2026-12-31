@@ -1,5 +1,6 @@
 /* ---------- studio/json.c: arvore JSON pequena do estudio: ler, mesclar (RFC 7386), escrever ----------
  * O leitor do MCP (mcp_get) so percorre texto; aqui e preciso mudar e gravar a descricao do jogo, na ordem em que o modelo escreveu. */
+#include "studio/asked.c"
 enum { SJ_NULL, SJ_BOOL, SJ_NUM, SJ_STR, SJ_ARR, SJ_OBJ };
 typedef struct StJ { int t; double n; char *s, *k; struct StJ *kid, *last, *next; } StJ;      /* k: chave, se for membro de objeto */
 typedef struct { const char *p, *b, *end; int depth; char err[200]; } StJp;
@@ -8,7 +9,7 @@ static StJ *sj_new(int t) { StJ *j = calloc(1, sizeof *j); if (!j) abort(); j->t
 static char *sj_dup(const char *s) { const size_t n = strlen(s) + 1; char *o = malloc(n); if (!o) abort(); memcpy(o, s, n); return o; }
 static void sj_free(StJ *j) { while (j) { StJ *n = j->next; sj_free(j->kid); free(j->s); free(j->k); free(j); j = n; } }
 static void sj_push(StJ *o, StJ *v) { v->next = NULL; if (o->last) o->last->next = v; else o->kid = v; o->last = v; }
-static StJ *sj_get(const StJ *o, const char *k) { if (!o || o->t != SJ_OBJ) return NULL; for (StJ *c = o->kid; c; c = c->next) if (!strcmp(c->k, k)) return c; return NULL; }
+static StJ *sj_get(const StJ *o, const char *k) { if (!o || o->t != SJ_OBJ) return NULL; for (StJ *c = o->kid; c; c = c->next) if (!strcmp(c->k, k)) { asked_got(k); return c; } return NULL; }
 static void sj_del(StJ *o, const char *k) {
     StJ *prev = NULL;
     for (StJ *c = o->kid; c; prev = c, c = c->next) if (!strcmp(c->k, k)) {

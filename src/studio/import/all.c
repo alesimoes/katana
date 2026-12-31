@@ -16,6 +16,7 @@
 #include "studio/import/view.c"
 #include "studio/import/vehicle.c"
 #include "studio/import/look.c"
+#include "studio/import/hold.c"
 #include "studio/import/style.c"
 #include "studio/import/check.c"
 #include "studio/import/export.c"

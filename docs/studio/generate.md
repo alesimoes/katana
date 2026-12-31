@@ -82,6 +82,8 @@ metres. Folds, seams, buttons and denim wear are kept; the logo of the pack is r
 
 Anything the pack does not have (medieval clothes, armor, capes, hats, long dresses) comes from the [wardrobe](../body/wardrobe.md), by the key `clothes` or by words in the description.
 
+What the person carries (a helmet under the arm, a sword in the hand, a shield on the back) and what the answer says about details that were not made: [hold.md](hold.md).
+
 What the description does not say is drawn from the seed. `KATANA_FABRICS` may point to a folder with fabric scans named as Poly Haven names them (`cotton_jersey_diff_1k.jpg`, CC0); their
 grain is then added. Nothing is downloaded.
 
