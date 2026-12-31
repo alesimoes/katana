@@ -28,7 +28,10 @@ static int mv_fields(const SiJ *j, int o, const double *base, double *c, MvMove 
         int at, n, add; if (!strcmp(j->v[q].k, "from") || !strcmp(j->v[q].k, "mirror")) continue; if (!mv_chan(j->v[q].k, &at, &n, &add)) return si_fail("the names are in docs/studio/motion.md, section Controls", "%s: there is no control named \"%s\"", who, j->v[q].k); double v[3] = {0}; int z = 0;
         if (j->v[q].t == 'n') v[z++] = j->v[q].n; else if (j->v[q].t == 'a') for (int e = j->v[q].kid; e >= 0 && z < 3; e = j->v[e].next) v[z++] = j->v[e].n; if (z != n) return si_fail("one number for each part of the control", "%s: \"%s\" takes %d number(s)", who, j->v[q].k, n);
         for (int i = 0; i < n; i++) { const double x = v[i] + (add ? base[at + i] : 0); if (m) mv_put(m, at + i, t, x, hit); else c[at + i] = x; }
-    } return 1;
+    }
+    /* a chave que escreve reach obedece ao mundo ali, a que escreve hand obedece ao ombro: sem isso a mao ficava no meio do caminho entre os dois, e o braco que devia esticar dobrava */
+    if (m) for (int i = 0; i < 2; i++) { int r = 0, h = 0, f = 0; for (int q = j->v[o].kid; q >= 0; q = j->v[q].next) { const char *k = j->v[q].k; k += *k == '+'; char a[8]; snprintf(a, sizeof a, "reach%c", "LR"[i]); r |= !strncmp(k, a, 6); snprintf(a, sizeof a, "hand%c", "LR"[i]); h |= !strncmp(k, a, 5); snprintf(a, sizeof a, "free%c", "LR"[i]); f |= !strcmp(k, a); } if (!f && r != h) mv_put(m, MV_FREE + i, t, r, 0); }
+    return 1;
 }
 static void mv_cp(char *o, size_t cap, const SiJ *j, int m, const char *k, const char *d) { snprintf(o, cap, "%s", si_jtxt(j, m, k, d)); }
 static void mv_flip(const double *a, double *b) { memcpy(b, a, MV_NC * sizeof *b); for (int i = 0; i < MV_NCH; i++) { const MvChan *h = &MV_CH[i]; for (int s = 0; s <= h->side; s++) for (int k = 0; k < h->n; k++) b[h->at + s * h->n + k] = h->mir[k] * a[h->at + (h->side ? !s : 0) * h->n + k]; } }
