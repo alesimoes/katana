@@ -136,7 +136,7 @@ static void fh_metal(const FvSrc *g, int mat, const FhVox *x, FvTex *t, const Fv
     }
     for (int k = 0; k < 6; k++) for (int y = 0; y < H; y++) for (int z = 0; z < W; z++) { float *c = a + 2 * ((size_t)y * (size_t)W + (size_t)z); if (c[1] > 0) continue; float s = 0, w = 0; if (z && a[2 * ((size_t)y * (size_t)W + (size_t)z - 1) + 1] > 0) { s += c[-2] / c[-1]; w++; } if (y) { const float *u = c - 2 * W; if (u[1] > 0) { s += u[0] / u[1]; w++; } } if (z + 1 < W && c[3] > 0) { s += c[2] / c[3]; w++; } if (y + 1 < H && c[2 * W + 1] > 0) { s += c[2 * W] / c[2 * W + 1]; w++; } if (w > 0) { c[0] = s / w * 1e-6f; c[1] = 1e-6f; } }      /* a beira dos pedacos cresce, para a copia menor nao trazer cor de fora */
     for (size_t i = 0; i < N; i++) {
-        float me = m->metal; if (mr) me *= (float)mr->px[4 * ((i / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + i % (size_t)W * (size_t)mr->w / (size_t)W) + 2] / 255.f; if (me < .02f) continue; const float k = .17f + .54f * (a[2 * i + 1] > 0 ? a[2 * i] / a[2 * i + 1] : .5f), z = 1 + me * (k - 1);
+        float me = m->metal; if (mr) me *= (float)mr->px[4 * ((i / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + i % (size_t)W * (size_t)mr->w / (size_t)W) + 2] / 255.f; if (me < .02f) continue; const float k = .28f + .62f * (a[2 * i + 1] > 0 ? a[2 * i] / a[2 * i + 1] : .5f), z = 1 + me * (k - 1);
         for (int c = 0; c < 3; c++) { const float q = (float)t->px[4 * i + c] / 255; t->px[4 * i + c] = (uint8_t)fh_srgb((q <= .04045f ? q / 12.92f : powf((q + .055f) / 1.055f, 2.4f)) * z); }
     }
     free(a);

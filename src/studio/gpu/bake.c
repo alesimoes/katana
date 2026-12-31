@@ -26,10 +26,10 @@ static uint32_t sg_part_v(SgPart *a, const SgHold *H, VwV3 p, VwV3 n, float k) {
 }
 static void sg_part_i(SgPart *a, uint32_t i) { if (a->ni == a->ci) { a->ci = a->ci ? a->ci * 2 : 8192; a->ix = realloc(a->ix, (size_t)a->ci * 4); if (!a->ix) abort(); } a->ix[a->ni++] = i; }
 static VwV3 sg_away(const SgHead *h, VwV3 p, VwV3 t) { const VwV3 d = vw3_sub(p, vw_v3(h->c.x, fminf(p.y, h->c.y), h->c.z)), q = vw3_sub(d, vw3_mul(t, vw3_dot(d, t))); return vw3_len(q) > 1e-5f ? vw3_norm(q) : vw_v3(0, 1, 0); }
-static void sg_part_hair(SgPart *a, const SgHold *H, const SgGroom *g, const SgSdf *sdf, int want, float a0, float a1) {      /* linhas; a0, a1: opacidade na raiz e na ponta */
+static void sg_part_hair(SgPart *a, const SgHold *H, const SgGroom *g, const SgSdf *sdf, int want, float a0, float a1, const SgSkin *lift) {      /* linhas; a0, a1: opacidade na raiz e na ponta; lift: a pele de onde o fio nao pode entrar */
     const int np = g->st.np, seg = (int)vw_clampf(ceilf(g->st.len / .022f) + 1, 2, 16), ns = g->ns < want ? g->ns : want; float (*o)[4] = xalloc((size_t)np, sizeof *o);
     for (int k = 0; k < ns; k++) {
-        const int i = (int)((int64_t)k * g->ns / ns); sg_expand(g, (const float (*)[4])g->gp, sdf, i, o); const float r = sg_salt(&g->st) > 0 ? .80f * sg_tone1(&g->st, g->s[i].seed) : .78f + .22f * sg_rnd(g->s[i].seed, 71); uint32_t last = 0;
+        const int i = (int)((int64_t)k * g->ns / ns); sg_expand(g, (const float (*)[4])g->gp, sdf, i, o); if (lift) sg_skin_lift(lift, o, g->st.np, .0002f, fminf(.0045f, .22f * g->st.len)); const float r = sg_salt(&g->st) > 0 ? .80f * sg_tone1(&g->st, g->s[i].seed) : .78f + .22f * sg_rnd(g->s[i].seed, 71); uint32_t last = 0;
         for (int s = 0; s <= seg; s++) { const int q = s * (np - 1) / seg; const VwV3 p = vw_v3(o[q][0], o[q][1], o[q][2]); const uint32_t v = sg_part_v(a, H, p, sg_away(H->h, p, sg_tan((const float (*)[4])o, q, np)), r * (.62f + .38f * (float)s / (float)seg)); a->c[v][3] = (uint8_t)(255 * (a0 + (a1 - a0) * (float)s / (float)seg) + .5f); if (s) { sg_part_i(a, last); sg_part_i(a, v); } last = v; }
     }
     free(o);
@@ -126,22 +126,22 @@ static int sg_bake(const SgOpt *o) {      /* 0 = feito */
     memcpy(H, f + 20 + H[3], 8); const size_t bin = 28 + ((uint32_t *)f)[3]; if (H[1] != 0x004E4942u || bin + H[0] > n) { why = "it has no data"; goto end; }
     b.cap = (size_t)H[0] + (64u << 20); b.d = xalloc(b.cap, 1); sg_bin_put(&b, f + bin, H[0]);
     { char tp[4600]; snprintf(tp, sizeof tp, "%s.skin.png", o->bake); painted = sg_bake_skin(root, &b, &s, tp); }
-    StJ *P = sj_new(SJ_ARR); const VwV3 hc = s.c.head.c, far_ = vw_v3(.3f, .4f, .3f); const int bald = !strcmp(s.g[0].st.name, "none"); int lines = 0, tris = 0;
+    StJ *P = sj_new(SJ_ARR); const VwV3 hc = s.c.head.c, far_ = vw_v3(.3f, .4f, .3f); const int bald = !strcmp(s.g[0].st.name, "none"); int lines = 0, tris = 0; SgSkin sk; sg_skin_make(&sk, &s.c);
     F = K; if (!bald && sg_chains(&F, &s.g[0], &s.sdf) && !sg_bones(root, &b, &F, head, &nn)) F.chain = 0;
     for (int i = 0; i < s.ng; i++) {
         if (!i && bald) continue; SgPart a = {0}; const int beard = i && sg_is_beard(&s.g[i].st), lash = i && !beard && fabsf(s.g[i].st.len - .010f) < 1e-5f, stub = beard && s.g[i].st.len < .005f; SgStyle st = s.g[i].st; if (lash) st = sg_lash_tint(&st, &s.g[0].st); const int mat = sg_hair_mat(root, &st, i && (!beard || stub));
-        if (!i) { SgHair h; sg_hair_build(&h, &s.g[0], &s.sdf, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), o->deep, NULL, NULL, 0); sg_part_core(&a, &F, &s.c, &h.mass, painted ? .85f : .45f); tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a); sg_hair_free(&h); }
+        if (!i) { SgHair h; sg_hair_build(&h, &s.g[0], &s.sdf, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), o->deep, NULL, NULL, 0); sg_part_core(&a, &F, &s.c, &h.mass, painted ? .65f : .45f); tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a); sg_hair_free(&h); }
         else if (beard && s.g[i].st.len > (painted ? .03f : .012f)) {      /* com a pele pintada o miolo rente so apareceria em manchas entre os fios.
              * a barba que sai da pele tem miolo proprio; a comprida, tambem o do volume que cai do queixo. Na curta basta a pele pintada */
-            if (!painted) sg_part_beard(&a, &K, &s.c, &s.g[i]); if (s.g[i].st.len > .03f) { SgHair h; sg_hair_build(&h, &s.g[i], NULL, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), 3.f, NULL, NULL, 0); const uint32_t v0 = (uint32_t)a.nv; uint8_t *near_ = xalloc((size_t)h.mass.nv + 1, 1); SgSkin sk; sg_skin_make(&sk, &s.c);
+            if (!painted) sg_part_beard(&a, &K, &s.c, &s.g[i]); if (s.g[i].st.len > .03f) { SgHair h; sg_hair_build(&h, &s.g[i], NULL, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), 3.f, NULL, NULL, 0); const uint32_t v0 = (uint32_t)a.nv; uint8_t *near_ = xalloc((size_t)h.mass.nv + 1, 1);
                 for (int v = 0; v < h.mass.nv; v++) { float x, y; VwV3 q, m; near_[v] = sg_skin_at(&sk, h.mass.p[v], &x, &y, &q, &m) >= 0 && vw3_len(vw3_sub(h.mass.p[v], q)) < .006f; sg_part_v(&a, &K, vw3_sub(h.mass.p[v], vw3_mul(h.mass.n[v], .0025f)), h.mass.n[v], .50f + .16f * sg_rnd(sg_hash((uint32_t)v), 3)); }
                 for (int t = 0; t < h.mass.nt; t++) { const int *x = (const int *)h.mass.ix + t * 3L; if (painted && (near_[x[0]] || near_[x[1]] || near_[x[2]])) continue; for (int e = 0; e < 3; e++) sg_part_i(&a, v0 + (uint32_t)x[e]); }      /* rente a pele basta a pintura: ali o volume so aparecia em cacos lisos entre os fios */
-                sg_skin_free(&sk); free(near_); sg_hair_free(&h); }
+                free(near_); sg_hair_free(&h); }
             tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a);
         }
-        sg_part_hair(&a, i ? &K : &F, &s.g[i], i ? NULL : &s.sdf, !i ? o->bake_n : beard ? 24000 : 6000, lash ? .42f : stub ? .45f : i && !beard ? .55f : 1, lash ? .08f : stub ? .30f : i && !beard ? .20f : 1); lines += a.ni / 2; sg_prim(root, P, &b, &a, 1, mat); sg_part_free(&a);
+        sg_part_hair(&a, i ? &K : &F, &s.g[i], i ? NULL : &s.sdf, !i ? o->bake_n : beard ? 24000 : 6000, lash ? .42f : stub ? .45f : i && !beard ? .55f : 1, lash ? .08f : stub ? .30f : i && !beard ? .20f : 1, beard ? &sk : NULL); lines += a.ni / 2; sg_prim(root, P, &b, &a, 1, mat); sg_part_free(&a);
     }
-    StJ *m = sj_new(SJ_OBJ), *x = sj_new(SJ_OBJ); const long mi = sj_len(M); sj_set(m, "name", sj_str("hair")); sj_set(m, "primitives", P); sj_push(M, m); sj_set(x, "name", sj_str("hair")); sj_set(x, "mesh", sg_i((double)mi)); sj_set(x, "skin", sg_i(0)); sj_push(N, x);
+    sg_skin_free(&sk); StJ *m = sj_new(SJ_OBJ), *x = sj_new(SJ_OBJ); const long mi = sj_len(M); sj_set(m, "name", sj_str("hair")); sj_set(m, "primitives", P); sj_push(M, m); sj_set(x, "name", sj_str("hair")); sj_set(x, "mesh", sg_i((double)mi)); sj_set(x, "skin", sg_i(0)); sj_push(N, x);
     { StJ *sc = (StJ *)sj_get(root, "scenes"); const int k = (int)sj_d(root, "scene", 0); sc = sc ? sc->kid : NULL; for (int i = 0; sc && i < k; i++) sc = sc->next; StJ *l = sc ? (StJ *)sj_get(sc, "nodes") : NULL; if (!l) { why = "it has no scene"; goto end; } sj_push(l, sg_i(nn)); }
     { StJ *B = (StJ *)sj_get(root, "buffers"); while (b.n & 3) b.d[b.n++] = 0; if (B && B->kid) sj_set(B->kid, "byteLength", sg_i((double)b.n)); }
     StB t = {0}; sj_write(&t, root, 0); while (t.n & 3) sb_s(&t, " ");
