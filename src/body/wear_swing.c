@@ -2,7 +2,7 @@
  * A capa ganha quatro correntes nas costas, presas ao peito; a saia, oito em volta, presas a bacia. Cada ponto do pano segue as duas correntes mais perto
  * dele. Parado, nada muda: os ossos nascem em cima do pano ja caido. Quem as move e studio/motion/swing.c, que grava o balanco em cada movimento. */
 enum { WG_CC = 4, WG_CL = 4, WG_SC = 8, WG_SL = 3 };      /* colunas e elos: capa, saia */
-static int wg_long(const WrPart *s) { return !strcmp(s->type, "cloth") && s->v[WP_leg] <= 0 && s->v[WP_hem] >= 1.35 && !wr_hard(s->mat); }      /* saia que passa do meio da coxa */
+static int wg_long(const WrPart *s) { return !strcmp(s->type, "cloth") && s->v[WP_leg] <= 0 && s->v[WP_hem] >= 2.05 && !wr_hard(s->mat); }      /* so saia abaixo do joelho; a mais curta segue as coxas: simulada, a calca atravessava */
 /* poe os ossos no fim da lista, ainda sem lugar certo; devolve quantos ossos ha */
 static int wg_bones(HuBone *B, int nb, const WrList *l) {
     int cape = 0, skirt = 0; for (int i = 0; i < l->n; i++) for (int k = 0; k < l->v[i].n; k++) { cape |= !strcmp(l->v[i].p[k].type, "cape"); skirt |= wg_long(&l->v[i].p[k]); }

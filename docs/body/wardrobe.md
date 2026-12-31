@@ -66,7 +66,7 @@ in `extras.wear`: that is why a piece can be cut again for another body, and a p
 
 ## What is not good yet
 
-- **Only capes, long skirts and long hair swing.** They have their own bones (`cape_c_e`: 4 columns of 4; `skirt_c_e`: 8 columns of 3, for a hem below the middle of the thigh), and `StudioLife` writes the
+- **Only capes, long skirts and long hair swing.** They have their own bones (`cape_c_e`: 4 columns of 4; `skirt_c_e`: 8 columns of 3, for a hem below the knee; a shorter one follows the thighs), and `StudioLife` writes the
   swing into each movement ([motion.md](../studio/motion.md)). The cloth between two columns is skinned, not simulated: a shoe or a knee can still show through in a fast run or a kick. Sleeves and short skirts follow the body.
   In a game project they also run in real time near the camera, with wind and collision ([motion.md](../studio/motion.md)); in FiveM, with springs, only for a whole person ([fivem-ped.md](../studio/fivem-ped.md)).
   Outside a game project, in a movement that was not made by `StudioLife`, the cape and the skirt hang from the chest and the pelvis and stay still.
