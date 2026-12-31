@@ -9,7 +9,7 @@ static const HzCoat HZ_COATS[] = {
     {"black", "preto|preta|negro|negra|murzelo|murzela", C3(0x1B1816), C3(0x2A231F), C3(0x110F0E), C3(0x0E0D0D), C3(0x24211F), 0.6f, 0.05f, 0.1f, 0.2f, 0},
     {"gray", "tordilho|tordilha|cinza|rodado|grey", C3(0xA7A6A3), C3(0xC4C2BD), C3(0x4B4947), C3(0x6E6C6A), C3(0x37332F), 0.55f, 0.75f, 0.15f, 0.8f, 0},
     {"white", "branco|branca", C3(0xDEDAD1), C3(0xE6E2DA), C3(0xD4CEC4), C3(0xE6E2D8), C3(0x7A6D5C), 0, 0.02f, 0.05f, 0.7f, 0},
-    {"palomino", "palomino|palomina|dourado|dourada|amarilho|amarilha|loiro|loira|golden", C3(0xB98343), C3(0xD0A468), C3(0xC08E50), C3(0xE4D9BF), C3(0x6B5A48), 0, 0.18f, 0.2f, 0.35f, 0},
+    {"palomino", "palomino|palomina|dourado|dourada|amarilho|amarilha|loiro|loira|golden", C3(0xB98343), C3(0xD0A468), C3(0xC08E50), C3(0xE4D9BF), C3(0x6B5A48), 0, 0.06f, 0.2f, 0.35f, 0},
     {"buckskin", "baio|baia|bege|areia", C3(0xB58E57), C3(0xC9A872), C3(0x1C1613), C3(0x16110F), C3(0x2C2723), 0.6f, 0.12f, 0.35f, 0.75f, 0},
     {"dun", "lobuno|lobuna|gateado|gateada|rato", C3(0x8E7B66), C3(0xA6947E), C3(0x2A221D), C3(0x231C19), C3(0x2C2723), 0.58f, 0.04f, 0.2f, 0.7f, 0},
     {"pinto", "malhado|malhada|pampa|manchado|manchada|paint|spotted", C3(0x6E3A1D), C3(0x8A5530), C3(0x6E3A1D), C3(0x2A1A12), C3(0x6B5A48), 0, 0.03f, 0.2f, 0.4f, 1},
