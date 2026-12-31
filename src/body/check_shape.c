@@ -64,7 +64,7 @@ static void bck_symmetry(Bck *C, const BckPt *pt, int np) {
     np = np / 3 * 3; if (!np) return;
     for (int i = 0; i < np; i += 3) { const double p[3] = { 2 * cx - pt[i].p[0], pt[i].p[1], pt[i].p[2] }, d = bck_near(&C->T, p, 0.12 * H, C->body, NULL); off += d > 0.015 * H; if (d > worst) { worst = d; memcpy(at, p, 24); } if (d > 0.06 * H) { gone++; for (int c = 0; c < 3; c++) g[c] += p[c]; } }
     np /= 3;
-    if (gone > np / 150) { for (int c = 0; c < 3; c++) g[c] /= gone; bck_add(C, BF_ERROR, "body.missing", g, "model the missing side: Mirror modifier over x = 0, with clipping, before binding", "a part exists on one side only: nothing at the %s (%.0f%% of the body has no counterpart)", bck_where(C, g, wh, sizeof wh), 100.0 * gone / np); }
+    if (gone > np / 150) { for (int c = 0; c < 3; c++) g[c] /= gone; bck_add(C, C->stylized ? BF_NOTE : BF_ERROR, "body.missing", g, "model the missing side: Mirror modifier over x = 0, with clipping, before binding", "a part exists on one side only: nothing at the %s (%.0f%% of the body has no counterpart)", bck_where(C, g, wh, sizeof wh), 100.0 * gone / np); }
     else if (off > np / 25) bck_add(C, off > np / 6 ? BF_ERROR : BF_WARN, "sym.shape", at, "model one half and use a Mirror modifier over x = 0; add scars and asymmetric details after", "%.0f%% of the body differs from its mirror image; the largest difference is %.1f cm at the %s", 100.0 * off / np, worst * 100, bck_where(C, at, wh, sizeof wh));
 }
 /* braco ou perna dentro de outra parte: do ponto para fora, a primeira face do corpo e vista por tras.

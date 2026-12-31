@@ -2,7 +2,7 @@
  * O molde sai do corpo liso com a folga pedida; a saia continua a barra em aneis com pano sobrando. Depois o pano cai de verdade (deform_cloth.c), em cima
  * do corpo e das pecas que ja estao nele: as dobras sao do caimento, nao desenho. */
 /* medidas de uma parte; cm onde nao ha outra unidade. A tabela e a lingua dos catalogos: nome=valor */
-#define WR_PARAMS(X) \
+#define WR_PARAMS(X) X(only, 0) \
     X(torso, 0) X(sleeve, 0) X(leg, 0) X(hem, -1) X(rise, 0) X(ease, 2) X(arm_ease, 2) X(leg_ease, 2) X(cuff, 0) X(gather, 0) X(flare, 1) X(folds, 1) X(neck, 8) X(depth, 3) X(vneck, 0) X(collar, 0) X(open, 0) X(slit, 0) X(belted, 0) X(thick, 2) X(stiff, 0) \
     X(wrap, 170) X(peak, 0) X(face, 62) X(mantle, 17) \
     X(at, 0) X(from, 0) X(to, 1) X(arc, 360) X(turn, 0) X(gap, 1) X(gap2, -1) X(flute, 0) X(ridge, 0) X(bulge, 0) X(lames, 1) X(rim, 2) X(rivet, 0) X(points, 0) X(point_h, 0) X(taut, 12) X(dome, 0) X(brim, 0) X(brim_arc, 360) X(droop, 1) X(flat, 0) X(mirror, 1) \

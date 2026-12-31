@@ -71,7 +71,7 @@ static WrMesh *wr_shell1(WrBody *b, const WrPart *s, int side) {
     return M;
 }
 static WrMesh *wr_shell(WrBody *b, const WrPart *s) {
-    WrMesh *m = wr_shell1(b, s, 0); if (wr_two(s->limb) && P_(mirror) > 0) { WrMesh *o = wr_shell1(b, s, 1); int ch = 0; for (int i = 0; i < m->nt; i++) if (m->ch[i] >= ch) ch = m->ch[i] + 1; wm_add(m, o, ch); wm_free(o); } return m;
+    const int only = wr_two(s->limb) ? (int)P_(only) : 0; WrMesh *m = wr_shell1(b, s, only == 2); if (wr_two(s->limb) && !only && P_(mirror) > 0) {      /* only: 1 so o lado esquerdo, 2 so o direito (protese, ciborgue) */ WrMesh *o = wr_shell1(b, s, 1); int ch = 0; for (int i = 0; i < m->nt; i++) if (m->ch[i] >= ch) ch = m->ch[i] + 1; wm_add(m, o, ch); wm_free(o); } return m;
 }
 /* luva ou meia: a propria pele da mao, um pouco para fora. at: ate onde sobe (cm alem do punho) */
 static WrMesh *wr_glove(WrBody *b, const WrPart *s) {

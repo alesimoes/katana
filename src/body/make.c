@@ -43,7 +43,7 @@ static int body_make(const StAsk *a, StGot *g) {
         if (ok && more) { char who[sizeof g->note], on[sizeof g->note]; snprintf(who, sizeof who, "%s", g->note); if (!bd_dress_file(a->out, &d, g)) { remove(a->out); g->note[0] = 0; return 0; } snprintf(on, sizeof on, "%s", g->note); snprintf(g->note, sizeof g->note, "%.420s; %.150s", who, on); }
     }
     if (!ok) return 0;
-    char msg[300], fix[200]; const int e = body_check_file(a->out, sp, strstr(g->note, "brute build") != NULL, msg, sizeof msg, fix, sizeof fix); const size_t n = strlen(g->note);
+    char msg[300], fix[200]; const int e = body_check_file(a->out, sp, strstr(g->note, "stylized build") != NULL || strstr(g->note, "metal parts") != NULL, msg, sizeof msg, fix, sizeof fix); const size_t n = strlen(g->note);
     if (n < sizeof g->note) { if (e) snprintf(g->note + n, sizeof g->note - n, "; check: %d error(s), %s", e, msg); else snprintf(g->note + n, sizeof g->note - n, "; check: %s", msg[0] ? msg : "OK"); }
     return 1;
 }

@@ -106,7 +106,7 @@ static const struct { const char *say, *why; } HW_CANT[] = {
     {"laco|gravata|necktie|tie|bow tie|suspensorio*|suspenders|bolso*|pocket*|lapela|lapel*|ziper|zipper", "tie, pockets, lapels, zip and suspenders: the wardrobe does not have them"},
     {"cachorro*|cao|dog|gato*|cat|papagaio|parrot|falcao|falcon|coruja|owl|lobo ao lado", "an animal beside or on the person: only the person is made"},
     {"fundo|cenario|background|scenery|numa floresta|num castelo|in a forest|in a castle", "the place around: StudioWorld or StudioEra makes places"},
-    {"cego|cega|blind|sem um braco|one-armed|perna de pau|peg leg|protese|prosthetic|robotic*|ciborgue|cyborg", "a changed or missing part of the body"},
+    {"cego|cega|blind|sem um braco|one-armed|perna de pau|peg leg|protese|prosthetic", "a changed or missing part of the body"},
     {"molhad*|wet|ensanguentad*|sangue|bloody|blood|ferid*|wounded|injured|suado|sweaty|neve|snow", "wet, blood, wounds or snow on the person"},
 };
 /* linhas "NOT DONE" para o que o texto pede e ninguem faz; cada uma termina em \n. t e mudado */

@@ -115,10 +115,10 @@ static int sg_brows(SgGroom *g, const SgChar *c, const SgStyle *hair) {
     SgStyle st = *hair; st.np = 8; st.len = .009f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = .02f; st.rad = 42e-6f; st.tip = .22f; if (st.ph < 0) { st.eu *= 1.5f; st.ph *= 1.5f; } else { st.eu = st.eu < .2f ? st.eu * 1.6f : fmaxf(st.eu * 1.2f, fminf(st.eu * 2 + .5f, 2.2f)); st.ph *= .5f; } st.bm = .40f; if (n) sg_hairlets(g, h, n, &st); free(h); free(cum); return n;
 }
 /* barba: a guia e a pele do rosto com a densidade por vertice (body/human_make.c) */
-static const struct { const char *name; float len, rnd; int n, chin, cheek, lip; } SG_BEARD[] = {{"stubble", .0034f, .5f, 26000, 1, 1, 1}, {"short", .008f, .45f, 24000, 1, 1, 1}, {"full", .040f, .35f, 46000, 1, 1, 1}, {"goatee", .015f, .4f, 16000, 1, 0, 1}, {"mustache", .014f, .35f, 12000, 0, 0, 1}};
-static int sg_beard_of(const char *n) { for (int i = 0; i < 5; i++) if (!strcmp(SG_BEARD[i].name, n)) return i; return -1; }
+static const struct { const char *name; float len, rnd; int n, chin, cheek, lip; } SG_BEARD[] = {{"stubble", .0034f, .5f, 26000, 1, 1, 1}, {"short", .008f, .45f, 24000, 1, 1, 1}, {"full", .040f, .35f, 46000, 1, 1, 1}, {"goatee", .015f, .4f, 16000, 1, 0, 1}, {"mustache", .014f, .35f, 12000, 0, 0, 1}, {"long", .24f, .25f, 46000, 1, 1, 1}};
+static int sg_beard_of(const char *n) { for (int i = 0; i < 6; i++) if (!strcmp(SG_BEARD[i].name, n)) return i; return -1; }
 static int sg_beard(SgGroom *g, const SgChar *c, const SgStyle *hair, int kind) {
-    const SgSurf *b = &c->beard; if (!b->nt || kind < 0) return 0; const float L = SG_BEARD[kind].len; const int want = SG_BEARD[kind].n, full = kind == 2;
+    const SgSurf *b = &c->beard; if (!b->nt || kind < 0) return 0; const float L = SG_BEARD[kind].len; const int want = SG_BEARD[kind].n, full = kind == 2 || kind == 5;
     double tot = 0, *cum = xalloc((size_t)b->nt, sizeof *cum); for (int t = 0; t < b->nt; t++) { const uint32_t *x = b->ix + t * 3L; tot += vw3_len(vw3_cross(vw3_sub(b->p[x[1]], b->p[x[0]]), vw3_sub(b->p[x[2]], b->p[x[0]]))); cum[t] = tot; } SgHairlet *h = xalloc((size_t)want, sizeof *h); int n = 0;
     for (uint32_t i = 0; n < want && i < (uint32_t)want * 12u; i++) {
         const double r = tot * fmod((double)i * 0.6180339887498949, 1.0); int lo = 0, hi = b->nt - 1; while (lo < hi) { const int q = (lo + hi) / 2; if (cum[q] > r) hi = q; else lo = q + 1; } const uint32_t *x = b->ix + lo * 3L; float u = sg_rnd(i, 52), v = sg_rnd(i, 53); if (u + v > 1) { u = 1 - u; v = 1 - v; } const float w = 1 - u - v;

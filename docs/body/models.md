@@ -27,6 +27,9 @@ drawn value, and the answer says which.
 | `height` | `short`, `average`, `tall`, `very_tall`, or 0.5 to 2.4 m |
 | `build` | `very_slim`, `slim`, `average`, `athletic`, `strong`, `chubby`, `heavy` |
 | `muscle` | `weak`, `average`, `strong`, `very_strong`, apart from the build: "baixo e gordo, mas forte". `huge` is a giant brute (adults): muscle shapes past the data of real people, wide shoulders, thick neck, large hands; the build does not add fat, the man is barefoot and, if nothing is said about clothes, shirtless. A description that says so wins over `strong` or `very_strong`. Height goes up to 3 m |
+| `proportions` | free multipliers for any character, 1 = normal: `muscle` (to 3), `head`, `neck`, `shoulders`, `chest`, `waist`, `hips`, `arms`, `forearms`, `hands`, `thighs`, `calves`, `feet` (0.5 to 2.5), `pointed_ears` (to 1.5). Under 18 only head, hands, feet and ears change. `muscle: huge` is one ready set of them |
+| `metal` | parts whose skin is metal (cyborg, robot): `left_arm`, `right_arm`, `left_leg`, `right_leg`, `torso`, `head`, `half_face`, `all`; several with commas. Clothes over a metal part hide it |
+| `beard: long` | to the chest |
 | `skin` | also `green`, `blue`, `red`, `purple`, `gray` |
 | `top`, `bottom` | `top: none` (men): shirtless. Shorts for a man are the trousers cut at the knee; `torn_shorts` leaves a ragged edge |
 | `shoulders`, `hips` | `narrow`, `wide` |
