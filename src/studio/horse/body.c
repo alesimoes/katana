@@ -106,6 +106,7 @@ static void hz_field(HzField *f, double bulk) {      /* bulk: -1 leve (puro-sang
     hz_pair(f, 0.105, 1.40, -0.44, 0.115, 1.34, -0.62, 0.142 * mu, 0.165, 0.110 * mu, 0.155, 0.08, HB_PELVIS, HB_PELVIS, 0);      /* gluteo */
     hz_pair(f, 0.100, 1.31, -0.690, 0.155, 0.985, -0.545, 0.088 * mu, 0.105, 0.058 * mu, 0.080, 0.06, HB_PELVIS, HB_FEM_L, 0);      /* posteriores da coxa */
     hz_pair(f, 0.155, 1.25, -0.45, 0.176, 1.00, -0.375, 0.090 * mu, 0.150, 0.062 * mu, 0.080, 0.06, HB_FEM_L, HB_FEM_L, 0);      /* quadriceps ate o joelho de tras */
+    hz_pair(f, 0.128, 1.17, -0.575, 0.148, 0.93, -0.475, 0.092 * mu, 0.100, 0.054 * mu, 0.075, 0.09, HB_FEM_L, HB_FEM_L, 0);      /* biceps da coxa: enche o vao entre os dois */
     hz_pair(f, 0.172, 0.985, -0.352, 0.170, 0.955, -0.362, 0.036, 0.042, 0.034, 0.038, 0.04, HB_FEM_L, HB_TIB_L, 0);      /* patela */
     hz_pair(f, 0.212 * tw, 1.452, -0.325, 0.225 * tw, 1.418, -0.335, 0.026, 0.040, 0.022, 0.036, 0.05, HB_PELVIS, HB_PELVIS, 0);      /* ponta da anca */
     hz_pair(f, 0.075, 1.305, -0.782, 0.075, 1.285, -0.780, 0.035, 0.040, 0.035, 0.040, 0.06, HB_PELVIS, HB_PELVIS, 0);      /* ponta da nadega */
@@ -125,11 +126,12 @@ static void hz_field(HzField *f, double bulk) {      /* bulk: -1 leve (puro-sang
     hz_pair(f, 0.235 * tw, 1.05, -0.05, 0.215 * tw, 1.02, 0.18, 0.045, 0.13, 0.040, 0.12, 0.09, HB_BODY, HB_BODY, 0);      /* costelas */
     hz_pair(f, 0.045, 1.545, -0.36, 0.045, 1.50, -0.05, 0.045, 0.045, 0.045, 0.040, 0.05, HB_LOIN, HB_BODY, 0);      /* lombo, dos dois lados da espinha */
     hz_prim(f, gv(0, 1.37, 0.855), gv(0, 1.13, 0.795), 0.085, 0.050, 0.085, 0.050, 0.07, HB_NECK1, HB_CHEST);      /* base do pescoco, na frente */
+    hz_prim(f, gv(0, 1.56, 0.905), gv(0, 1.20, 0.785), 0.080, 0.062, 0.100, 0.075, 0.08, HB_NECK2, HB_CHEST);      /* linha da frente do pescoco, lisa */
+    hz_pair(f, 0.140, 1.05, 0.440, 0.150, 0.90, 0.455, 0.066 * mu, 0.092, 0.060 * lg, 0.078 * lg, 0.08, HB_HUM_L, HB_RAD_L, 0);      /* braco que entra no peito sem degrau */
     /* o que afunda */
     hz_pair(f, 0.118 * nk, 1.70, 1.045, 0.150, 1.29, 0.815, 0.012, 0.012, 0.016, 0.016, 0.045, HB_NECK1, HB_NECK1, 1);      /* sulco da jugular */
     hz_pair(f, 0.322 * tw, 1.31, -0.255, 0.318 * tw, 1.20, -0.275, 0.040, 0.055, 0.035, 0.050, 0.07, HB_LOIN, HB_LOIN, 1);      /* vazio */
     hz_pair(f, 0.236, 1.10, 0.545, 0.232, 1.26, 0.61, 0.018, 0.018, 0.014, 0.014, 0.05, HB_SCAP_L, HB_SCAP_L, 1);      /* entre a escapula e o triceps */
-    hz_pair(f, 0.205, 0.94, -0.500, 0.215, 1.18, -0.600, 0.004, 0.006, 0.004, 0.005, 0.045, HB_FEM_L, HB_FEM_L, 1);      /* sulco da coxa */
     hz_pair(f, 0.0, 1.16, 0.875, 0.0, 1.00, 0.80, 0.014, 0.020, 0.014, 0.024, 0.05, HB_CHEST, HB_CHEST, 1);      /* meio do peito */
     hz_pair(f, 0.0, 1.20, -0.86, 0.0, 0.98, -0.72, 0.022, 0.055, 0.020, 0.050, 0.05, HB_PELVIS, HB_PELVIS, 1);      /* entre as nadegas */
 
@@ -140,6 +142,7 @@ static void hz_field(HzField *f, double bulk) {      /* bulk: -1 leve (puro-sang
     hz_pair(f, HD(0.150, 0.040, 0.078), HD(0.205, 0.036, 0.080), 0.022 * hk, 0.024 * hk, 0.022 * hk, 0.024 * hk, 0.03, HB_HEAD, HB_HEAD, 0);      /* arcada do olho */
     hz_pair(f, HD(0.225, -0.010, 0.082), HD(0.345, -0.012, 0.060), 0.010 * hk, 0.010 * hk, 0.007 * hk, 0.007 * hk, 0.025, HB_HEAD, HB_HEAD, 0);      /* crista da face */
     hz_pair(f, HD(0.555, 0.012, 0.045), HD(0.580, 0.004, 0.042), 0.016 * hk, 0.024 * hk, 0.015 * hk, 0.020 * hk, 0.02, HB_HEAD, HB_HEAD, 0);      /* narina, por fora */
+    hz_prim(f, hz_hd(f, 0.592, -0.004, 0), hz_hd(f, 0.602, -0.006, 0), 0.049 * hk, 0.050 * hk, 0.047 * hk, 0.048 * hk, 0.03, HB_HEAD, HB_HEAD);      /* ponta do focinho, redonda */
     hz_pair(f, HD(0.105, 0.060, 0.088), HD(0.130, 0.058, 0.090), 0.010 * hk, 0.012 * hk, 0.010 * hk, 0.012 * hk, 0.03, HB_HEAD, HB_HEAD, 1);      /* cova acima do olho */
     hz_pair(f, HD(0.44, -0.004, 0.066), HD(0.31, 0.012, 0.086), 0.010 * hk, 0.018 * hk, 0.008 * hk, 0.014 * hk, 0.035, HB_HEAD, HB_HEAD, 1);      /* lado do focinho */
     hz_pair(f, HD(0.10, -0.170, 0), HD(0.32, -0.110, 0), 0.028 * hk, 0.045 * hk, 0.020 * hk, 0.030 * hk, 0.03, HB_JAW, HB_JAW, 1);      /* entre as ganachas */
