@@ -44,7 +44,7 @@ static void sr_tone(const SrFace *f, const SrZone *z, const float *p, float pit,
     if (f->freckle > 0 && z->lip < .5f) { sr_cell(p[0] * 260 + q, p[1] * 260, p[2] * 260, &d1, &d2); const float w = f->freckle * (z->red > 0 ? .35f + z->red : .25f) * (.5f + .5f * b), k = (1 - sr_step(.14f, .34f, d1)) * (w > .9f ? .9f : w < 0 ? 0 : w); r *= 1 - .16f * k; g *= 1 - .30f * k; bl *= 1 - .40f * k; }
     { const float s = 26, x = p[0] * s + q, y = p[1] * s, w = p[2] * s; sr_cell(x, y, w, &d1, &d2); const uint32_t h = sr_h3((int)floorf(x), (int)floorf(y), (int)floorf(w)); const float R = .022f + .020f * (float)(h >> 4 & 15) / 15, k = (h & 7) < 2 && z->lip < .2f && z->lid < .3f ? 1 - sr_step(R, R * 1.7f, d1) : 0; r *= 1 - .45f * k; g *= 1 - .58f * k; bl *= 1 - .62f * k; }      /* pintas: raras, de 1 a 2 mm */
     const float dark = 1 - .22f * pit * z->pore; o[0] = r * dark; o[1] = g * dark * (1 - .04f * pit); o[2] = bl * dark * (1 - .05f * pit);
-    o[3] = .56f - .15f * z->oil + .05f * b + .05f * c + .16f * pit - .14f * z->lip; o[4] = 1 - .55f * pit * z->pore;
+    o[3] = .81f - .15f * z->oil + .05f * b + .05f * c + .16f * pit - .14f * z->lip; o[4] = 1 - .55f * pit * z->pore;
 }
 /* p: metros; u, v: UV em metros; amp: 1 = pessoa jovem, sobe com a idade (so nas linhas) */
 static float sr_height(const SrKind *k, const SrFace *f, const float *p, float u, float v, float lines, float tex, float *pit) {      /* tex: metros por texel ali */
@@ -121,7 +121,7 @@ static int sr_paint(SiModel *m, int mat, const float *tone, const float *su, int
     SiMat *M = &m->M[mat]; Img o; const size_t N = (size_t)S * S; if (M->tb < 0 || !sr_open(&m->I[M->tb], &o)) return 0; free(o.alpha); o.alpha = NULL; if (!sr_fit(&o, S, S)) { sr_shut(&o); return 0; }
     double sum[3] = {0}; size_t n = 0; for (size_t i = 0; i < N; i++) if (su[i] > 0) { for (int c = 0; c < 3; c++) sum[c] += o.rgb[3 * i + c]; n++; } Img q = {S / 2, S / 2, xalloc(N / 4, 3), NULL, 0, 0};
     for (size_t i = 0; i < N; i++) for (int c = 0; c < 3; c++) o.rgb[3 * i + c] = (uint8_t)(su[i] > 0 ? si_clamp(o.rgb[3 * i + c] * tone[5 * i + c], 0, 255) + .5 : sum[c] / (double)(n ? n : 1));
-    for (int y = 0; y < S / 2; y++) for (int x = 0; x < S / 2; x++) { float a = 0, r = 0, w = 0; for (int e = 0; e < 4; e++) { const size_t i = (size_t)(2 * y + (e >> 1)) * S + 2 * x + (e & 1); if (su[i] > 0) { r += tone[5 * i + 3]; a += tone[5 * i + 4]; w++; } } uint8_t *d = q.rgb + 3 * ((size_t)y * (S / 2) + x); d[0] = (uint8_t)(255 * si_clamp(w > 0 ? a / w : 1, 0, 1)); d[1] = (uint8_t)(255 * si_clamp(w > 0 ? r / w : .55, 0, 1)); }
+    for (int y = 0; y < S / 2; y++) for (int x = 0; x < S / 2; x++) { float a = 0, r = 0, w = 0; for (int e = 0; e < 4; e++) { const size_t i = (size_t)(2 * y + (e >> 1)) * S + 2 * x + (e & 1); if (su[i] > 0) { r += tone[5 * i + 3]; a += tone[5 * i + 4]; w++; } } uint8_t *d = q.rgb + 3 * ((size_t)y * (S / 2) + x); d[0] = (uint8_t)(255 * si_clamp(w > 0 ? a / w : 1, 0, 1)); d[1] = (uint8_t)(255 * si_clamp(w > 0 ? r / w : .80, 0, 1)); }
     CyBuf z = {0}; char nm[64]; snprintf(nm, sizeof nm, "%.50s_color", M->name); sr_png(&z, &o); M->tb = si_iadd(m, z.p, z.n, nm); sr_shut(&o); memset(&z, 0, sizeof z); snprintf(nm, sizeof nm, "%.50s_surface", M->name); sr_png(&z, &q); M->tmr = M->to = si_iadd(m, z.p, z.n, nm); sr_shut(&q); M->rough = 1; M->metal = 0; return 1;
 }
 /* soma o relevo ao mapa de normais do material. face: a pele tambem ganha cor e brilho (NULL = so relevo). 1 = feito; 0 = nao da (why diz) */

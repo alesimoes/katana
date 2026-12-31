@@ -185,7 +185,7 @@ func set_time(hour: float, weather: String) -> void:
 	sun.rotation = Vector3(-maxf(absf(up), 0.12) * 1.25, deg_to_rad(-60 + (hour - 12.0) * 12.0), 0)
 	var warm := clampf(1.0 - up * 2.2, 0, 1)
 	sun.light_color = Color(0.62, 0.72, 1.0) if night else Color(1, 0.97, 0.92).lerp(Color(1, 0.62, 0.36), warm)
-	sun.light_energy = (0.16 if night else lerpf(0.9, 2.0, clampf(up, 0, 1))) * (0.35 if dull else 1.0)
+	sun.light_energy = (0.16 if night else lerpf(0.65, 1.4, clampf(up, 0, 1))) * (0.35 if dull else 1.0)
 	var top := Color(0.015, 0.025, 0.07) if night else Color(0.16, 0.34, 0.66).lerp(Color(0.2, 0.22, 0.42), warm)
 	var low := Color(0.05, 0.06, 0.11) if night else Color(0.66, 0.76, 0.88).lerp(Color(0.95, 0.56, 0.34), warm)
 	if dull:
@@ -197,7 +197,7 @@ func set_time(hour: float, weather: String) -> void:
 	sky.sky_cover_modulate = Color(0.1, 0.11, 0.15) if night else low.lerp(Color(1, 1, 1), 0.4) * (0.25 if dull else 0.6)
 	sky.ground_horizon_color = low
 	sky.ground_bottom_color = top.darkened(0.4)
-	air.ambient_light_energy = 0.9 if not night else 1.6
+	air.ambient_light_energy = 0.7 if not night else 1.6
 	air.fog_light_color = low
 	air.fog_sky_affect = 1.0 if weather == "fog" else 0.0
 	air.ambient_light_color = low.lerp(Color(0.8, 0.76, 0.7), 0.5) if not night else Color(0.2, 0.22, 0.3)

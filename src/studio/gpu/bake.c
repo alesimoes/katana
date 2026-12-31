@@ -96,7 +96,7 @@ static int sg_hair_mat(StJ *root, const SgStyle *st, int soft) {
     sg_hair_lin(st, o);
     if (st->ph < 0) { const VwV3 g = sg_hair_rgb(st); for (int k = 0; k < 3; k++) o[k] = powf((&g.x)[k], 2.2f) * 1.45f; }      /* grisalho e branco nao amarelam */
     for (int k = 0; k < 3; k++) sj_push(c, sg_i(o[k])); sj_push(c, sg_i(1));
-    sj_set(p, "baseColorFactor", c); sj_set(p, "metallicFactor", sg_i(0)); sj_set(p, "roughnessFactor", sg_i(1)); sj_set(m, "name", sj_str("hair")); sj_set(m, "pbrMetallicRoughness", p); sj_set(m, "doubleSided", sj_bool(1)); if (soft) sj_set(m, "alphaMode", sj_str("BLEND")); const long i = sj_len(M); sj_push(M, m); return (int)i;
+    sj_set(p, "baseColorFactor", c); sj_set(p, "metallicFactor", sg_i(0)); sj_set(p, "roughnessFactor", sg_i(.85)); sj_set(m, "name", sj_str("hair")); sj_set(m, "pbrMetallicRoughness", p); sj_set(m, "doubleSided", sj_bool(1)); if (soft) sj_set(m, "alphaMode", sj_str("BLEND")); const long i = sj_len(M); sj_push(M, m); return (int)i;
 }
 /* tira um pedaco do meio dos dados: a textura que sera trocada nao fica de peso morto. 0 = outro pedaco usa os mesmos bytes, e ela fica */
 static int sg_bin_cut(StJ *root, SgBuf *b, StJ *view) {

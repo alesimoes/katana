@@ -61,7 +61,7 @@ vec3 sky(vec3 d, float rough) {
     return c + vec3(0.55, 0.60, 0.68) * pow(s, mix(24.0, 2.0, rough)) * mix(1.4, 0.25, rough);
 }
 vec3 tone(vec3 c) {
-    c *= 0.92;
+    c *= 0.74;      // exposicao baixa: com 0.92 a pele clara lavava e parecia brilhar
     c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
     return mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }

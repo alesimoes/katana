@@ -75,6 +75,8 @@ static void hu_who(HuMan *h) {
     if (n > 1 && h->race[0] > .2 && h->race[0] < .8) { u = .3 + .7 * u; for (int k = 0; k < 3; k++) lo[k] *= .95; }      /* a media simples de uma pele escura e uma clara sai clara demais na luz do retrato */
     const char *sk = hw_get(q, "skin"); if (sk[0] == '#') { snprintf(h->skin, sizeof h->skin, "%.7s", sk); return; }
     double c[3]; for (int k = 0; k < 3; k++) c[k] = lo[k] + (hi[k] - lo[k]) * u; for (size_t i = 0; i < sizeof HU_TONE / sizeof *HU_TONE; i++) if (!strcmp(HU_TONE[i].name, sk)) { double z[3]; hu_hex(HU_TONE[i].hex, z); const double j = 1 + .05 * hu_gauss(&h->rng); for (int k = 0; k < 3; k++) c[k] = bd_clamp(z[k] * j, 0, 1); }
+    /* pele clara saia lavada sob as luzes de um jogo: aquece e escurece; o peso cai a zero na pele media */
+    { static const double k[3] = {0.86, 0.78, 0.73}; const double w = bd_clamp((c[0] - 0.68) / 0.12, 0, 1); for (int i = 0; i < 3; i++) c[i] *= 1 - w * (1 - k[i]); }
     snprintf(h->skin, sizeof h->skin, "#%02x%02x%02x", (int)lround(c[0] * 255), (int)lround(c[1] * 255), (int)lround(c[2] * 255));
 }
 /* corpo: a partir da malha base */
