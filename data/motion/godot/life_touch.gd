@@ -13,6 +13,11 @@ var hip := 0.0
 var look := Vector2.ZERO
 var tilt := 0.0
 var legs: Array[int] = []
+var upper := ""             # montado: o que o tronco e os bracos fazem, por cima do andamento
+var upper_at := 0.0
+var over := 0.0
+var top := ""
+var tracks := {}            # movimento -> [[osso, trilha]] do tronco para cima
 
 
 func setup(names: Dictionary, s: Skeleton3D) -> void:      # o esqueleto vem de fora: ainda nao ha arvore
@@ -30,9 +35,35 @@ func _process_modification() -> void:
 	var s := get_skeleton()
 	if s == null or life == null or life.body == null or not bone.has("hips"):
 		return
+	_trunk(s, delta)
 	_legs(s, delta)
-	_feet(s, delta)
+	if life.mounted == null and not (life.body.get("car") and life.body.car.has_method("dismount") and life.body.car.phase != "walk"):
+		_feet(s, delta)
 	_eyes(s, delta)
+
+
+func _trunk(s: Skeleton3D, delta: float) -> void:
+	over = move_toward(over, 1.0 if upper != "" else 0.0, delta * 7.0)
+	if upper != "":
+		top = upper
+	if over <= 0.0 or not life.names.has(top):
+		return
+	var a: Animation = life.player.get_animation(life.names[top])
+	if not tracks.has(top):
+		var mine := {}
+		var next: Array = [bone.spine]
+		while not next.is_empty():
+			var b: int = next.pop_back()
+			mine[String(s.get_bone_name(b))] = b
+			next.append_array(Array(s.get_bone_children(b)))
+		var list := []
+		for i in a.get_track_count():
+			var n := String(a.track_get_path(i).get_concatenated_subnames())
+			if a.track_get_type(i) == Animation.TYPE_ROTATION_3D and mine.has(n):
+				list.append([mine[n], i])
+		tracks[top] = list
+	for p in tracks[top]:
+		s.set_bone_pose_rotation(p[0], s.get_bone_pose_rotation(p[0]).slerp(a.rotation_track_interpolate(p[1], upper_at), over))
 
 
 func _legs(s: Skeleton3D, delta: float) -> void:

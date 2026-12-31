@@ -60,6 +60,7 @@ var names := {}             # nome do dado -> nome no AnimationPlayer
 var skeleton: Skeleton3D
 var touch: Touch
 var now := ""
+var mounted: Node3D         # o cavalo em que esta (scripts/horse.gd)
 var models := {}            # arma -> {hand, back, mesh, ammo}
 
 
@@ -224,6 +225,8 @@ func _world(p: Array, k := 0) -> Vector3:
 
 
 func shape() -> PackedVector3Array:      # pes, quadril e cabeca agora: e isto que um golpe acerta
+	if mounted:
+		return mounted.body_shape()
 	var tall := float(facts.who.tall)
 	var at := [0.0, tall * 0.53, 0.0, 0.0, tall * 0.92, 0.02]
 	if state != "free" and clips.has(act) and clips[act].has("body"):
@@ -481,7 +484,7 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 	last_way = from
 	last_by = hit.get("effect", "") if hit.get("effect", "") in ["car", "blast"] else "head" if hit.get("level", "") == "high" else "body"
 	var facing: bool = (-body.global_basis.z).dot(-from) > R.hit.front
-	var effect: String = hit.get("effect", "")
+	var effect: String = "" if mounted else hit.get("effect", "")
 	if state == "block" and facing:
 		var keep := float(held.get("guard", R.block.guard))
 		if hit.get("level", "") == "low":
@@ -777,6 +780,8 @@ func _hurt(other: Node, power: float, way: Vector3, hit: Dictionary) -> void:
 
 # ---- flecha, virote, faca e lanca ----
 func muzzle() -> Vector3:
+	if mounted:
+		return body.global_transform * Vector3(-0.2, mounted.saddle + 0.62, -0.45)
 	return body.global_transform * Vector3(-0.05, float(facts.who.tall) * (0.86 if ranged() else 0.95), -0.45)
 
 
@@ -818,7 +823,7 @@ func _shoot(thrown: bool) -> void:
 # ---- animacao ----
 func _play(clip: String, blend := 0.15, again := false, speed := 1.0) -> void:
 	now = clip if not again else clip
-	if player == null or not names.has(clip):
+	if player == null or mounted or not names.has(clip):      # montado, quem toca a animacao e o cavalo
 		return
 	if again:
 		player.stop(true)
