@@ -1,0 +1,48 @@
+{"gear": [
+{"name":"motorcycle","words":"moto|motocicleta|motorcycle|motorbike","moves":[
+ {"move":"ride_motorcycle","speed":14,"hands":1,"feet":1,"seat":1},
+ {"move":"ride_motorcycle_fast","speed":28,"hands":1,"feet":1,"seat":1},
+ {"move":"ride_motorcycle_left","speed":14,"lean":-24,"hands":1,"feet":1,"seat":1},
+ {"move":"ride_motorcycle_right","speed":14,"lean":24,"hands":1,"feet":1,"seat":1},
+ {"move":"ride_motorcycle_stop","hands":1,"footR":1,"seat":1},
+ {"move":"mount_motorcycle","at":"end","handL":[0.3,9],"handR":[1.2,9],"footR":[1.4,9],"seat":[1.3,9]},
+ {"move":"dismount_motorcycle","at":"start","handL":[0,0.7],"handR":[0,0.4],"footR":[0,0.06],"seat":[0,0.06]}]},
+{"name":"bicycle","words":"bicicleta|bike|bicycle","moves":[
+ {"move":"ride_bicycle","hands":1,"feet":1,"seat":1},
+ {"move":"ride_bicycle_fast","hands":1,"feet":1},
+ {"move":"ride_bicycle_coast","hands":1,"feet":1,"seat":1},
+ {"move":"mount_bicycle","at":"end","hands":[0.3,9],"footR":[1.14,9],"footL":[1.36,9],"seat":[1.25,9]},
+ {"move":"dismount_bicycle","at":"start","handL":[0,0.7],"handR":[0,0.4],"feet":[0,0.04],"seat":[0,0.04]}]},
+{"name":"football","words":"bola de futebol|football|soccer ball","moves":[
+ {"move":"dribble","ball":[[0,"ahead","s"]]},
+ {"move":"stepover","ball":[[0,[0,0.11,0.62],"r"],[0.62,[0,0.11,0.62],"r"],[0.95,[0.45,0.11,0.95]]]},
+ {"move":"pass","ball":[[0,"rest","s"],[0.4,"sideR","r"],[0.95,[0.1,0.11,6]]]},
+ {"move":"shot","ball":[[0,"rest","s"],[0.63,"toeR","f"],[1.2,[-0.35,1.1,10]]]},
+ {"move":"shot_placed","ball":[[0,"rest","s"],[0.45,"sideR","f"],[1.1,[0.75,1.1,9]]]},
+ {"move":"header","ball":[[-0.3,[0,1.6,7],"f"],[0.54,"head","f"],[1.2,[0,0.6,6]]]},
+ {"move":"chest_trap","ball":[[-0.4,[0,1.2,7],"f"],[0.32,"chest","h"],[0.42,"chest","f"],[0.78,"footR","f"],[0.95,[-0.1,0.11,0.6],"r"],[1.1,[-0.1,0.11,0.64]]]},
+ {"move":"juggle","ball":[[-0.37,"footL","f"],[0.18,"footR","f"],[0.73,"footL","f"]]},
+ {"move":"slide_tackle","ball":[[0,"rest","s"],[0.45,"toeR","r"],[1.7,[-1.6,0.11,6.2]]]},
+ {"move":"throw_in","ball":[[0,"palms","h"],[0.66,"palms","f"],[1.3,[0,1,7]]]},
+ {"move":"keeper_catch","ball":[[-0.1,[0,1.5,7],"f"],[0.52,"palms","h"],[1.4,"palms"]]},
+ {"move":"keeper_dive_left","ball":[[-0.1,[1.6,0.4,7],"f"],[0.74,"palms","h"],[1.7,"palms"]]},
+ {"move":"keeper_dive_right","ball":[[-0.1,[-1.6,0.4,7],"f"],[0.74,"palms","h"],[1.7,"palms"]]},
+ {"move":"keeper_kick","ball":[[0,"palms","h"],[0.24,"palms","f"],[0.54,"footR","f"],[1.4,[0.1,5,14]]]}]},
+{"name":"volleyball","words":"bola de volei|volleyball","moves":[
+ {"move":"volleyball_bump","ball":[[-0.3,[0,2.4,6],"f"],[0.4,"arms","f"],[1.6,[0,2.9,2.5]]]},
+ {"move":"volleyball_set","ball":[[-0.6,[0,1,3],"f"],[0.38,"palms","h"],[0.46,"palms","f"],[1.6,[2.2,2.6,0.6]]]},
+ {"move":"volleyball_spike","ball":[[-0.3,[1.8,2,0.9],"f"],[0.73,"palmR","f"],[1.1,[0,0.105,7]]]},
+ {"move":"volleyball_serve","ball":[[0,"palms","h"],[0.16,"palmL","h"],[0.3,"palmL","f"],[0.75,"palmR","f"],[1.6,[0,1.5,13]]]},
+ {"move":"volleyball_block","ball":[[-0.2,[-0.2,2.6,7],"f"],[0.5,"palmR","f"],[1.15,[-0.4,0.105,3]]]}]},
+{"name":"basketball","words":"bola de basquete|basketball","moves":[
+ {"move":"basketball_dribble","ball":[[0,"palmR","h"],[0.26,"palmR","f"],[0.38,"under","f"],[0.5,"palmR","h"],[0.62,"palmR"]]},
+ {"move":"basketball_run","ball":[[0,"palmR","h"],[0.26,"palmR","f"],[0.38,"under","f"],[0.5,"palmR","h"],[0.62,"palmR"]]},
+ {"move":"basketball_shot","ball":[[0,"palms","h"],[0.68,"palms","f"],[1.7,[0,3.05,5]]]},
+ {"move":"basketball_dunk","ball":[[0,"palms","h"],[0.24,"palmR","h"],[0.88,"palmR","f"],[1.55,[0,0.12,2.2]]]}]},
+{"name":"jump_rope","words":"corda de pular|jump rope|skipping rope","moves":[{"move":"jump_rope"}]},
+{"name":"heavy_bag","words":"saco de pancada|saco de boxe|punching bag|heavy bag","moves":[{"move":"heavy_bag","hits":[[0.2,0],[0.5,1],[0.92,0]]}]},
+{"name":"bench","words":"banco de supino|banco|bench","moves":[{"move":"bench_press","seat":1}]},
+{"name":"skateboard","words":"skate|skateboard","moves":[{"move":"ride_skate","feet":1},{"move":"push_skate","footL":1},{"move":"skate_ollie","feet":1}]},
+{"name":"high_bar","words":"barra fixa|high bar|pull up bar","moves":[{"move":"pull_up","hands":1}]},
+{"name":"treadmill","words":"esteira|treadmill","moves":[{"move":"treadmill"}]}
+]}

@@ -54,11 +54,22 @@ These groups enter only when the request, the style or `moves` names them, so th
 
 | Group | Movements | Models |
 |---|---|---|
-| `ride` | motorcycle, bicycle, skateboard, steering wheel; getting on and off | none: only the body |
-| `gym` | bench press, squat, deadlift, curl, shoulder press, row; push up, plank, sit up, pull up, treadmill, jumping jack, lunge, stretch | the barbell; not the bench, the high bar and the treadmill |
-| `football` | run with the ball, dribble, step over, pass, shots, header, chest, juggling, tackle, throw-in, keeper, celebration | none: the ball belongs to the game; `event` is the moment of the touch |
-| `sport` | basketball, volleyball, tennis, punching bag, skipping rope | the racket; not the ball, the bag and the rope |
+| `ride` | motorcycle, bicycle, skateboard, steering wheel; getting on and off | motorcycle, bicycle, skateboard; not the car |
+| `gym` | bench press, squat, deadlift, curl, shoulder press, row; push up, plank, sit up, pull up, treadmill, jumping jack, lunge, stretch | barbell, weight bench, pull up bar, treadmill |
+| `football` | run with the ball, dribble, step over, pass, shots, header, chest, juggling, tackle, throw-in, keeper, celebration | the ball, in the movements that touch it; `event` is the moment of the touch |
+| `sport` | basketball, volleyball, tennis, punching bag, skipping rope | volleyball, basketball, punching bag, skipping rope, racket; not the tennis ball |
 | `dance` | party, samba, hip hop, funk, slow | |
+
+### Things
+
+A movement that uses a motorcycle, a bicycle, a skateboard, a ball, a rope, a bag, a bench, a bar or a treadmill comes with it. `gear/<thing>.glb` is written beside the person's file, with one bone per moving part (wheels, fork, crank, pedals, bag, 36 pieces of rope), the places of hands, feet and seat in `extras.gear.sockets`, and one animation per movement **with the same name and length as the person's**. Any engine shows both together: put the thing where the person is and play the same name at the same time. `motion[clip].gear` names the thing of a movement and `life.gear` lists them.
+
+- The thing has its real size and the person goes to it: the hip moves until the skin touches the seat, soles go to pegs and pedals, palms to the grips. A person whose legs differ more than 12% from an adult's gets a thing of her size.
+- Wheels turn with the speed of the movement, the crank follows the feet, the bag is a damped pendulum pushed by each punch, the rope keeps its length and passes under the feet at the top of the jump, a ball in the air falls with real gravity and touches the skin at the moment of the hit.
+- `data/motion/gear.json` says which movement uses what: windows of contact in seconds (`hands`, `footL`, `seat`: 1 = always, or `[from, to]`), `speed`, `lean`, `hits` of the bag and the keys of the ball `[time, where, how]` (where: `palms`, `palmL`, `footR`, `toeR`, `sideR`, `head`, `chest`, `arms`, `rest`, `under`, or a point; how: `h` held, `f` flies, `r` rolls, `s` still).
+- `katana studio life check` prints, for these movements, the distance between each limb and its place and fails above 12 mm.
+- Shapes: `src/studio/object/gear.c`, finished once in `~/.katana/motion/things/` (`katana studio life thing <name> -o f.glb`). `StudioMake("bicicleta")` makes the same thing alone, as `<name>_rig.glb` with parts and sockets.
+- In a game the thing is visible only while its movement plays. Godot, web and Unreal copy it to `assets/gear/<person>/`. FiveM receives the thing as an object, not the animation: katana does not write animations for FiveM.
 
 ### By code and from a library
 
@@ -216,7 +227,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 
 - Poses were judged by eye, by the assistant, on sheets and on films of the game. No athlete, fencer or capoeirista looked at them, and no person has played the fight yet.
 - The stirrup of the crossbow enters the floor a little while it is spanned.
-- No grappling and no fight on the ground. Vehicles, balls and gym machines are not made here: the movement is only of the body, and the game has to put the thing in the hands or under the feet.
+- No grappling and no fight on the ground. A thing of a movement is an animation, not physics: the ball flies the same way every time, and the motorcycle is not one the player drives.
 - `life check` is clean on the three bodies used here (two dressed people of different build and the grey figure). Another body, with much longer or shorter arms, may still go past a limit by a little.
 - Palm skin up to 15 mm inside a handle passes the check: it is the flesh pressed by the grip, and closer hands looked worse.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.

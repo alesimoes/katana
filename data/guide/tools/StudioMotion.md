@@ -19,4 +19,4 @@ Back: life: <file>-live.glb with one animation per movement, weapons beside it, 
 Answer: what the person holds stays in place in every movement; repeat every line `NOT DONE` to the user.
 Time: seconds to a few minutes, more with many movements.
 Error: "has no skeleton": a person file goes first through StudioModel with kind person; an animal needs a file with bones.
-Limit: movements are made by code, not motion capture. Weapons, guns, the barbell and the racket are models; the ball, the car, the motorcycle, the bicycle, the skateboard, the bench, the treadmill and the bag are not made here: only the body moves.
+Limit: movements are made by code, not motion capture. Weapons, guns, the barbell and the racket are models; motorcycle, bicycle, skateboard, balls, rope, bag, bench, high bar and treadmill come animated in gear/ beside the person, with the same movement names. The car and the tennis ball do not. In FiveM the thing goes as an object, without the animation.

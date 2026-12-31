@@ -15,9 +15,9 @@ inline Six sample(const std::vector<Six>& a, double x) { return sampleOf(a, x, [
 
 struct Blow { double from = 0, to = 0, cancel = 0, damage = 0, push = 1, stun = 0.3, cost = 0, reach = 0; std::string level, part, effect; std::vector<std::string> next; std::vector<V3> a, b; };
 struct Clip {
-	std::string name, group; double time = 0, speed = 0, event = -1, ammo0 = 0, ammo1 = -1; bool loop = false, strikes = false; std::vector<V3> travel; std::vector<Six> body; std::vector<double> draw; Blow hit;
+	std::string name, group, gear; double time = 0, speed = 0, event = -1, ammo0 = 0, ammo1 = -1; bool loop = false, strikes = false; std::vector<V3> travel; std::vector<Six> body; std::vector<double> draw; Blow hit;
 	void read(const std::string& id, const Json& j) {
-		name = id; group = j["group"].str(); time = j["time"].num(); speed = j["speed"].num(); event = j["event"].num(-1); loop = j["loop"].yes(); if (j["ammo"].size() > 1) { ammo0 = j["ammo"].at(0).num(); ammo1 = j["ammo"].at(1).num(); }
+		name = id; group = j["group"].str(); gear = j["gear"].str(); time = j["time"].num(); speed = j["speed"].num(); event = j["event"].num(-1); loop = j["loop"].yes(); if (j["ammo"].size() > 1) { ammo0 = j["ammo"].at(0).num(); ammo1 = j["ammo"].at(1).num(); }
 		for (const Json& p : j["travel"].a) travel.push_back(V3(p.at(0).num(), 0, p.at(1).num()));
 		for (const Json& p : j["body"].a) body.push_back({p.vec(), V3(p.at(3).num(), p.at(4).num(), p.at(5).num())});
 		for (const Json& p : j["draw"].a) draw.push_back(p.num());
@@ -38,12 +38,12 @@ struct Weapon {
 };
 struct Style { std::string name, stance, air, block; std::vector<std::string> light, heavy, dodge; };
 struct Motion {      // tudo o que motion/<id>.json diz de uma pessoa
-	std::map<std::string, Clip> clips; std::map<std::string, Weapon> arms; std::vector<std::string> order, own; std::map<std::string, std::string> carry, bones; Style style; double tall = 1.75, power = 1;
+	std::map<std::string, Clip> clips; std::map<std::string, Weapon> arms; std::vector<std::string> order, own, gear; std::map<std::string, std::string> carry, bones; Style style; double tall = 1.75, power = 1;
 	bool read(const std::string& text) {
 		bool good = false; const Json j = Json::parse(text, &good); const Json &m = j["motion"], &l = j["life"]; if (!good || m.kind != Json::Obj || l.kind != Json::Obj) return false;
 		*this = Motion();
 		for (size_t i = 0; i < m.size(); i++) clips[m.keys[i]].read(m.keys[i], m.a[i]);
-		tall = l["who"]["tall"].num(1.75); power = l["who"]["power"].num(1); own = l["own"].words();
+		tall = l["who"]["tall"].num(1.75); power = l["who"]["power"].num(1); own = l["own"].words(); gear = l["gear"].words();
 		for (size_t i = 0; i < l["carry"].size(); i++) carry[l["carry"].keys[i]] = l["carry"].a[i].str();
 		for (size_t i = 0; i < l["bones"].size(); i++) bones[l["bones"].keys[i]] = l["bones"].a[i].str();
 		for (const Json& w : l["weapons"].a) { Weapon x; x.read(w); order.push_back(x.name); arms[x.name] = x; }

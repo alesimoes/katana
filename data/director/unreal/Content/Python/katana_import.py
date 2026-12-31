@@ -90,6 +90,16 @@ def main():
                 tall = facts["life"]["who"]["tall"] * 100
                 if not 0.7 * tall < 2 * box.z < 1.6 * tall:
                     bad.append("%s stands %.0f cm tall in Z and should be near %.0f: the axes or the scale of the import are not the expected ones" % (name, 2 * box.z, tall))
+        elif name.startswith("gear/") and name.count("/") == 2:      # a thing that a person uses: it plays the same movements
+            _, person_id, thing_id = name.split("/")
+            moves = json.load(open(os.path.join(DATA, "motion", person_id + ".json"), encoding="utf-8"))["motion"]
+            entry["clips"] = {}
+            for clip in (c for c in moves if moves[c].get("gear") == thing_id):
+                hit = clips.get(clip.lower()) or next((clips[k] for k in sorted(clips, key=len) if k.endswith("_" + clip.lower())), None)
+                if hit:
+                    entry["clips"][clip] = hit
+                else:
+                    bad.append("%s: the movement %s has no animation" % (name, clip))
         elif name in game["vehicles"] and "mesh" in entry:
             v = game["vehicles"][name]
             box = unreal.load_asset(entry["mesh"]).get_bounds().box_extent

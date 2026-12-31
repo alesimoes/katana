@@ -17,7 +17,7 @@ export class Actor {
 		this.skin = glb.skins[0] || null; this.things = [];
 		if (this.skin) { this.bones = view.gl.bones(this.skin.joints.length); this.data = new Float32Array(16 * this.skin.joints.length); }
 		for (const x of glb.nodes) if (x.mesh >= 0) this.things.push({ mesh: glb.meshes[x.mesh], node: x.i, skin: x.skin >= 0, m: new Float32Array(16), bones: x.skin >= 0 ? this.bones : null, ball: [0, 0, 0, 1] });
-		this.arms = {}; if (this.facts) for (const w of this.facts.weapons) this.forge(w);
+		this.arms = {}; if (this.facts) for (const w of this.facts.weapons) this.forge(w); this.gear = {}; if (this.facts) for (const n of this.facts.gear || []) this.fetch(n);
 		view.gl.things.push(...this.things);
 		const R = mover.game.rules.sway, r = this.rest();
 		this.sway = R && R.on !== false ? new Sway(glb.nodes.map(x => x.name), glb.nodes.map(x => x.up), r.P, r.Q, R) : null;      // capa, saia e cabelo que balancam
@@ -29,7 +29,20 @@ export class Actor {
 		const a = this.arms[w.name] = { w, hand: w.bone ? this.g.nodes.findIndex(x => x.name === w.bone) : -1, back: w.holster_bone ? this.g.nodes.findIndex(x => x.name === w.holster_bone) : -1 };
 		a.body = await make(w.name); if (w.ammo) a.ammo = await make(w.ammo);
 	}
-	remove() { this.gone = true; const all = new Set([...this.things, ...Object.values(this.arms).flatMap(a => [...(a.body ? a.body.l : []), ...(a.ammo ? a.ammo.l : [])])]); this.view.gl.things = this.view.gl.things.filter(t => !all.has(t)); if (this.bones) this.view.gl.gl.deleteTexture(this.bones); }
+	async fetch(n) {      // moto, bola, corda...: a coisa tem as mesmas animacoes da pessoa; as duas tocam juntas, no mesmo lugar
+		const g = await this.view.model(`assets/gear/${this.mover.bodyOf || this.mover.id}/${n}.glb`); if (!g || this.gone || !g.skins[0]) return;
+		const s = g.skins[0], bones = this.view.gl.bones(s.joints.length), l = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], node: x.i, skin: true, m: new Float32Array(16), bones, ball: [0, 0, 0, 1], on: false }));
+		this.view.gl.things.push(...l); this.gear[n] = { g, l, s, bones, data: new Float32Array(16 * s.joints.length), lt: g.nodes.map(x => [...x.t]), lq: g.nodes.map(x => [...x.q]), gp: [], gq: [], gs: [] };
+	}
+	haul(root, on) {
+		for (const n in this.gear) {
+			const a = this.gear[n], show = on && (this.mover.life.clips[this.now] || {}).gear === n && !!a.g.clips[this.now]; for (const t of a.l) t.on = show; if (!show) continue;
+			for (const x of a.g.nodes) { a.lt[x.i] = x.t; a.lq[x.i] = x.q; } this.sample.call(a, this.now, this.t); this.globals.call(a);
+			a.s.joints.forEach((i, k) => mmul(trs(a.gp[i], a.gq[i], [a.gs[i], a.gs[i], a.gs[i]]), a.s.inv.subarray(16 * k, 16 * k + 16), a.data.subarray(16 * k, 16 * k + 16)));
+			this.view.gl.fill(a.bones, a.s.joints.length, a.data); const p = this.mover.pos; for (const t of a.l) { t.m = root; t.ball = [p[0], p[1] + 0.9, p[2], 3]; }
+		}
+	}
+	remove() { this.gone = true; for (const a of Object.values(this.gear || {})) { const mine = new Set(a.l); this.view.gl.things = this.view.gl.things.filter(t => !mine.has(t)); this.view.gl.gl.deleteTexture(a.bones); } const all = new Set([...this.things, ...Object.values(this.arms).flatMap(a => [...(a.body ? a.body.l : []), ...(a.ammo ? a.ammo.l : [])])]); this.view.gl.things = this.view.gl.things.filter(t => !all.has(t)); if (this.bones) this.view.gl.gl.deleteTexture(this.bones); }
 
 	sample(name, t, only = null, k = 1) {      // poe o clipe no instante t em lt e lq; only: so estes ossos, misturado por k
 		const c = this.g.clips[name];
@@ -122,6 +135,7 @@ export class Actor {
 		for (const t of this.things) { t.on = on; t.m = t.skin ? root : one(t.node); t.ball = t.skin ? [m.pos[0], m.pos[1] + 0.9, m.pos[2], 1.8] : ball(t.mesh, t.m); }
 		const l = m.life;
 		if (!l) return;
+		this.haul(root, on);
 		for (const n in this.arms) {
 			const a = this.arms[n], h = l.held, held = !!h && !l.reaching() && !l.put() && (h.name === n || h.with === n), i = held ? a.hand : a.back, show = on && i >= 0 && !!l.arms[n];
 			if (!a.body) continue;

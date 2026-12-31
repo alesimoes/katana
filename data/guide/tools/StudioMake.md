@@ -1,7 +1,7 @@
 ---
 for: any object from one sentence or one photo: bat, sword, chair, helmet, crate, food, toy
 ask: "faça um taco de beisebol e exporte para o FiveM", "uma cadeira vermelha de madeira", "transforme esta foto em 3D"
-words: taco espada katana faca machado lanca escudo arco besta cajado caixa caixote barril tambor cadeira mesa sofa cama armario porta capacete garrafa caneca copo arvore arma pistola rifle brinquedo objeto prop movel estatua caminhao onibus moto barco bat sword knife axe spear shield bow crossbow crate barrel drum chair table helmet bottle mug tree weapon toy object truck bus boat
+words: taco espada katana faca machado lanca escudo arco besta cajado caixa caixote barril tambor cadeira mesa sofa cama armario porta capacete garrafa caneca copo arvore arma pistola rifle brinquedo objeto prop movel estatua caminhao onibus moto barco bicicleta skate bola saco supino esteira corda rede trave bat sword knife axe spear shield bow crossbow crate barrel drum chair table helmet bottle mug tree weapon toy object truck bus boat
 acts: foto|imagem|photo|image+3d|glb
 group: objects
 ---
@@ -19,8 +19,8 @@ Not: a model file that already exists is StudioFinish.
 - `size`: metres of the longest side; needed when the answer asks for it.
 - `look`: the whole object in one English phrase, for something unusual.
 - `seed`: another number, another version.
-Back: objects/<name>/<name>.glb in real size, copies for distance (_lod1..3), collision (_col), a picture, a studio photo (_photo.png); `studio make-object: ok`.
-Time: one to five minutes for what the code can shape: bat, wooden crate, barrel, steel drum, sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt, with a color, metal or wood, old. Everything else, or one more detail ("com pregos", "longa"), is drawn and turned into 3D by neural networks: about half an hour, one at a time, on the graphics card.
+Back: objects/<name>/<name>.glb in real size, copies for distance (_lod1..3), collision (_col), a picture, a studio photo (_photo.png); for things to use also _rig.glb, with the parts that move and the places of hands, feet and seat; `studio make-object: ok`.
+Time: one to five minutes for what the code can shape: bat, wooden crate, barrel, steel drum, sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt, motorcycle, bicycle, skateboard, football, volleyball, basketball, punching bag, weight bench, pull up bar, treadmill, skipping rope, net, goal, with a color, metal or wood, old. Everything else, or one more detail ("com pregos", "longa"), is drawn and turned into 3D by neural networks: about half an hour, one at a time, on the graphics card.
 Answer: repeat to the user every `NOT DONE` and `not certain` line, in the language of the user.
 Error: "real size" asks for `size`. If it stops, the same call goes on from there. If a network file is missing, say so and offer an object made by code.
 Limit: thin open work is filled in, the 3D network can invent a part the picture does not show (look at the photo before saying it is ready), collision is coarse, and a weapon enters FiveM as an object that can be held, not one that shoots or hits.
