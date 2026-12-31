@@ -91,7 +91,8 @@ static MtlJ *mtl_jadd(MtlJ *p, const char *k, MtlJ *v) {      /* poe v no fim de
     if (p->last) p->last->next = v; else p->c = v;
     p->last = v; return v;
 }
-static MtlJ *mtl_jget(const MtlJ *o, const char *k) { if (!o || o->t != 'o') return NULL; for (MtlJ *c = o->c; c; c = c->next) if (!strcmp(c->k, k)) return c; return NULL; }
+#include "studio/asked.c"
+static MtlJ *mtl_jget(const MtlJ *o, const char *k) { if (!o || o->t != 'o') return NULL; for (MtlJ *c = o->c; c; c = c->next) if (!strcmp(c->k, k)) { asked_got(k); return c; } return NULL; }
 static MtlJ *mtl_jat(const MtlJ *a, int i) { if (!a || i < 0) return NULL; MtlJ *c = a->c; while (c && i--) c = c->next; return c; }
 static int mtl_jlen(const MtlJ *a) { int n = 0; for (const MtlJ *c = a ? a->c : NULL; c; c = c->next) n++; return n; }
 static double mtl_jval(const MtlJ *v, double d) {      /* aceita o numero entre aspas (chamadas em XML) */

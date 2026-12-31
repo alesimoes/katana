@@ -127,7 +127,7 @@ static int vh_order(int argc, char **argv) {
     char def[80]; if (!dir) { char sn[24]; sh_name(name, sn, 20); snprintf(def, sizeof def, "vehicles/%s", sn); dir = def; }
     if (fm) { if (!sh_begin(s, "vehicle", dir, name)) goto end; sj_set(j, "name", sj_str(s->name)); } else if (name[0]) { char sn[32]; sh_name(name, sn, 28); sj_set(j, "name", sj_str(sn)); }
     if (!vh_request(j, q)) goto end; sj_write(&b, j, -1); char *av[2] = {(char *)dir, b.p};
-    if (!fm) { rc = vh_main(2, av); if (odd[0]) printf("not made, not understood: %s\n", odd); goto end; }
+    if (!fm) { rc = vh_main(2, av); if (odd[0]) printf("NOT DONE (tell the user): not understood: %s\n", odd); goto end; }
     {   /* com fivem a resposta e curta: a lista de arquivos do gerador so interessa se der errado */
         fflush(stdout); FILE *lg = tmpfile(); const int keep = dup(1); if (!lg || keep < 0) { fprintf(stderr, "error: no temporary file\n"); if (lg) fclose(lg); if (keep >= 0) close(keep); goto end; } dup2(fileno(lg), 1); rc = vh_main(2, av); fflush(stdout); dup2(keep, 1); close(keep);
         rewind(lg); char ln[1600]; while (fgets(ln, sizeof ln, lg)) if (rc || !strncmp(ln, "ignored", 7)) fputs(ln, stdout); fclose(lg); if (rc) goto end; rc = 1;
@@ -137,7 +137,7 @@ static int vh_order(int argc, char **argv) {
         for (int i = 0; i < 2; i++) { int x[3]; for (int k = 0; k < 3; k++) { const double l = c[i][k]; x[k] = (int)(255 * (l <= .0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - .055) + .5) & 255; } snprintf(hex[i], sizeof hex[i], "#%02x%02x%02x", x[0], x[1], x[2]); }
         snprintf(glb, sizeof glb, "%s/%s.glb", dir, s->name); snprintf(mass, sizeof mass, "%.0f", q->mass); const char *m[16] = {"--class", CL[v->body], "--audio", AU[v->body], "--mass", mass, "--paint", hex[0], "--rim", hex[1]}; int k = 10; if (v->rough > .6) m[k++] = "--matte"; if (v->body != VB_WEDGE) m[k++] = "--petrol"; m[k] = NULL;
         if (!label) { label = sj_dup(s->name); for (char *p = label; *p; p++) if (*p == '_') *p = ' '; else if (p == label || p[-1] == ' ') *p = (char)toupper((unsigned char)*p); } s->label = label;
-        printf("made: %s, %s%s%s\n", VB_NAME[v->body], sj_s(j, "color", "the usual color of this body"), v->decal ? ", " : "", v->decal ? v->decal_name : ""); if (odd[0]) printf("not made, not understood: %s\n", odd); if (!sh_finish(s, glb, m)) goto end;
+        printf("made: %s, %s%s%s\n", VB_NAME[v->body], sj_s(j, "color", "the usual color of this body"), v->decal ? ", " : "", v->decal ? v->decal_name : ""); if (odd[0]) printf("NOT DONE (tell the user): not understood: %s\n", odd); if (!sh_finish(s, glb, m)) goto end;
         for (int i = 0; i < q->nv && i < 2; i++) printf("%s%s/%s_%s.png", i ? ", " : "picture: ", dir, s->name, q->view[i]); if (q->nv) printf("\n"); printf("studio vehicle: ok, %.0f s\n", tq_now() - t0); rc = 0;
     }
 end:
