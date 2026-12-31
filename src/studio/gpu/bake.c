@@ -129,7 +129,7 @@ static int sg_bake(const SgOpt *o) {      /* 0 = feito */
     StJ *P = sj_new(SJ_ARR); const VwV3 hc = s.c.head.c, far_ = vw_v3(.3f, .4f, .3f); const int bald = !strcmp(s.g[0].st.name, "none"); int lines = 0, tris = 0; SgSkin sk; sg_skin_make(&sk, &s.c);
     F = K; if (!bald && sg_chains(&F, &s.g[0], &s.sdf) && !sg_bones(root, &b, &F, head, &nn)) F.chain = 0;
     for (int i = 0; i < s.ng; i++) {
-        if (!i && bald) continue; SgPart a = {0}; const int beard = i && sg_is_beard(&s.g[i].st), lash = i && !beard && fabsf(s.g[i].st.len - .010f) < 1e-5f, stub = beard && s.g[i].st.len < .005f; SgStyle st = s.g[i].st; if (lash) st = sg_lash_tint(&st, &s.g[0].st); const int mat = sg_hair_mat(root, &st, i && (!beard || stub));
+        if (!i && bald) continue; SgPart a = {0}; const int beard = i && sg_is_beard(&s.g[i].st), lash = i && !beard && fabsf(s.g[i].st.len - .010f) < 1e-5f, stub = beard && s.g[i].st.len < .005f; SgStyle st = s.g[i].st; if (lash) st = sg_lash_tint(&st, &s.g[0].st); const int mat = sg_hair_mat(root, &st, i);
         if (!i) { SgHair h; sg_hair_build(&h, &s.g[0], &s.sdf, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), o->deep, NULL, NULL, 0); float *hide = NULL; for (int k = 1; k < s.ng && painted && !hide; k++) if (sg_is_beard(&s.g[k].st)) hide = sg_beard_cover(&s.c, &s.g[k]); sg_part_core(&a, &F, &s.c, &h.mass, painted ? .65f : .45f, hide); free(hide); tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a); sg_hair_free(&h); }
         else if (beard && s.g[i].st.len > (painted ? .03f : .012f)) {      /* com a pele pintada o miolo rente so apareceria em manchas entre os fios.
              * a barba que sai da pele tem miolo proprio; a comprida, tambem o do volume que cai do queixo. Na curta basta a pele pintada */
@@ -139,7 +139,7 @@ static int sg_bake(const SgOpt *o) {      /* 0 = feito */
                 free(near_); sg_hair_free(&h); }
             tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a);
         }
-        sg_part_hair(&a, i ? &K : &F, &s.g[i], i ? NULL : &s.sdf, !i ? o->bake_n : beard ? 24000 : 6000, lash ? .42f : stub ? .45f : i && !beard ? .55f : 1, lash ? .08f : stub ? .30f : i && !beard ? .20f : 1, beard ? &sk : NULL); lines += a.ni / 2; sg_prim(root, P, &b, &a, 1, mat); sg_part_free(&a);
+        sg_part_hair(&a, i ? &K : &F, &s.g[i], i ? NULL : &s.sdf, !i ? o->bake_n : beard ? 11000 : 6000, lash ? .42f : stub ? .45f : beard ? .72f : i ? .55f : 1, lash ? .08f : stub ? .30f : beard ? .30f : i ? .20f : 1, beard ? &sk : NULL); lines += a.ni / 2; sg_prim(root, P, &b, &a, 1, mat); sg_part_free(&a);
     }
     sg_skin_free(&sk); StJ *m = sj_new(SJ_OBJ), *x = sj_new(SJ_OBJ); const long mi = sj_len(M); sj_set(m, "name", sj_str("hair")); sj_set(m, "primitives", P); sj_push(M, m); sj_set(x, "name", sj_str("hair")); sj_set(x, "mesh", sg_i((double)mi)); sj_set(x, "skin", sg_i(0)); sj_push(N, x);
     { StJ *sc = (StJ *)sj_get(root, "scenes"); const int k = (int)sj_d(root, "scene", 0); sc = sc ? sc->kid : NULL; for (int i = 0; sc && i < k; i++) sc = sc->next; StJ *l = sc ? (StJ *)sj_get(sc, "nodes") : NULL; if (!l) { why = "it has no scene"; goto end; } sj_push(l, sg_i(nn)); }
