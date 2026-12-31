@@ -36,6 +36,7 @@ export class Life {
 	local(d) { const x = axisX(this.body.yaw), z = axisZ(this.body.yaw); return [dot(d, x), d[1], dot(d, z)]; }
 	get ahead() { return mul(axisZ(this.body.yaw), -1); }
 	shape() {      // pes, quadril e cabeca agora: e isto que um golpe acerta
+		if (this.mounted) return this.mounted.shape();
 		const tall = this.facts.who.tall, c = this.clips[this.act];
 		let at = [0, tall * 0.53, 0, 0, tall * 0.92, 0.02];
 		if (this.state !== "free" && c && c.body) at = sample(c.body, this.t / this.span);
@@ -145,7 +146,7 @@ export class Life {
 		if (this.state === "dead" || this.state === "down") return 0;
 		if (this.state === "act" && (c.group === "dodge" || c.group === "floor") && this.t > D.from && this.t < this.span * D.to) return 0;      // no meio da esquiva
 		this.lastHit = this.clock;
-		const facing = -dot(this.ahead, from) > this.R.hit.front, effect = hit.effect || "", push = hit.push === undefined ? 1 : hit.push;
+		const facing = -dot(this.ahead, from) > this.R.hit.front, effect = this.mounted ? "" : hit.effect || "", push = hit.push === undefined ? 1 : hit.push;
 		if (this.state === "block" && facing) {
 			const keep = (this.held && this.held.guard !== undefined ? this.held.guard : B.guard) * (hit.level === "low" ? B.low : 1);
 			if (this.t < B.parry && who && who.parried) { this.said("guard"); who.parried(); return 0; }      // aparou na hora certa
@@ -281,7 +282,7 @@ export class Life {
 	hurt(o, power, way, hit) { const passed = o.take(power, way, hit, this); if (passed > 0) { this.arena.struck(this, o, passed); o.body.wound(passed); } }
 
 	// ---- flecha, virote, faca e lanca ----
-	muzzle() { return add(this.body.pos, spin([-0.05, this.facts.who.tall * (this.ranged ? 0.86 : 0.95), -0.45], this.body.yaw)); }
+	muzzle() { if (this.mounted) return add(this.body.pos, spin([-0.2, this.mounted.saddle + 0.62, -0.45], this.body.yaw)); return add(this.body.pos, spin([-0.05, this.facts.who.tall * (this.ranged ? 0.86 : 0.95), -0.45], this.body.yaw)); }
 	fire(thrown) {
 		const h = this.held;
 		if (!h || !h.shot) return;

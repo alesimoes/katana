@@ -20,7 +20,7 @@ export class View {
 		const g = info.model ? await this.model(`assets/${id}.glb`) : null, D = this.game.data;
 		await Promise.all(Object.keys(D.characters).filter(c => D.characters[c].model && (D.characters[D.characters[c].twin || c].place === id || c === D.player)).map(c => this.model(`assets/${c}.glb`)));      // o elenco entra junto, nao depois
 		await Promise.all(Object.keys(D.vehicles).filter(c => D.vehicles[c].model && (this.game.carAt[c] || {}).place === id).map(c => this.model(`assets/${c}.glb`)));
-		for (const c of this.cars.values()) this.forget(c.things);
+		for (const c of this.cars.values()) this.dropCar(c);
 		for (const l of [...this.loot.values(), ...this.shots.values()]) this.forget(l.things);
 		this.cars.clear(); this.loot.clear(); this.shots.clear(); this.gl.scenes = []; this.leaves = []; this.fixed = [];
 		const plain = (side, y, color) => { const s = side / 2, m = this.gl.mesh([-s, 0, -s, s, 0, -s, s, 0, s, -s, 0, s], [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], [0, 2, 1, 0, 3, 2], { base: [...color, 1], rough: 1 }); this.group(m, [trs([0, y, 0], [0, 0, 0, 1], [1, 1, 1])]); };
@@ -34,6 +34,7 @@ export class View {
 		this.hud.loading(null);
 	}
 	group(mesh, list) { const g = { mesh, list, ball: list.map(m => ball(mesh, m)), data: list.length > 1 ? new Float32Array(16 * list.length) : null }; this.gl.scenes.push(g); return g; }
+	dropCar(e) { this.forget(e.things); if (e.actor) e.actor.remove(); }
 	forget(things) { const s = new Set(things); this.gl.things = this.gl.things.filter(t => !s.has(t)); }
 	async enter(n) {
 		const a = { stand: true, remove: () => { a.gone = true; } }; this.actors.set(n, a);
@@ -61,11 +62,13 @@ export class View {
 		const e = { things: [], c }; this.cars.set(c.id, e);
 		const g = c.info.model ? await this.model(`assets/${c.id}.glb`) : null;
 		if (this.cars.get(c.id) !== e) return;
+		if (g && c.horse) { e.actor = new Actor(this, g, c); return; }      // pele e esqueleto, como uma pessoa
 		if (g) { e.g = g; e.things = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], node: x.i, m: new Float32Array(16), ball: [0, 0, 0, 1] })); }
 		else { const L = c.info.low, H = c.info.high; e.box = [[0.34, 0.4], [0.72, 0.34]].map(([y, h], k) => { const t = { mesh: box(this.gl, (H[0] - L[0]) * (k ? 0.84 : 1), (H[1] - L[1]) * h, (H[2] - L[2]) * (k ? 0.5 : 1), [0.09, 0.11, 0.15]), y: L[1] + (H[1] - L[1]) * y, m: null, ball: null }; return t; }); e.things = e.box; }
 		this.gl.things.push(...e.things);
 	}
 	drawCar(e) {
+		if (e.actor) { e.actor.update(this.dt); return; }
 		const c = e.c, root = trs(c.pos, qmul(qaxis(UP, c.yaw), qmul(qaxis([1, 0, 0], c.pitch), qaxis([0, 0, 1], c.roll))), [1, 1, 1]);
 		if (e.g) {
 			const local = {}; for (const x of e.g.nodes) if (x.name in c.info.wheels) local[x.i] = trs(x.t, qmul(x.name.endsWith("f") ? qaxis(UP, c.steer) : [0, 0, 0, 1], qmul(qaxis([1, 0, 0], -c.spin), x.q)), x.s);
@@ -90,9 +93,9 @@ export class View {
 	same(map, list, make) { for (const k of list) if (!map.has(k)) make(k); for (const [k, e] of map) if (!list.includes(k)) { this.forget(e.things); map.delete(k); } }
 	frame(dt) {
 		const g = this.game, gl = this.gl; if (!g.ground) return;
-		g.player.view(dt);
+		g.player.view(dt); this.dt = dt;
 		if (!this.actors.has(g.player)) this.enter(g.player);
-		for (const c of g.cars.values()) if (!this.cars.has(c.id) || this.cars.get(c.id).c !== c) { if (this.cars.has(c.id)) this.forget(this.cars.get(c.id).things); this.car(c); }
+		for (const c of g.cars.values()) if (!this.cars.has(c.id) || this.cars.get(c.id).c !== c) { if (this.cars.has(c.id)) this.dropCar(this.cars.get(c.id)); this.car(c); }
 		for (const e of this.cars.values()) this.drawCar(e);
 		this.same(this.loot, g.loot, l => this.item(l)); this.same(this.shots, g.shots, s => this.shot(s));
 		for (const e of this.shots.values()) if (e.g) {      // a ponta do modelo e +Y
@@ -110,7 +113,7 @@ export class View {
 		}
 		this.sound.frame(g, dt);
 		gl.lamps = [...this.fixed, ...g.loot.map(l => ({ p: mad(l.pos, UP, 0.7), r: 2.5, c: [1.2, 0.9, 0.5] }))];
-		if (this.night) for (const c of g.cars.values()) if (c.rider) for (const k of [-0.6, 0.6]) gl.lamps.push({ p: c.world([k, 0.7, c.info.low[2] - 3]), r: 16, c: [9, 8, 6.5] });
+		if (this.night) for (const c of g.cars.values()) if (c.rider && !c.horse) for (const k of [-0.6, 0.6]) gl.lamps.push({ p: c.world([k, 0.7, c.info.low[2] - 3]), r: 16, c: [9, 8, 6.5] });
 		const c = g.player.cam; gl.draw({ pos: c.pos, dir: norm(sub(c.at, c.pos)), fov: 62 * Math.PI / 180 }, dt);
 		this.hud.frame(g, (p, edge) => this.spot(p, edge));
 	}
@@ -125,7 +128,7 @@ export class View {
 
 class Plain {      // forma lisa no lugar do modelo que ainda nao foi feito
 	constructor(view, n) { this.view = view; this.n = n; const bad = n.info.role === "enemy"; this.t = { mesh: round(view.gl, 0.28, n.tall, { base: bad ? [0.26, 0.07, 0.06, 1] : [0.21, 0.26, 0.34, 1] }), m: null, ball: [0, 0, 0, 1] }; this.fall = 0; this.place(); view.gl.things.push(this.t); }
-	place() { const n = this.n; this.t.on = !n.car; this.t.m = trs(add(n.pos, qrot(qaxis(axisX(n.yaw), -this.fall), [0, n.tall / 2, 0])), qmul(qaxis(axisX(n.yaw), -this.fall), qaxis(UP, n.yaw)), [1, 1, 1]); this.t.ball = [n.pos[0], n.pos[1] + 0.9, n.pos[2], 1.5]; }
+	place() { const n = this.n, up = n.car && n.car.horse && n.car.phase !== "walk" ? 0.75 * n.car.k : 0; this.t.on = !n.car || !!n.car.horse; this.t.m = trs(add(mad(n.pos, UP, up), qrot(qaxis(axisX(n.yaw), -this.fall), [0, n.tall / 2, 0])), qmul(qaxis(axisX(n.yaw), -this.fall), qaxis(UP, n.yaw)), [1, 1, 1]); this.t.ball = [n.pos[0], n.pos[1] + 0.9, n.pos[2], 1.5]; }
 	update(dt) { if (this.n.down) this.fall = Math.min(1.5, this.fall + dt * 3); this.place(); this.view.hud.tag(this.n, this.n === this.view.game.player ? null : this.view.gl.V ? this.view.spot(mad(this.n.pos, UP, this.n.tall + 0.2)) : null); }
 	remove() { this.view.forget([this.t]); }
 }

@@ -92,7 +92,7 @@ export class Npc extends Mover {      // parada (olha para quem chega), passeand
 		if (this.life && who.life) { plan(); const [dir, speed] = this.life.fight(who, gap, this.speed, dt, gap > 2.5 ? this.along() : straight); this.walk(dir, speed, dt); return; }
 		if (this.swing >= 0) {      // o golpe demora: da tempo de sair de perto
 			this.swing -= dt; this.walk([0, 0, 0], 0, dt);
-			if (this.swing < 0 && gap < 2 && !who.car) { who.hurt(this.damage); this.swing = -1; this.think = 0.9; }
+			if (this.swing < 0 && gap < 2 && (!who.car || who.car.horse)) { who.hurt(this.damage); this.swing = -1; this.think = 0.9; }
 			return;
 		}
 		if (gap < 1.5 && this.think <= 0) { this.swing = 0.4; return; }
@@ -132,6 +132,7 @@ export class Player extends Mover {      // camera em terceira pessoa, andar, co
 		const P = this.game.rules.player, g = this.game, k = g.input;
 		this.clock += dt;
 		if (this.clock - this.hurtAt > P.heal_after && this.health > 0) this.health = Math.min(this.full, this.health + P.heal * dt);
+		if (this.car && this.car.horse) { if (this.life) this.life.carried(g.story.items, g.data.items); return; }      // horse.js leva o corpo
 		if (this.car) { this.pos = mad(this.car.pos, UP, 0.2); return; }
 		let dir = [0, 0, 0], run = false, hop = 0, pace = 0;
 		if (this.life) this.life.carried(g.story.items, g.data.items);
@@ -190,8 +191,8 @@ export class Player extends Mover {      // camera em terceira pessoa, andar, co
 	}
 	view(dt) {      // a camera: atras do ombro, sem atravessar parede
 		const c = this.cam, car = this.car;
-		if (car && Math.abs(car.speed) > 3) c.yaw = lerpAngle(c.yaw, car.yaw, 1 - Math.exp(-2 * dt));
-		const from = car ? mad(car.pos, UP, 1.6) : mad(this.pos, UP, this.tall * 0.9), side = car ? 0 : 0.35, far = car ? 6.5 : 2.7;
+		if (car && Math.abs(car.speed) > 3 && !(this.life && this.life.state === "aim")) c.yaw = lerpAngle(c.yaw, car.yaw, 1 - Math.exp(-2 * dt));
+		const from = car ? mad(car.pos, UP, car.horse ? 2.15 * car.k : 1.6) : mad(this.pos, UP, this.tall * 0.9), side = car ? 0 : 0.35, far = car ? car.horse ? 4.6 : 6.5 : 2.7;
 		const cp = Math.cos(c.pitch), back = [Math.sin(c.yaw) * cp, -Math.sin(c.pitch), Math.cos(c.yaw) * cp];
 		const hub = mad(from, axisX(c.yaw), side), end = mad(hub, back, far + 0.2), wall = this.game.ray(from, hub) ? { t: 0 } : this.game.ray(hub, end), d = wall ? Math.max(0.3, wall.t * (far + 0.2) - 0.2) : far;
 		c.pos = mad(hub, back, d); c.at = mad(hub, back, -10);

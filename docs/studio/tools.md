@@ -20,6 +20,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioGenerate` | `studio_gen` | the same finish for an object, a vehicle or a scene; it needs a realistic `model` | `katana studio generate` |
 
 | `StudioVehicle` | `studio_vehicle` | a car or pickup modelled by the engine from one sentence, English or Portuguese, and with `fivem=true` the resource checked and installed in the server; no model file: separate doors, lamps, cabin, flames or stripes, bones of the game, copies, collision, pictures ([vehicle.md](vehicle.md)) | `katana studio vehicle` |
+| `StudioHorse` | `studio_horse` | a horse from one sentence, with coat, mane, saddle, armor, skeleton and gaits, and with `rider` the movements of a person on that saddle, sword and bow included ([horse.md](horse.md)) | `katana studio horse` |
 
 | `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props, interiors, open-world maps, people and clothes ([fivem.md](fivem.md)) | `katana studio fivem` |
 | `StudioMechanics` | `studio`, with `studio_mechanics` on | mechanics, enemy AI, proved levels, balance, or a whole web or Godot project | `level`, `mechanics`, `balance`, `katana game new --mechanics` |

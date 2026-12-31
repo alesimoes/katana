@@ -80,17 +80,22 @@ func _process(delta: float) -> void:
 	pivot.rotation.x = clampf(pivot.rotation.x - stick.y * 1.8 * delta, -1.2, 0.5)
 	if car:
 		var behind: float = car.global_rotation.y
-		if car.linear_velocity.length() > 3.0:
+		if car.linear_velocity.length() > 3.0 and not (life and life.state == "aim"):
 			pivot.rotation.y = lerp_angle(pivot.rotation.y, behind, 1.0 - exp(-2.0 * delta))
-	pivot.global_position = car.global_position + Vector3.UP * 1.6 if car else global_position + Vector3.UP * tall * 0.9
+	var horse := car != null and car.has_method("dismount")
+	pivot.global_position = car.global_position + Vector3.UP * (2.15 * car.k if horse else 1.6) if car else global_position + Vector3.UP * tall * 0.9
 	arm.position = Vector3.ZERO if car else Vector3(0.35, 0, 0)
-	arm.spring_length = 6.5 if car else 2.7
+	arm.spring_length = 4.6 if horse else 6.5 if car else 2.7
 
 
 func _physics_process(delta: float) -> void:
 	clock += delta
 	if clock - hurt_at > RULES.player.heal_after:
 		health = minf(full, health + RULES.player.heal * delta)
+	if car and car.has_method("dismount"):      # horse.gd leva o corpo
+		if life:
+			life.carried(main.story.items, main.game.items)
+		return
 	if car:
 		global_position = car.global_position + Vector3.UP * 0.2
 		return
@@ -126,10 +131,7 @@ func _orders(dir: Vector3) -> void:      # os botoes de quem luta de verdade
 	life.foe = _ahead(6.0)
 	if life.foe:
 		_teach()
-	var far := eye.global_position - eye.global_basis.z * 60.0
-	var q := PhysicsRayQueryParameters3D.create(eye.global_position, far, 0xffffffff, [get_rid()])
-	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	var at: Vector3 = hit.position if not hit.is_empty() else far
+	var at := looks_at()
 	if life.ranged():      # segura para mirar, solta para guardar; o clique dispara
 		life.aim(Input.is_action_pressed("block") or Input.is_action_pressed("attack"), at)
 		if Input.is_action_pressed("attack"):
@@ -152,6 +154,13 @@ func _orders(dir: Vector3) -> void:      # os botoes de quem luta de verdade
 		life.crouch(not life.crouched)
 	if Input.is_action_just_pressed("weapon"):
 		life.next_weapon()
+
+
+func looks_at() -> Vector3:      # o ponto do mundo no meio da tela
+	var far := eye.global_position - eye.global_basis.z * 60.0
+	var q := PhysicsRayQueryParameters3D.create(eye.global_position, far, 0xffffffff, [get_rid(), car.get_rid()] if car else [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.position if not hit.is_empty() else far
 
 
 func _ahead(far: float) -> Node3D:      # o inimigo mais perto, contando mais o que esta para onde a camera olha

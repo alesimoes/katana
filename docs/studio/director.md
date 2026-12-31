@@ -49,7 +49,7 @@ my-game/
 
 - **place**: `kind` (city, house, shop, ... any kind of [world.md](world.md)), `real` ("Savassi, Belo Horizonte, MG": a real place), `center`, `size`, `look`, `model`, `in` (the place whose door leads here), `at`, `spots` (`{"church": [x, z]}`), `fivem_at` (`[x, y, z]` on the map of the game). Other keys go to the part that makes the place.
 - **character**: `role` player, friend, enemy, civil; `look`, `model`, `place`, `at`, `count` (a group; up to three different bodies take turns in it), `health`, `damage`, `style` boxing, kick, capoeira, mix, `weapon` ("espada, arco"), `mood`, `ped` (a model of the game, for FiveM). How they move and fight: [motion.md](motion.md).
-- **vehicle**: `look` (body, color and drawing are read from the words, in Portuguese or English), `model`, `place`, `at`, `gta`; other keys go to [vehicle.md](vehicle.md).
+- **vehicle**: `look` (body, color and drawing are read from the words, in Portuguese or English), `model`, `place`, `at`, `gta`; other keys go to [vehicle.md](vehicle.md). A horse is a vehicle too: "cavalo", "pony" or `kind` "horse" in it, and the player rides it ([horse.md](horse.md)).
 - **item**: `kind` object, key, weapon, heal; `model`, `place`, `at`, `damage`, `amount`.
 - **chapter**: `title`, `order`, `when`, `text`, `hour`, `weather` clear, cloudy, rain, fog.
 - **mission**: `title`, `chapter`, `order`, `giver` (without one it starts alone, or on reaching `at`), `place`, `at`, `after` (default: the mission before it), `any` (one of `after` is enough), `if` (flags of choices), `steps`, `say`, `seconds`, `money`, `gives`, `hour`, `weather`, `text`.

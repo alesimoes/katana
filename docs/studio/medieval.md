@@ -56,7 +56,7 @@ An age is one row of `g_era[]` in `world_era_core.c`: folk, wall, block, timber,
 
 ## Limits
 
-- Weapons, animation, period clothes, armour and horses are not here.
+- Weapons, animation, period clothes and armour are not here. Horses are made by another tool ([horse.md](horse.md)) and are not placed in the village.
 - The drawbridge, the portcullis and the mill sails are still; doors are made as in `StudioWorld`.
 - No animals, crops other than wheat, or boats.
 - The planner of `GameProject` reads the ground in 0.5 m cells and wants 1.5 m free, so it does not go through the doors of a realm: a mission target inside the great hall is moved to its door, with a warning. The player of the game does walk in.

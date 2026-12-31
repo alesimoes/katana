@@ -19,7 +19,7 @@ export class Actor {
 		for (const x of glb.nodes) if (x.mesh >= 0) this.things.push({ mesh: glb.meshes[x.mesh], node: x.i, skin: x.skin >= 0, m: new Float32Array(16), bones: x.skin >= 0 ? this.bones : null, ball: [0, 0, 0, 1] });
 		this.arms = {}; if (this.facts) for (const w of this.facts.weapons) this.forge(w); this.gear = {}; if (this.facts) for (const n of this.facts.gear || []) this.fetch(n);
 		view.gl.things.push(...this.things);
-		const R = mover.game.rules.sway, r = this.rest();
+		const R = mover.horse ? null : mover.game.rules.sway, r = this.rest();
 		this.sway = R && R.on !== false ? new Sway(glb.nodes.map(x => x.name), glb.nodes.map(x => x.up), r.P, r.Q, R) : null;      // capa, saia e cabelo que balancam
 		if (this.sway && !this.sway.nets.length) this.sway = null;
 	}
@@ -69,11 +69,12 @@ export class Actor {
 	update(dt) {
 		const m = this.mover, l = m.life, C = this.g.clips, speed = Math.hypot(m.vel[0], m.vel[2]);
 		let p;
-		if (l) p = l.pose();
+		const horse = m.horse ? m : m.car && m.car.horse ? m.car : null; if (horse) p = m.horse ? m.pose() : horse.riderPose();
+		if (p) { if (!C[p.clip]) p = { ...p, clip: C.sit ? "sit" : "idle", upper: "" }; } else if (l) p = l.pose();
 		else { const w = speed < 0.2 ? "idle" : speed > 3.2 && C.run ? "run" : "walk"; p = { clip: C[w] ? w : "idle", at: null, speed: w === "idle" ? 1 : clamp(speed / (w === "walk" ? 1.4 : 4.5), 0.6, 1.6), lower: "", serial: 0 }; }
 		if (p.clip !== this.now || p.serial !== this.serial) {
 			const facts = l ? l.clips : {}, a = facts[this.now], b = facts[p.clip], gait = a && b && a.speed && b.speed;
-			this.pt = this.lt.map(x => x); this.pq = this.lq.map(x => x); this.blend = this.now ? 0 : 1; this.take = p.at === null ? gait ? 0.22 : 0.18 : 0.1;
+			this.pt = this.lt.map(x => x); this.pq = this.lq.map(x => x); this.blend = this.now ? 0 : 1; this.take = p.at === null ? gait ? 0.22 : 0.18 : p.take || 0.1;
 			this.t = gait ? this.t / (a.time || 1) * b.time : 0;      // de um passo para outro: o mesmo pe continua na frente
 			this.now = p.clip; this.serial = p.serial;
 		}
@@ -85,12 +86,17 @@ export class Actor {
 		this.mix = toward(this.mix, p.lower ? 1 : 0, dt * 6);
 		if (p.lower) this.lower = p.lower;
 		if (this.mix > 0 && C[this.lower]) { const v = l.clips[this.lower].speed || 1; this.stepT = (this.stepT + dt * clamp(speed / v, 0.4, 1.6)) % C[this.lower].time; this.sample(this.lower, this.stepT, this.legs, this.mix); }      // as pernas andam enquanto os bracos miram ou defendem
+		if (p.upper && C[p.upper] || this.over > 0) {      // montado: as pernas seguem a sela, o tronco e os bracos lutam
+			if (p.upper) { this.top = p.upper; this.topT = p.upperAt; } this.over = toward(this.over || 0, p.upper ? 1 : 0, dt * 7);
+			if (!this.trunk) { const T = new Set([this.at.spine]); for (const i of this.g.order) if (T.has(this.g.nodes[i].up)) T.add(i); this.trunk = [...T]; }
+			this.sample(this.top, this.topT, this.trunk, this.over);
+		}
 		if (this.blend < 1) { this.blend = Math.min(1, this.blend + dt / this.take); const k = this.blend * this.blend * (3 - 2 * this.blend); for (let i = 0; i < this.lt.length; i++) { this.lt[i] = mix(this.pt[i], this.lt[i], k); this.lq[i] = qslerp(this.pq[i], this.lq[i], k); } }
 		this.globals();
-		if (l && this.at.hips >= 0 && this.view.near(m.pos, 30)) { this.feet(dt, speed); this.eyes(dt); }
+		if (l && !(horse && horse.ridden) && !(horse && horse.phase !== "" && horse.phase !== "walk") && this.at.hips >= 0 && this.view.near(m.pos, 30)) { this.feet(dt, speed); this.eyes(dt); }
 		if (this.sway) {
 			const R = this.sway.R, v = this.view;
-			if (!m.car && this.view.near(m.pos, R.far) && v.swaying < R.people) { v.swaying++; this.sway.step(dt, this.gp, this.gq, m.pos, qaxis(UP, m.yaw + Math.PI), wind(v.time, R.wind[v.weather] ?? 0.8), m.onFloor ? m.pos[1] : m.pos[1] - 100); }      // no ar nao ha chao debaixo dos pes para a barra bater
+			if ((!m.car || horse) && this.view.near(m.pos, R.far) && v.swaying < R.people) { v.swaying++; this.sway.step(dt, this.gp, this.gq, m.pos, qaxis(UP, m.yaw + Math.PI), wind(v.time, R.wind[v.weather] ?? 0.8), m.onFloor ? m.pos[1] : m.pos[1] - 100); }      // no ar nao ha chao debaixo dos pes para a barra bater
 			else this.sway.forget();      // longe: fica o balanco gravado na animacao
 		}
 		this.place();
@@ -126,7 +132,7 @@ export class Actor {
 		if (Math.hypot(...this.look) > 0.005) for (const [b, k, h] of [[A.neck, 0.45, 0.4], [A.head, 0.4, 0.4]]) this.turn(b, qmul(qaxis(UP, this.look[0] * k), qaxis(LEFT, this.look[1] * h)));
 	}
 	place() {      // matrizes para o desenho
-		const m = this.mover, on = !(m.car), root = trs(m.pos, qaxis(UP, m.yaw + Math.PI), [1, 1, 1]), one = i => mmul(root, trs(this.gp[i], this.gq[i], [this.gs[i], this.gs[i], this.gs[i]]));
+		const m = this.mover, horse = m.horse ? m : m.car && m.car.horse && m.car.phase !== "walk" ? m.car : null, on = !m.car || !!m.car.horse, turn = qaxis(UP, m.yaw + Math.PI), root = trs(m.pos, horse ? qmul(turn, horse.tilt) : turn, [1, 1, 1]), one = i => mmul(root, trs(this.gp[i], this.gq[i], [this.gs[i], this.gs[i], this.gs[i]]));
 		if (this.skin) {
 			const J = this.skin.joints, t = new Float32Array(16);
 			for (let k = 0; k < J.length; k++) { const i = J[k], s = this.gs[i]; trs(this.gp[i], this.gq[i], [s, s, s], t); mmul(t, this.skin.inv.subarray(16 * k, 16 * k + 16), this.data.subarray(16 * k, 16 * k + 16)); }

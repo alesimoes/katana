@@ -135,7 +135,7 @@ func _drive(p: Node, delta: float) -> void:
 	if s.get("do", "") != "drive" or c.id != s.vehicle:      # nao precisa mais do carro
 		c.brakes = 1.0
 		if c.linear_velocity.length() < 2.0:
-			main.leave_car()
+			main.get_out()
 			goal = Vector3.INF
 		return
 	var to := Vector3(s.pos[0], s.pos[1], s.pos[2])

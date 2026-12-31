@@ -1,6 +1,6 @@
 ---
 for: movement: a person walks, fights, does capoeira, uses weapons and guns, falls, rides, trains, plays football, dances; gaits of animals; a walk through a scene
-ask: "capoeirista com faca, bravo", "anima esse cavalo", "jogador chutando a bola", "policial com pistola", "dá para andar por essa casa toda?"
+ask: "capoeirista com faca, bravo", "anima esse cavalo que tenho", "jogador chutando a bola", "policial com pistola", "dá para andar por essa casa toda?"
 acts: anima|anime|animar|animate|capoeira|andar|lutar|dancar|chutar|atirar|cair|treinar+personagem|homem|mulher|pessoa|cavalo|cachorro|animal|glb|character|horse
 group: people
 ---

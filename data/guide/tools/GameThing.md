@@ -10,7 +10,7 @@ Not: outside a game project; a single person is StudioCharacter, a car StudioVeh
 >> GameThing {"type": "character", "name": "Maria", "role": "friend", "place": "Padaria", "look": "a 60-year-old woman with short grey hair, in a white apron"}
 >> GameThing {"type": "item", "name": "Pão", "kind": "object", "place": "Padaria"}
 > GameThing {"type": "vehicle", "name": "Fusca azul", "look": "hatch azul"}
-- `type`: place, character, vehicle or item.
+- `type`: place, character, vehicle or item. A horse is a vehicle: say "cavalo" or "horse" in the look; the player mounts and rides it.
 - `look`: age, body, hair and clothes of a person; body and color of a car.
 - `role`: player (the hero), friend, enemy, civil.
 - `real`: a place: a real neighbourhood to add.

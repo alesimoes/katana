@@ -10,6 +10,7 @@ const Player := preload("res://scripts/player.gd")
 const Npc := preload("res://scripts/npc.gd")
 const Sway := preload("res://scripts/sway.gd")
 const Car := preload("res://scripts/car.gd")
+const Horse := preload("res://scripts/horse.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Extra := preload("res://scripts/extra.gd")
 const Sound := preload("res://scripts/sound.gd")
@@ -60,7 +61,7 @@ func _ready() -> void:
 		push_error("data/game.json is missing or damaged: build the project again")
 		return
 	Words.lang = game.language
-	show_models = DisplayServer.get_name() != "headless"
+	show_models = DisplayServer.get_name() != "headless" or "--models" in OS.get_cmdline_user_args()      # o teste de cavalgar mede os ossos sem tela
 	story.setup(game)
 	_keys()
 	for m in game.missions:
@@ -364,7 +365,7 @@ func add_person(id: String, at: Vector3, mode: String) -> Npc:
 
 
 func _add_car(id: String) -> void:
-	var c := Car.new()
+	var c: Node3D = Horse.new() if game.vehicles[id].has("horse") else Car.new()
 	c.build(id, game.vehicles[id], show_models)
 	world.add_child(c)
 	c.global_transform = car_at[id].xform
@@ -682,6 +683,8 @@ func _near(p: Vector3, r: float) -> bool:
 
 
 func _find_prompt() -> Dictionary:
+	if player.car is Horse:
+		return {"do": "out", "text": Words.say("e_dismount")} if player.car.ridden() and absf(player.car.speed) < 2.0 else {}
 	if player.car:
 		return {"do": "out", "text": Words.say("e_out")} if player.car.linear_velocity.length() < 4.0 else {}
 	var s := story.current_step()
@@ -696,7 +699,7 @@ func _find_prompt() -> Dictionary:
 				return {"do": "mission", "id": m.id, "text": Words.say("e_mission", m.title)}
 	for c in cars.values():
 		if _near(c.global_position, Player.RULES.mission.car):
-			return {"do": "car", "car": c, "text": Words.say("e_car", c.info.name)}
+			return {"do": "car", "car": c, "text": Words.say("e_mount" if c is Horse else "e_car", c.info.name)}
 	for d in doors:
 		if _near(d.pos, Player.RULES.mission.door):
 			return {"do": "door", "door": d, "text": Words.say("e_leave" if d.leave else "e_enter", game.places[d.to].name)}
@@ -722,7 +725,7 @@ func use() -> void:
 		"car":
 			enter_car(prompt.car)
 		"out":
-			leave_car()
+			get_out()
 		"door":
 			var d: Dictionary = prompt.door
 			var from := place
@@ -753,7 +756,28 @@ func _take(l: Dictionary) -> void:
 		say(story.current_step().get("say", []), _step_done)
 
 
+func get_out() -> void:      # do cavalo desce-se com calma
+	if player.car is Horse:
+		player.car.dismount()
+	else:
+		leave_car()
+
+
+func let_down() -> void:      # acabou de desmontar: fica onde a animacao o deixou
+	var c: Node3D = player.car
+	var at: Vector3 = c.spot()
+	leave_car()
+	if not player.test_move(Transform3D(Basis.IDENTITY, at + Vector3.UP * 0.1), Vector3.ZERO):
+		player.global_position = at
+	player.rotation.y = c.rotation.y - PI / 2
+
+
 func enter_car(c: Node3D) -> void:
+	if c is Horse:
+		player.arm.add_excluded_object(c.get_rid())
+		player.look(c.global_rotation.y)
+		c.mount(player)
+		return
 	c.upright()
 	player.car = c
 	c.rider = player
@@ -766,6 +790,8 @@ func enter_car(c: Node3D) -> void:
 
 func leave_car() -> void:
 	var c: Node3D = player.car
+	if c is Horse:
+		c.let_go()
 	player.car = null
 	c.rider = null
 	player.arm.remove_excluded_object(c.get_rid())
@@ -840,7 +866,7 @@ func goal_text() -> String:
 			return Words.say("deliver", [item, who])
 		"drive":
 			var car: String = game.vehicles[s.vehicle].name
-			return Words.say("drive", [car, s.get("name", Words.say("spot"))]) if player.car and player.car.id == s.vehicle else Words.say("drive_in", car)
+			return Words.say("drive", [car, s.get("name", Words.say("spot"))]) if player.car and player.car.id == s.vehicle else Words.say("mount_on" if game.vehicles[s.vehicle].has("horse") else "drive_in", car)
 		"defeat":
 			return Words.say("defeat", [who, int(s.count) - left, int(s.count)])
 		"escape":

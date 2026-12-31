@@ -76,7 +76,7 @@ func _hunt(who: Node3D, gap: float, delta: float) -> void:
 	if swing >= 0.0:      # o golpe demora: da tempo de sair de perto
 		swing -= delta
 		walk(Vector3.ZERO, 0, delta)
-		if swing < 0.0 and gap < 2.0 and who.car == null:
+		if swing < 0.0 and gap < 2.0 and (who.car == null or who.car.has_method("dismount")):
 			who.hurt(damage)
 			swing = -1.0
 			think = 0.9

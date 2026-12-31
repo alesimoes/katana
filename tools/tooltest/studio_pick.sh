@@ -22,6 +22,8 @@ big = 0
 for req, want in [
     ("crie um carro preto com chamas nas laterais e gere no FiveM", "StudioVehicle"),
     ("make a red pickup", "StudioVehicle"),
+    ("faça um cavalo preto com crina longa", "StudioHorse"),
+    ("make a white pony", "StudioHorse"),
     ("faca um taco de beisebol e exporte para o FiveM", "StudioMake"),
     ("quero uma cadeira vermelha de madeira", "StudioMake"),
     ("transforme esta foto em 3D", "StudioMake"),

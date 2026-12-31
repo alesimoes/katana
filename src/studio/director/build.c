@@ -71,12 +71,15 @@ static StJ *dr_spots(DrWorld *w, const char *who, const DrAt *at, int n, double 
 
 /* roda, medidas e centro de um carro, lidos do modelo; sem modelo, um carro de tamanho comum */
 static void dr_carinfo(const char *glb, StJ *o) {
-    DrGlb g; char er[300]; double lo[3] = {1e30, 1e30, 1e30}, hi[3] = {-1e30, -1e30, -1e30}, r = .34, mass = 1500; static const char *const W[4] = {"wheel_lf", "wheel_rf", "wheel_lr", "wheel_rr"}; StJ *wh = sj_new(SJ_OBJ); sj_set(o, "wheels", wh);
+    DrGlb g; char er[300]; double lo[3] = {1e30, 1e30, 1e30}, hi[3] = {-1e30, -1e30, -1e30}, r = .34, mass = 1500; static const char *const W[4] = {"wheel_lf", "wheel_rf", "wheel_lr", "wheel_rr"}; StJ *wh = sj_new(SJ_OBJ), *hs = NULL; sj_set(o, "wheels", wh);
     if (glb && dg_open(&g, glb, er, sizeof er)) {
-        for (int i = 0; i < g.nnd; i++) if (g.on[i]) { dg_mesh(&g, i, NULL, lo, hi); const char *n = sj_s(g.nd[i], "name", ""); for (int k = 0; k < 4; k++) if (!strcmp(n, W[k])) { const double q[3] = {g.m[i][3], g.m[i][7], g.m[i][11]}; sj_set(wh, W[k], dr_vec(q)); } const StJ *x = sj_get(sj_get(g.nd[i], "extras"), "katana"); r = sj_d(x, "wheel_radius", r); mass = sj_d(x, "mass", mass); }
+        for (int i = 0; i < g.nnd; i++) if (g.on[i]) { dg_mesh(&g, i, NULL, lo, hi); const char *n = sj_s(g.nd[i], "name", ""); for (int k = 0; k < 4; k++) if (!strcmp(n, W[k])) { const double q[3] = {g.m[i][3], g.m[i][7], g.m[i][11]}; sj_set(wh, W[k], dr_vec(q)); } const StJ *x = sj_get(sj_get(g.nd[i], "extras"), "katana"); const StJ *hx = sj_get(sj_get(g.nd[i], "extras"), "horse"); if (hx && !hs) { static const char *const H[] = {"height", "seat", "gaits", "mount", "stirrups"}; hs = sj_new(SJ_OBJ); for (int c = 0; c < 5; c++) if (sj_get(hx, H[c])) sj_set(hs, H[c], sj_copy(sj_get(hx, H[c]))); StJ *cl = sj_new(SJ_OBJ); const StJ *mo = sj_get(sj_get(g.nd[i], "extras"), "motion"); for (const StJ *c = mo ? mo->kid : NULL; c; c = c->next) sj_set(cl, c->k, sj_num(sj_d(c, "time", 1))); sj_set(hs, "clips", cl); } r = sj_d(x, "wheel_radius", r); mass = sj_d(x, "mass", mass); }
         dg_close(&g);
     }
     if (hi[0] < lo[0]) { const double a[3] = {-.9, 0, -2.2}, b[3] = {.9, 1.45, 2.2}; memcpy(lo, a, 24); memcpy(hi, b, 24); }
+    if (hs) {      /* cavalo: caixa do corpo sem a cabeca, os quatro cascos no lugar das rodas, e o que o jogo precisa dos andamentos */
+        const double k = sj_d(hs, "height", 1.6) / 1.6, a[3] = {-.31 * k, 0, -1.05 * k}, b[3] = {.31 * k, 1.62 * k, .92 * k}; memcpy(lo, a, 24); memcpy(hi, b, 24); r = .35; mass = 480 * k * k * k; for (int c = 0; c < 4; c++) { const double q[3] = {(c & 1 ? .15 : -.15) * k, 0, (c < 2 ? -.52 : .66) * k}; sj_set(wh, W[c], dr_vec(q)); } sj_set(o, "horse", hs);
+    }
     if (sj_len(wh) != 4) { for (int k = 0; k < 4; k++) { const double hx = (hi[0] - lo[0]) / 2 - .13, q[3] = {(lo[0] + hi[0]) / 2 + (k & 1 ? hx : -hx), lo[1] + r, (lo[2] + hi[2]) / 2 + (k < 2 ? -1 : 1) * (hi[2] - lo[2]) * .3}; sj_set(wh, W[k], dr_vec(q)); } }
     sj_set(o, "radius", sj_num(r)); sj_set(o, "mass", sj_num(mass)); sj_set(o, "low", dr_vec(lo)); sj_set(o, "high", dr_vec(hi));
 }
