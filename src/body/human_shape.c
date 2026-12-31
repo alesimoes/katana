@@ -16,7 +16,7 @@ static const HuPeople HU_PEOPLE[] = {
     {"latino", {.18, .30, .52}, "#b98863", "#7d543a", {{"cheek/@-cheek-bones-incr", .15}}},
     {"pacific", {.34, .42, .24}, "#99694a", "#5c3b2b", {{"nose/nose-width2-incr", .25}, {"chin/chin-width-incr", .20}, {"head/head-scale-horiz-incr", .15}}},
     {"mixed", {0, 0, 0}, "#b98a69", "#6a4833", {{0, 0}}} };
-static const struct { const char *name, *hex; } HU_TONE[] = {{"very_light", "#eecdb9"}, {"light", "#dfb59b"}, {"medium", "#b98a69"}, {"tan", "#a07050"}, {"brown", "#7a5039"}, {"dark", "#573829"}, {"very_dark", "#38241d"}};
+static const struct { const char *name, *hex; } HU_TONE[] = {{"very_light", "#eecdb9"}, {"light", "#dfb59b"}, {"medium", "#b98a69"}, {"tan", "#a07050"}, {"brown", "#7a5039"}, {"dark", "#573829"}, {"very_dark", "#38241d"}, {"green", "#5f8f3c"}, {"blue", "#5576a8"}, {"red", "#a8483a"}, {"purple", "#7d5a8c"}, {"gray", "#7f8386"}};
 
 /* tracos sorteados: (menos, mais, quanto) */
 static const struct { const char *less, *more; double amp; } HU_TRAIT[] = {
@@ -48,6 +48,7 @@ static const struct { const char *name; double muscle, weight, mass; } HU_BUILD[
 
 typedef struct {
     const HwAsk *q; uint32_t rng, wear, form; int woman; double age, tall, muscle, weight, race[3], mass; const char *top; double seg[5], part[7];      /* top: base de rosto que mais pesa; seg: comprimentos pedidos (HU_SEG); part: quanto cada parte foge da media, em desvios (HU_PART); form: sorteio do porte, a parte do sorteio do rosto */
+    int brute;      /* muscle huge: corpo de brutamontes, alem do que os dados de gente cobrem */
     HbObj *base; HbCube cube[200]; int ncube; BdV *p, *id; char skin[8]; BdJ *recipe;      /* id: tracos desta pessoa, ja em p */
 } HuMan;
 static double hu_gauss(uint32_t *r) { double u = hw_rnd(r); const double v = hw_rnd(r); if (u < 1e-9) u = 1e-9; return bd_clamp(sqrt(-2 * log(u)) * cos(2 * BD_PI * v) * .5, -1, 1); }
@@ -64,9 +65,10 @@ static void hu_hex(const char *h, double *c) { unsigned v = 0; sscanf(h + 1, "%6
 /* quem e a pessoa: medidas e tons, da resposta das palavras */
 static void hu_who(HuMan *h) {
     const HwAsk *q = h->q; h->woman = hw_is(q, "sex", "female"); h->age = bd_clamp(atof(hw_get(q, "age")), 1, 90); const char *t = hw_get(q, "height"); const double med = hu_grow(h->age, h->woman), sd = med * .039; h->recipe = bj_new(BJ_OBJ);
-    h->tall = isdigit((unsigned char)*t) ? bd_clamp(atof(t), .5, 2.4) : !strcmp(t, "very_tall") ? med + (2.9 + .5 * hu_norm(&h->form)) * sd : !strcmp(t, "tall") ? med + (1.7 + .25 * hu_norm(&h->form)) * sd : !strcmp(t, "short") ? med - (1.7 + .25 * hu_norm(&h->form)) * sd : med + (q->v[hw_id("height")].said ? .35 : .95) * sd * hu_norm(&h->form);
+    h->tall = isdigit((unsigned char)*t) ? bd_clamp(atof(t), .5, 3.0) : !strcmp(t, "very_tall") ? med + (2.9 + .5 * hu_norm(&h->form)) * sd : !strcmp(t, "tall") ? med + (1.7 + .25 * hu_norm(&h->form)) * sd : !strcmp(t, "short") ? med - (1.7 + .25 * hu_norm(&h->form)) * sd : med + (q->v[hw_id("height")].said ? .35 : .95) * sd * hu_norm(&h->form);
     int b = 0; for (int i = 0; i < (int)(sizeof HU_BUILD / sizeof *HU_BUILD); i++) if (hw_is(q, "build", HU_BUILD[i].name)) b = i; h->mass = HU_BUILD[b].mass;
     { static const struct { const char *name; double v; } MU[] = {{"weak", .20}, {"average", .52}, {"strong", .84}, {"very_strong", .97}}; const double was = HU_BUILD[b].muscle; h->muscle = was; for (int i = 0; i < 4; i++) if (hw_is(q, "muscle", MU[i].name) && !(hw_is(q, "build", "athletic") && i == 2)) h->muscle = MU[i].v; h->mass *= 1 + .22 * (h->muscle - was); h->muscle = bd_clamp(h->muscle + .055 * hu_norm(&h->form), .02, .99); const double dw = .055 * hu_norm(&h->form); h->weight = bd_clamp(HU_BUILD[b].weight + dw, .02, .99); h->mass *= 1 + .8 * dw; } if (h->woman && h->muscle > .55) h->muscle = .55 + (h->muscle - .55) * .6;      /* na base, musculo tambem engrossa pescoco e queixo */
+    h->brute = hw_is(q, "muscle", "huge") && h->age >= 18; if (h->brute) { h->muscle = .99; h->weight = .55; h->mass = 1.9; }      /* o porte pedido (heavy) nao vira barriga */
     double lo[3] = {0}, hi[3] = {0}, u = hw_rnd(&h->rng); int n = 0; const char *an = hw_get(q, "ancestry");
     for (const char *p = an; *p; ) { const size_t l = strcspn(p, ","); for (size_t i = 0; i < sizeof HU_PEOPLE / sizeof *HU_PEOPLE; i++) if (strlen(HU_PEOPLE[i].name) == l && !strncmp(HU_PEOPLE[i].name, p, l)) { const HuPeople *P = HU_PEOPLE + i; double r[3], s = 0, a[3], c[3]; for (int k = 0; k < 3; k++) { r[k] = P->race[k]; if (!strcmp(P->name, "mixed")) r[k] = .15 - log(1e-6 + hw_rnd(&h->rng)); s += r[k]; } hu_hex(P->lo, a); hu_hex(P->hi, c); for (int k = 0; k < 3; k++) { h->race[k] += r[k] / s; lo[k] += a[k]; hi[k] += c[k]; } n++; } p += l; if (*p) p++; }
     for (int k = 0; k < 3; k++) { h->race[k] /= n ? n : 1; lo[k] /= n ? n : 1; hi[k] /= n ? n : 1; } if (!n) { h->race[2] = 1; hu_hex(HU_PEOPLE[2].lo, lo); hu_hex(HU_PEOPLE[2].hi, hi); }
@@ -100,6 +102,11 @@ static void hu_body(HuMan *h) {
     /* o maior peso dos dados ainda e magro: quem e gordo ganha barriga, quadril, bracos e pernas pelos alvos de cada parte */
     static const HuBias FAT[] = {{"stomach/stomach-pregnant-incr", .50}, {"stomach/stomach-tone-decr", .60}, {"torso/measure-waist-circ-incr", 1}, {"torso/torso-scale-horiz-incr", .45}, {"torso/torso-scale-depth-incr", .55}, {"hip/hip-scale-horiz-incr", .50}, {"hip/hip-scale-depth-incr", .40}, {"buttocks/buttocks-volume-incr", .50}, {"arms/@-upperarm-fat-incr", .90}, {"arms/@-lowerarm-fat-incr", .60}, {"legs/@-upperleg-fat-incr", .85}, {"legs/@-lowerleg-fat-incr", .55}};
     const double fat = bd_clamp((h->weight - .62) / .35, 0, 1) * (a < 12 ? .6 : 1); for (size_t i = 0; i < sizeof FAT / sizeof *FAT && fat > 0; i++) { const char *at = strchr(FAT[i].t, '@'); for (int e = 0; e < (at ? 2 : 1); e++) { if (at) snprintf(t, sizeof t, "%.*s%c%s", (int)(at - FAT[i].t), FAT[i].t, "lr"[e], at + 1); else snprintf(t, sizeof t, "%s", FAT[i].t); hb_target(h->p, n, t, FAT[i].w * fat); } }
+}
+/* brutamontes: os alvos de musculo de cada parte, acima de 1 (extrapolados), mais ombros largos, peito fundo, cintura fina, pescoco grosso e cabeca pequena */
+static void hu_brute(HuMan *h) {
+    static const HuBias B[] = {{"torso/torso-muscle-pectoral-incr", 1.5}, {"torso/torso-muscle-dorsi-incr", 1.6}, {"torso/torso-vshape-incr", .55}, {"torso/measure-waist-circ-incr", .9}, {"torso/measure-shoulder-dist-incr", 1.1}, {"torso/torso-scale-depth-incr", .60}, {"torso/torso-scale-horiz-incr", .45}, {"stomach/stomach-tone-incr", 1}, {"neck/measure-neck-circ-incr", 1.8}, {"neck/measure-neck-height-decr", .6}, {"head/head-scale-horiz-decr", .25}, {"head/head-scale-vert-decr", .30}, {"head/head-scale-depth-decr", .20}, {"chin/chin-width-incr", .8}, {"chin/chin-prominent-incr", .7}, {"chin/chin-bones-incr", .9}, {"eyebrows/eyebrows-angle-up", .8}, {"eyebrows/eyebrows-trans-down", 1}, {"eyebrows/eyebrows-trans-forward", 1.3}, {"forehead/forehead-trans-forward", .5}, {"mouth/mouth-angles-down", .9}, {"mouth/mouth-scale-horiz-incr", .5}, {"nose/nose-scale-horiz-incr", .6}, {"nose/nose-scale-vert-decr", .4}, {"arms/@-upperarm-shoulder-muscle-incr", 1.6}, {"arms/@-upperarm-muscle-incr", 1.5}, {"arms/@-lowerarm-muscle-incr", 1.5}, {"legs/@-upperleg-muscle-incr", 1.3}, {"legs/@-lowerleg-muscle-incr", 1.3}};
+    if (!h->brute) return; for (size_t i = 0; i < sizeof B / sizeof *B; i++) hu_add(h, B[i].t, B[i].w); for (int i = 0; i < h->base->n; i++) h->p[i] = bv_add(h->p[i], h->id[i]); memset(h->id, 0, sizeof(BdV) * (size_t)h->base->n);
 }
 /* rosto: sem isto, todo homem e toda mulher da mesma idade tem a mesma cara */
 static void hu_face(HuMan *h) {
@@ -164,6 +171,7 @@ static void hu_frame(HuMan *h) {
     for (size_t i = 0; i < sizeof FREE / sizeof *FREE; i++) { const double z = hu_norm(r); hu_add(h, FREE[i][z > 0].t, fabs(z) * FREE[i][z > 0].w * grown); }
     /* desvio de cada segmento: a perna inteira acompanha h->part, e cada osso ainda foge um pouco da proporcao */
     const double arm = .7 * hu_norm(r) + .4 * h->part[HU_P_LEGS], z[HU_NSEG] = {arm + .4 * hu_norm(r), arm + .4 * hu_norm(r), h->part[HU_P_HANDS], h->part[HU_P_LEGS] + .35 * hu_norm(r), h->part[HU_P_LEGS] + .35 * hu_norm(r)}; for (int k = 0; k < HU_NSEG; k++) h->seg[k] = hu_ref(k, h->age, h->woman) + bd_clamp(z[k], -2.1, 2.1) * HU_SEG[k].tol / 2.33;
+    if (hw_is(h->q, "muscle", "huge") && h->age >= 18) { h->seg[HU_HAND] *= 1.18; h->seg[HU_UARM] *= 1.04; h->seg[HU_FARM] *= 1.06; h->seg[HU_THIGH] *= .95; h->seg[HU_SHIN] *= .95; }
 }
 /* ----- esqueleto: 53 ossos, pelos centros dos cubos de junta; nomes e papeis de docs/body/rig.md ----- */
 #define HU_NB 96      /* 53 do corpo e os do pano que balanca (wear_swing.c) */
@@ -210,6 +218,7 @@ static void hu_girths(const HuMan *h, double *o) {
     int i = 1; while (i < 12 && a > K[i][0]) i++; const double t = bd_clamp((a - K[i - 1][0]) / (K[i][0] - K[i - 1][0]), 0, 1), mid = K[i - 1][1 + w] + t * (K[i][1 + w] - K[i - 1][1 + w]), base = w ? 29.5 : 33.5, d = C / base, kid = bd_clamp((17 - a) / 12, 0, 1); C = mid * (1 + (d - 1) * (1 - .3 * kid)); const double e = C / mid - 1;
     o[HU_G_ARM] = C; o[HU_G_FORE] = mid * (w ? .815 : .835) * (1 + .06 * kid) * (1 + .62 * e); o[HU_G_ELBOW] = mid * (w ? .825 : .840) * (1 + .06 * kid) * (1 + .55 * e); o[HU_G_WRIST] = mid * (w ? .520 : .512) * (1 + .17 * kid) * (1 + .32 * e); o[HU_G_PALM] = mid * (w ? .630 : .630) * (1 + .14 * kid) * (1 + .20 * e);
     o[HU_G_THIGH] = mid * (w ? 1.76 : 1.62) * (1 + .75 * e); o[HU_G_CALF] = mid * (w ? 1.21 : 1.145) * (1 + .50 * e); for (int k = 0; k < HU_G_N; k++) o[k] *= .01 * big;
+    if (h->brute) { static const double X[HU_G_N] = {1.55, 1.35, 1.55, 1.40, 1.35, 1.45, 1.42}; for (int k = 0; k < HU_G_N; k++) o[k] *= X[k]; }
 }
 /* a volta da pele em volta do osso a-b, na altura t dele: casco convexo do corte. on: vertices que sao do membro */
 static int hu_cmp2(const void *x, const void *y) { const double *a = x, *b = y; return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1]; }
@@ -243,7 +252,7 @@ static void hu_girth(HuMan *h) {
     for (int pass = 0; pass < 3; pass++) { const double size = h->tall / hu_high(h->p); memset(add, 0, sizeof(BdV) * (size_t)n);
         for (int limb = 0; limb < 2; limb++) for (int s = 0; s < 2; s++) { const char sd = "LR"[s]; const int leg = limb; const int b0 = hu_bone(B, nb, leg ? "thigh" : "upper_arm", sd), b1 = hu_bone(B, nb, leg ? "shin" : "forearm", sd), b2 = hu_bone(B, nb, leg ? "foot" : "hand", sd), b3 = leg ? b2 : hu_bone(B, nb, "middle_1", sd);
             const BdV A = B[b0].a, E = B[b1].a, H = B[b2].a, K = B[b3].a; double c[HU_G_N], g[HU_G_N]; hu_share(n, B, J, W, b0, b1, b2, wb); hu_tape(h, B, nb, J, W, leg, sd, c);
-            for (int k = leg ? HU_G_THIGH : 0; k < (leg ? HU_G_N : HU_G_THIGH); k++) { if (leg && !pass && !s) want[k] = fmax(want[k], c[k] * size); /* perna so engrossa */ g[k] = c[k] > 0 ? bd_clamp(want[k] / (c[k] * size), .75, 1.6) : 1; }
+            for (int k = leg ? HU_G_THIGH : 0; k < (leg ? HU_G_N : HU_G_THIGH); k++) { if (leg && !pass && !s) want[k] = fmax(want[k], c[k] * size); /* perna so engrossa */ g[k] = c[k] > 0 ? bd_clamp(want[k] / (c[k] * size), .75, h->brute ? 2.2 : 1.6) : 1; }
             const double sh = 1 + (g[HU_G_ARM] - 1) * .85, UP[][2] = {{-.25, 1}, {.10, sh}, {.35, g[HU_G_ARM]}, {.68, g[HU_G_ARM]}, {1, g[HU_G_ELBOW]}, {1.1, g[HU_G_ELBOW]}}, FO[][2] = {{-.10, g[HU_G_ELBOW]}, {.26, g[HU_G_FORE]}, {.36, g[HU_G_FORE]}, {.90, g[HU_G_WRIST]}, {1, g[HU_G_WRIST]}}, HA[][2] = {{0, g[HU_G_WRIST]}, {.45, g[HU_G_PALM]}, {1.1, g[HU_G_PALM]}, {1.6, 1}}, TH[][2] = {{.02, 1}, {.32, g[HU_G_THIGH]}, {.62, g[HU_G_THIGH]}, {.95, 1}}, CA[][2] = {{.06, 1}, {.24, g[HU_G_CALF]}, {.42, g[HU_G_CALF]}, {.85, 1}};
             #define HU_OUT(P, Q, KEY, w_) do { const BdV d_ = bv_sub(Q, P), r_ = bv_sub(h->p[v], P); const double L2 = bv_dot(d_, d_), t_ = bv_dot(r_, d_) / L2; const double f_ = (w_) * (hu_along(KEY, (int)(sizeof KEY / sizeof *KEY), t_) - 1); add[v] = bv_mad(add[v], bv_sub(r_, bv_mul(d_, t_)), f_); } while (0)
             for (int v = 0; v < n; v++) { const float *w = wb + 3 * v; if (leg) { if (w[0] > 0) HU_OUT(A, E, TH, w[0]); if (w[1] > 0) HU_OUT(E, H, CA, w[1]); } else { if (w[0] > 0) HU_OUT(A, E, UP, w[0]); if (w[1] > 0) HU_OUT(E, H, FO, w[1]); if (w[2] > 0) HU_OUT(H, K, HA, w[2]); } }
@@ -255,7 +264,7 @@ static void hu_girth(HuMan *h) {
 /* a forma inteira de uma pessoa: h zerado, pedido ja preenchido */
 static void hu_make(HuMan *h, const HwAsk *q, uint32_t seed) {
     h->q = q; h->rng = seed * 2654435761u + 17; h->form = seed * 3266489917u + 41; h->wear = seed * 2246822519u + 29; for (int i = 0; i < 8; i++) { hw_rnd(&h->rng); hw_rnd(&h->wear); hw_rnd(&h->form); }
-    hu_who(h); hu_body(h); hu_frame(h); hu_face(h); hu_limbs(h); hu_girth(h);
+    hu_who(h); hu_body(h); hu_frame(h); hu_face(h); hu_brute(h); hu_limbs(h); hu_girth(h);
 }
 
 /* os quatro pesos maiores de uma mistura, somando 1 */

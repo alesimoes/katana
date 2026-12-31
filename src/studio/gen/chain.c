@@ -196,7 +196,7 @@ static const char SN_HELP[] =
 "  role         main (default), medium, distant        name  a-z 0-9 _\n"
 "  person: every field is optional and takes plain words, English or Portuguese; what is missing is chosen, and an unknown word uses the nearest one:\n"
 "          sex  age (30, child, idoso)  height (tall, 1.80 m)  build (very_slim slim average athletic strong chubby heavy)\n"
-"          muscle (weak average strong very_strong)  shoulders, hips (narrow wide)  legs (short long)  neck (short long thick thin)  hands, head (small big)\n"
+"          muscle (weak average strong very_strong huge)  shoulders, hips (narrow wide)  legs (short long)  neck (short long thick thin)  hands, head (small big)\n"
 "          ancestry (black white mixed indigenous east_asian southeast_asian south_asian arab mediterranean latino pacific; two of them = a mix)  skin (very_light light medium tan brown dark very_dark or #8a5a3c)\n"
 "          face (oval round square long heart diamond triangular)  eyes (brown blue green ...)  eye_shape (almond narrow hooded deep big small round)  nose (big small wide narrow hooked flat upturned bulbous straight)  mouth (full thin wide small)\n"
 "          hair (straight wavy curly coily braids back crop fade buzz none)  hair_length (short medium long)  hair_color (black dark_brown brown light_brown blonde platinum auburn red gray white)  beard (none stubble short full goatee mustache)\n"
@@ -263,7 +263,7 @@ static int sn_main(int argc, char **argv) {
 
     /* 6. conferencia do que foi gravado */
     { SiRep c = {{0}, 0}; si_check(glb, person ? 'p' : 'm', sp, 0, &c); char *sv = NULL; if (c.o.p) for (char *l = strtok_r((char *)c.o.p, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) sb_f(&R.log, "check: %s\n", l); R.bad += c.bad; cy_free(&c.o); }
-    if (person && sn_has("human")) { const char *const a[] = {"body", "check", glb, "--no-image", NULL}; char *o = NULL; sn_run(a, &o); char *sv = NULL; if (o) for (char *l = strtok_r(o, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) if (strstr(l, "ERROR") || strstr(l, "WARN") || !strncmp(l, "result", 6)) { sb_f(&R.log, "body check: %s\n", l); R.bad += strstr(l, "ERROR ") != NULL; } free(o); }
+    if (person && sn_has("human")) { const char *const a[] = {"body", "check", glb, "--no-image", R.log.p && strstr(R.log.p, "brute build") ? "--stylized" : NULL, NULL};      /* brutamontes foge de proposito das proporcoes de gente */ char *o = NULL; sn_run(a, &o); char *sv = NULL; if (o) for (char *l = strtok_r(o, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) if (strstr(l, "ERROR") || strstr(l, "WARN") || !strncmp(l, "result", 6)) { sb_f(&R.log, "body check: %s\n", l); R.bad += strstr(l, "ERROR ") != NULL; } free(o); }
 
     { size_t n = 0; char *b = stu_slurp(glb, &n); StGlb g; if (!b || !stu_glb_check((const uint8_t *)b, n, 0, &g)) { sb_f(&R.log, "DEFECT: the file is not valid: %s\n", b ? g.err[0] : "cannot read it"); R.bad++; } free(b); }
 

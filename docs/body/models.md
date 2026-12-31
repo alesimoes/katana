@@ -26,7 +26,9 @@ drawn value, and the answer says which.
 | `age` | 1 to 90, "uns 40 anos", `child`, `teen`, `young`, `adult`, `elderly` |
 | `height` | `short`, `average`, `tall`, `very_tall`, or 0.5 to 2.4 m |
 | `build` | `very_slim`, `slim`, `average`, `athletic`, `strong`, `chubby`, `heavy` |
-| `muscle` | `weak`, `average`, `strong`, `very_strong`, apart from the build: "baixo e gordo, mas forte" |
+| `muscle` | `weak`, `average`, `strong`, `very_strong`, apart from the build: "baixo e gordo, mas forte". `huge` is a giant brute (adults): muscle shapes past the data of real people, wide shoulders, thick neck, large hands; the build does not add fat, the man is barefoot and, if nothing is said about clothes, shirtless. A description that says so wins over `strong` or `very_strong`. Height goes up to 3 m |
+| `skin` | also `green`, `blue`, `red`, `purple`, `gray` |
+| `top`, `bottom` | `top: none` (men): shirtless. Shorts for a man are the trousers cut at the knee; `torn_shorts` leaves a ragged edge |
 | `shoulders`, `hips` | `narrow`, `wide` |
 | `legs` | `short`, `long` |
 | `neck` | `short`, `long`, `thick`, `thin` |
