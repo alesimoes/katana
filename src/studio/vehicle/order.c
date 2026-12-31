@@ -1,6 +1,8 @@
 /* ---------- studio/vehicle/order.c: o pedido como a pessoa fala vira o JSON do gerador, e o carro pronto vira recurso de FiveM ----------
  * "crie um carro preto com chamas laranja e rodas pretas e gere no FiveM": as palavras completam so o que o JSON nao diz. Em portugues a cor vem
  * depois do nome ("rodas pretas"); em ingles, antes ("black wheels"): a lingua do pedido decide a quem cada cor pertence. */
+#include "body/human_words.c"
+#include "body/hold_words.c"
 enum { WK_NONE, WK_BODY, WK_NOBODY, WK_THING, WK_DECAL, WK_FINISH, WK_NEG, WK_FIVEM, WK_IN, WK_WITH, WK_DARK, WK_LIGHT, WK_DOORS, WK_NUM, WK_NAME, WK_TINT, WK_FILL };
 enum { WT_PAINT, WT_DECAL, WT_WHEEL, WT_CALIPER, WT_SEAT, WT_TRIM, WT_GLASS, WT_OTHER, WT_N };
 typedef struct { const char *words; int kind, val; } VqWord;      /* "|" separa; "*" = qualquer fim. en: ingles; o resto e portugues ou serve nas duas */
@@ -61,12 +63,12 @@ static void vq_read(const char *text, VqSaid *s) {
             if (post || c == 1000) last = vq_put(s, cur, spec); else if (np < 4) strcpy(pend[np++], spec); continue;
         }
         const VqWord *v = vq_word(t, &p); if (!strcmp(t, "no") && s->pt) v = NULL;      /* "no FiveM" em portugues nao e negacao */
-        if (!v) { if (after && strlen(t) > 3 && strcmp(t, "no")) { const size_t l = strlen(s->odd); if (l < 150) snprintf(s->odd + l, sizeof s->odd - l, "%s%.40s", l ? ", " : "", t); after = 0; } continue; }
+        if (!v) { if (strlen(t) > 3 && (after || !hw_says(t, HW_FILL "|crie|gere|quero|carro*|usar|dirigir|rapido|esportivo*|fast|drive"))) { const size_t l = strlen(s->odd); if (l < 150) snprintf(s->odd + l, sizeof s->odd - l, "%s%.40s", l ? ", " : "", t); after = 0; } continue; }
         if (v->kind != WK_FILL && v->kind != WK_WITH && v->kind != WK_FINISH) after = 0;
         switch (v->kind) {
         case WK_BODY: if (!neg && v->val / 10 > s->prio) { s->prio = v->val / 10; s->body = v->val % 10; } neg = 0; FLUSH(WT_PAINT) cur = WT_PAINT; break;
         case WK_NOBODY: if (!neg && !s->nobody[0]) snprintf(s->nobody, sizeof s->nobody, "%s", t); neg = 0; FLUSH(WT_PAINT) cur = WT_PAINT; break;
-        case WK_THING: if (!strcmp(t, "cores") && num == 2) { s->decal = VD_TWOTONE; num = 0; } if (neg) { np = 0; cur = WT_OTHER; neg = 0; break; } FLUSH(v->val) cur = v->val; if (cur == WT_OTHER) snprintf(s->other, sizeof s->other, "%.19s", t); if (cur == WT_GLASS && shade > 0) s->tint = 1; shade = 0; post = s->pt; break;
+        case WK_THING: if (!strcmp(t, "cores") && num == 2) { s->decal = VD_TWOTONE; num = 0; } if (neg) { np = 0; cur = WT_OTHER; neg = 0; break; } FLUSH(v->val) cur = v->val; if (cur == WT_OTHER) { snprintf(s->other, sizeof s->other, "%.19s", t); if (vq_in("aerofolio|spoiler|neon", t)) { const size_t l = strlen(s->odd); if (l < 150) snprintf(s->odd + l, sizeof s->odd - l, "%s%.40s", l ? ", " : "", t); } } if (cur == WT_GLASS && shade > 0) s->tint = 1; shade = 0; post = s->pt; break;
         case WK_DECAL: if (v->val == VD_TWOTONE && num != 2 && strcmp(t, "bicolor")) break; num = 0; if (neg) { if (s->decal < 0) s->decal = VD_NONE; np = 0; neg = 0; break; } if (v->val == VD_TWOTONE) { s->decal = s->decal > 0 ? s->decal : VD_TWOTONE; break; } s->decal = v->val; FLUSH(WT_DECAL) cur = WT_DECAL; post = s->pt; break;
         case WK_FINISH: if (s->pt) { if (cur == WT_PAINT) s->finish = v->val; } else fin = v->val; break;
         case WK_NEG: neg = 1; break; case WK_IN: FLUSH(cur) post = 1; break; case WK_WITH: FLUSH(cur) post = s->pt; after = 1; break;

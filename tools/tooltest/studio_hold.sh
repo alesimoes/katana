@@ -8,7 +8,7 @@ gcc -O1 -w -I"$R/src" "$R/tools/holdtest/main.c" -o "$T/words" && "$T/words" || 
 cd "$T" || exit 1
 o=$("$K" studio part gem a.glb '{"size":[0.1,0.1,0.1]}' 2>&1); no "a request with known fields" "$o" "NOT DONE"
 o=$("$K" studio part house h.glb '{"size":[8,6,10],"dragon":"yes"}' 2>&1); ok "house: a field nobody reads" "$o" "has no field dragon"
-o=$("$K" studio part sound_fx s.wav '{"fx":"coin","echo_of_dogs":3}' 2>&1); ok "sound: a field nobody reads" "$o" "has no field echo_of_dogs"
+o=$("$K" studio part sound_fx s.wav '{"echo_of_dogs":3}' 2>&1); ok "sound: a field nobody reads" "$o" "has no field echo_of_dogs"
 o=$("$K" studio part material m.glb '{"material":"leather","glitter":1}' 2>&1); ok "material: a field nobody reads" "$o" "has no field glitter"
 o=$("$K" studio part shatter p.glb '{"shape":"box","pieces":5,"explosion":"big"}' 2>&1); ok "physics: a field nobody reads" "$o" "has no field explosion"
 o=$("$K" studio vehicle "carro preto com teto solar e aerofolio" --plan 2>&1); ok "vehicle: words nobody knows" "$o" "not understood"
