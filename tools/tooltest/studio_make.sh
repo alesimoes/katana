@@ -22,6 +22,10 @@ has "exporter off costs nothing" "$(KATANA_MODULES=-studio_fivem,-studio_tech t 
 
 has "two colors" "$(p "tenis de corrida branco e azul")" "object: white and blue running shoe"; has "two colors in the detail" "$(p "caneca com listras vermelhas e pretas")" "red and black"
 
+# coisas de usar: por codigo, com as partes que se mexem e os encaixes
+for q in "uma moto vermelha" "bicicleta" "skate" "bola de futebol" "bola de volei" "bola de basquete" "saco de pancada" "corda de pular" "banco de supino" "barra fixa" "esteira" "rede de volei" "trave de futebol"; do has "by code: $q" "$(p "$q")" "made: by code"; done
+has "a motorcycle for the game drives" "$(p "uma moto" --fivem)" "from a drawn picture"; has "a motorcycle with a detail" "$(p "moto com sidecar")" "from a drawn picture"; has "a park bench is another bench" "$(p "banco de praca")" "object: park bench"
+
 # o que nao da para fazer e dito, sem acusar o que da
 has "motion" "$(p "caixote de madeira que abre")" "NOT DONE (tell the user): parts that move"; has "motion keeps the code" "$(p "caixote de madeira que abre")" "made: by code"; has "light" "$(p "espada que brilha")" "light of its own"
 has "two" "$(p "dois tacos de beisebol")" "more than one object"; has "shoots" "$(p "um arco que atira")" "behaviour"; has "text" "$(p "caneca com meu nome escrito")" "readable text"

@@ -50,6 +50,8 @@ var clock := 0.0
 var brain := 0.0            # inimigo: tempo ate decidir de novo
 var plan := ""
 var last_hit := 0.0
+var gear := {}              # coisa usada nos movimentos (moto, bola, corda): modelo e animacoes
+var folk := ""              # o id desta pessoa: os arquivos dela
 var firm := 0.0             # ate quando um golpe nao o faz parar
 var tried := -9.0          # quando atacou por ultimo
 var spent: Array[String] = []      # armas arremessadas
@@ -94,6 +96,7 @@ static func keys() -> void:
 
 func setup(owner_body: CharacterBody3D, id: String, model: Node3D) -> bool:
 	body = owner_body
+	folk = id
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/motion/%s.json" % id))
 	if not d is Dictionary or not d.has("motion") or not d.has("life"):
 		push_error("data/motion/%s.json is damaged: build the project again" % id)
@@ -143,8 +146,43 @@ func _dress(model: Node3D) -> void:
 	touch.setup(facts.bones, skeleton)
 	for n in arms:
 		_forge(arms[n])
+	for n in facts.get("gear", []):
+		_fetch(n, model)
 	_wear()
 	Sway.attach(model, body)      # por ultimo: capa, saia e cabelo seguem o corpo ja ajustado
+
+
+# moto, bola, corda...: a coisa tem as mesmas animacoes da pessoa; as duas tocam juntas, no mesmo lugar
+func _fetch(n: String, model: Node3D) -> void:
+	var path := "res://assets/gear/%s/%s.glb" % [folk, n]
+	if not ResourceLoader.exists(path):
+		return
+	var g: Node3D = load(path).instantiate()
+	model.add_child(g)
+	g.visible = false
+	for p in g.find_children("*", "AnimationPlayer", true, false):
+		p.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		var list := {}
+		for full in p.get_animation_list():
+			list[full.get_slice("/", full.get_slice_count("/") - 1)] = full
+		gear[n] = {"node": g, "player": p, "names": list}
+
+
+func _process(_delta: float) -> void:
+	if not gear.is_empty():
+		_haul()
+
+
+func _haul() -> void:
+	var on := player.current_animation if player else ""
+	var short := on.get_slice("/", on.get_slice_count("/") - 1)
+	for n in gear:
+		var g: Dictionary = gear[n]
+		g.node.visible = short != "" and clips.get(short, {}).get("gear", "") == n and g.names.has(short)
+		if g.node.visible:
+			if g.player.current_animation != g.names[short]:
+				g.player.play(g.names[short])
+			g.player.seek(player.current_animation_position, true)
 
 
 static func _place(a: Array) -> Transform3D:

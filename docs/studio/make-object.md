@@ -15,7 +15,7 @@ katana studio make-object "taco azul" --plan        # what was understood, nothi
 
 | Step | Behind it | When |
 |---|---|---|
-| shape by code | `src/studio/object/shape.c` | baseball bat, wooden crate, barrel, steel drum, and weapons (sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt), when every word of the request is something the code can do (color, metal or wood, old, grip tape) |
+| shape by code | `src/studio/object/shape.c` | baseball bat, wooden crate, barrel, steel drum, and weapons (sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt), and things to use (`gear.c`: motorcycle, bicycle, skateboard, football, volleyball, basketball, punching bag, weight bench, pull up bar, treadmill, skipping rope, volleyball net, goal), when every word of the request is something the code can do (color, metal or wood, old, grip tape) |
 | picture | `katana render generate --engine flux`, plain background, cut out here | everything else, or any request with a detail the code does not know ("com pregos") |
 | 3D | `katana trellis generate --mode 512` ([trellis.md](../trellis.md)) | after a picture or a photo |
 | finish | `katana studio finish` ([finish.md](finish.md)) | always: real size, clean mesh, baked textures, copies, collision, picture. After a picture, its colors and drawing go back on the object (`--photo`) |
@@ -30,7 +30,9 @@ katana studio make-object "taco azul" --plan        # what was understood, nothi
 ## Words
 
 `src/studio/object/words.c` holds about 170 objects with their class and real size, colors, materials and sizes in the text ("80 cm", "5 metros de altura"). The real size of an object that is not there is asked for (`size`), never guessed. Words it does not know go to the image model as they are; `look` (English) replaces the whole description.
-A car or a pickup is forwarded to `StudioVehicle`. A bus, a truck or a motorcycle goes through the picture; if its wheels can be separated it is tried as a vehicle, otherwise it is an object and the answer says so. A person is `StudioCharacter`, a building `StudioWorld`.
+A car or a pickup is forwarded to `StudioVehicle`. A bus or a truck, and a motorcycle or bicycle for FiveM or with a detail of its own, goes through the picture; if its wheels can be separated it is tried as a vehicle, otherwise it is an object and the answer says so. A person is `StudioCharacter`, a building `StudioWorld`.
+
+A thing to use also gets `<name>_rig.glb`: one bone per moving part and, in `extras.gear.sockets`, where hands, feet and seat go. The rope, the net and the goal are thin threads and skip the finish. The movements of a person that use these things bring them animated ([motion.md](motion.md), Things).
 
 ## What cannot be done is said
 

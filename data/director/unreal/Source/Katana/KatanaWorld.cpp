@@ -101,6 +101,8 @@ struct FKatanaPerson
 	std::string Clip;
 	int Serial = -1;
 	std::map<std::string, std::pair<UStaticMeshComponent*, UStaticMeshComponent*>> Arms;      // arma e a flecha dela
+	std::map<std::string, UKatanaBody*> Gear;      // moto, bola, corda...: tem as mesmas animacoes da pessoa
+	std::string Moving;
 };
 
 struct FKatanaPlay : kg::Screen
@@ -145,6 +147,7 @@ struct FKatanaPlay : kg::Screen
 void FKatanaPlay::Forget(FKatanaPerson& P)
 {
 	for (auto& A : P.Arms) { Drop(A.second.first); Drop(A.second.second); }
+	for (auto& G : P.Gear) Drop(G.second);
 	Drop(P.Body);
 	Drop(P.Plain);
 }
@@ -186,6 +189,14 @@ void FKatanaPlay::Dress(const kg::Mover& M, FKatanaPerson& P)
 		auto& C = P.Arms[W.first];
 		if (UStaticMesh* B = Mesh("weapons/" + W.first)) C.first = World->NewStatic(B);
 		if (UStaticMesh* B = W.second.ammo.empty() ? nullptr : Mesh("weapons/" + W.second.ammo)) C.second = World->NewStatic(B);
+	}
+	for (const std::string& N : M.life->data->gear)
+	{
+		USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(Assets["gear/" + M.look + "/" + N]["skeletal"].s)));
+		if (!S) continue;
+		UKatanaBody* G = P.Gear[N] = World->NewSkeletal(S);
+		G->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+		G->SetVisibility(false);
 	}
 }
 
@@ -237,6 +248,17 @@ void FKatanaPlay::Show(const kg::Mover& M, FKatanaPerson& P)
 	if (Q.at >= 0) { P.Body->SetPlayRate(0.f); P.Body->SetPosition(static_cast<float>(Q.at), false); }      // golpe: o instante e o das regras, para a mao estar onde o dano esta
 	else P.Body->SetPlayRate(static_cast<float>(Q.speed));
 	if (M.life) Arm(*M.life, P);
+	for (auto& G : P.Gear)      // a coisa toca o mesmo movimento, no mesmo instante e no mesmo lugar
+	{
+		const kg::Clip* C = M.life->clip(P.Clip);
+		const bool bOn = !bRiding && C && C->gear == G.first;
+		G.second->SetVisibility(bOn);
+		if (!bOn) continue;
+		if (P.Moving != P.Clip) if (UAnimSequence* S = Cast<UAnimSequence>(World->Load(Text(Assets["gear/" + M.look + "/" + G.first]["clips"][P.Clip].s)))) { G.second->PlayAnimation(S, C->loop); G.second->SetPlayRate(0.f); }
+		G.second->SetPosition(P.Body->GetPosition(), false);
+		G.second->SetWorldLocationAndRotation(Where(M.pos), Facing(M.yaw + kg::KPi));
+	}
+	P.Moving = P.Clip;
 	const kg::Json& Air = Sway["wind"][Weather];
 	const bool bNear = Swaying < Sway["people"].num() && FVector::Dist(World->Camera->GetComponentLocation(), Where(M.pos)) < Sway["far"].num() * 100.0;
 	if (bNear && !bRiding) Swaying++;
