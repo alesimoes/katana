@@ -3,8 +3,14 @@
 #define BODY_KINDS "human|man|woman|child|dog|cat|horse|bird"
 static int body_no(StGot *g, const char *next, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf(g->error, sizeof g->error, fmt, ap); va_end(ap); snprintf(g->next, sizeof g->next, "%s", next); return 0; }
 /* o pedido em palavras simples vira os campos de human_words.c */
+static char g_body_undone[1600];      /* linhas "NOT DONE" do ultimo pedido: o que ele diz e nada aqui faz */
+/* tira do texto o que o guarda-roupa sabe ler; o que sobra das tabelas da pessoa e da roupa nao foi entendido */
+static void body_undone(const char *text) {
+    char t[3000], w[700]; hw_plain(text, t, sizeof t); for (char *c = t; *c; c++) *c = (char)tolower((unsigned char)*c); if (strstr(t, " : ")) return;
+    WrBook *b = wr_book(); for (int i = 0; i < b->n; i++) { wr_field(b->l[i], 1, w, sizeof w); hw_blank(t, w); } for (int i = 0; WR_ADJ[i]; i++) { snprintf(w, sizeof w, "%.*s", (int)(strstr(WR_ADJ[i], " : ") - WR_ADJ[i]), WR_ADJ[i]); hw_blank(t, w); } for (size_t i = 0; i < sizeof WR_COL / sizeof *WR_COL; i++) hw_blank(t, WR_COL[i].w); hw_undone(t, g_body_undone, sizeof g_body_undone);
+}
 static int body_person(const StAsk *a, const char *out, long tris, StGot *g) {
-    static const char *const OWN[] = {"kind", "id", "name", "out", "seed", "texture", "guides", "max_tris", "description", "model", "clothes", NULL}; HwAsk *q = xalloc(1, sizeof *q); char err[400];
+    static const char *const OWN[] = {"kind", "id", "name", "out", "seed", "texture", "guides", "max_tris", "description", "model", "clothes", "held", NULL}; HwAsk *q = xalloc(1, sizeof *q); char err[400];
     if (!hb_need(err, sizeof err)) { free(q); return body_no(g, "connect to the internet and ask again: the files are downloaded once and kept in ~/.katana/human (docs/body/models.md)", "%s", err); }
     bd_begin(a); if (setjmp(g_bd.jb)) { free(q); return bd_end(g, 0); }
     BdJ *o = (BdJ *)bd_spec(a->spec); uint32_t seed = 2166136261u; char t[700], who[sizeof g->note];
@@ -19,7 +25,11 @@ static int body_person(const StAsk *a, const char *out, long tris, StGot *g) {
     /* roupas: o campo clothes, ou o que a descricao cita e o pacote nao tem; os trajes de epoca sao conjuntos do guarda-roupa */
     WrList *L = BD_NEW(WrList, 1); const int woman = hw_is(q, "sex", "female"); const BdJ *cl = bj_get(o, "clothes"); if (cl) wr_take_json(L, cl, woman); else if (*desc) { wr_read(L, desc, woman); wr_unpack(L); }
     if (!L->n && !cl) { if (hw_is(q, "outfit", "armor")) wr_take(L, "plate armor", woman); else if (hw_is(q, "outfit", "historical")) wr_take(L, "peasant", woman); } if (L->n) wr_finish(L);
+    g_body_undone[0] = 0; { BdBuf u = {0}; bb_str(&u, desc); if (cl && cl->t == BJ_STR) { bb_str(&u, ", "); bb_str(&u, cl->s); } else for (int i = 0; cl && i < cl->nv; i++) if (cl->v[i]->t == BJ_STR && !strstr(cl->v[i]->s, " : ") && !strstr(cl->v[i]->s, ".glb")) { bb_str(&u, ", "); bb_str(&u, cl->v[i]->s); } bb_put(&u, "", 1); body_undone(u.p); }
     char *saved; { BdJ *w = bj_new(BJ_OBJ), *sp = bj_new(BJ_OBJ), *pc = bj_new(BJ_ARR); for (int i = 0; i < o->nv; i++) { const char *k = o->v[i]->key; if (!strcmp(k, "clothes") || !strcmp(k, "out") || !strcmp(k, "id")) continue; BdBuf j = {0}; bj_write(&j, o->v[i]); bj_set(sp, k, bj_parse(j.p, j.n, "spec")); bd_free(j.p); } bj_set(sp, "seed", bj_num(seed)); if (!bj_get(sp, "kind")) bj_set(sp, "kind", bj_str(a->kind)); if (!bj_get(sp, "height") && a->size[1] > 0) bj_set(sp, "height", bj_num(a->size[1])); for (int i = 0; i < L->n; i++) { BdBuf t2 = {0}; wr_text(L->v + i, &t2); bb_put(&t2, "", 1); bj_push(pc, bj_str(t2.p)); } bj_set(w, "spec", sp); bj_set(w, "pieces", pc); BdBuf j = {0}; bj_write(&j, w); bb_put(&j, "", 1); saved = j.p; }
+    { const BdJ *hd = bj_get(o, "held"); for (int i = 0; hd && i < hd->nv; i++) if (hd->v[i]->t == BJ_STR) {      /* depois da receita: na mao nao e roupa. A mesma peca, ou outra do mesmo lugar, sai do corpo */
+        WrList *H = BD_NEW(WrList, 1); wr_take(H, hd->v[i]->s, woman); int k = -1; for (int z = 0; z < H->n; z++) if (H->v[z].cover & WR_H) k = z; if (k < 0) continue; for (int z = 0; z < L->n; z++) if (!strcmp(L->v[z].name, H->v[k].name) || (L->v[z].cover & (WR_H | WR_OVER)) == WR_H) { memmove(L->v + z, L->v + z + 1, sizeof(WrPiece) * (size_t)(L->n - z - 1)); L->n--; z--; }
+        L->v = bd_realloc(L->v, sizeof(WrPiece) * (size_t)(L->n + 1)); L->v[L->n] = H->v[k]; L->v[L->n++].held = i + 1; } }
     BdGlb *b = hp_person(q, seed, tris, (int)bj_d(o, "texture", 2048), bj_d(o, "guides", 0) != 0, L, saved, who, sizeof who); bd_write(b, out);
     snprintf(g->note, sizeof g->note, "%s%s%.300s%s%.200s", who, q->note[0] ? "; note: " : "", q->note, L->note[0] ? "; note: " : "", L->note); free(q); return bd_end(g, 1);
 }
@@ -43,5 +53,5 @@ static int body_make_main(int argc, char **argv) {
     bd_begin(&a); if (setjmp(g_bd.jb)) { bd_end(&g, 0); fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 2; } snprintf(kind, sizeof kind, "%s", bj_s(bd_spec(a.spec), "kind", "human")); bd_end(&g, 1); a.kind = kind;
     char set[80]; snprintf(set, sizeof set, "|%s|", kind); const int cloth = !strcmp(kind, "dressed") || !strcmp(kind, "cloth");
     if (!cloth && !strstr("|" BODY_KINDS "|", set)) { fprintf(stderr, "error: \"kind\": \"%s\" is not known\nnext: use one of " BODY_KINDS "|dressed|cloth\n", kind); return 2; }
-    if (!(cloth ? bd_make : body_make)(&a, &g)) { fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 1; } printf("saved %s\n%s\n", a.out, g.note); return 0;
+    if (!(cloth ? bd_make : body_make)(&a, &g)) { fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 1; } printf("saved %s\n%s\n%s", a.out, g.note, g_body_undone); return 0;
 }

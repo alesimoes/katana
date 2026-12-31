@@ -112,13 +112,16 @@ static int hw_number(HwAsk *q, const char *t, const char *bare, int said) {
     }
     return hit;
 }
+/* oficio e titulo dizem o sexo so quando nada mais diz: "cavaleiro" saia mulher metade das vezes */
+#define HW_HE "cavaleiro*|guerreiro*|soldado*|pescador|pescadores|professor|professores|rei|reis|principe|padre|monge|bruxo*|mago*|feiticeiro*|medico*|enfermeiro*|cozinheiro*|ferreiro*|fazendeiro*|bombeiro*|mecanico*|marinheiro*|velho|velhos|pai|filho|lutador|lutadores|jogador|jogadores|vendedor|king|prince|priest|monk|wizard|father|grandfather|son|policeman|fireman|fisherman|businessman"
+#define HW_SHE "cavaleira*|guerreira*|soldada|pescadora*|professora*|rainha*|princesa*|freira*|bruxa*|maga|feiticeira*|medica|medicas|enfermeira*|cozinheira*|ferreira|fazendeira*|bombeira|marinheira|velha|velhas|mae|filha|lutadora*|jogadora*|vendedora*|noiva|queen|princess|nun|witch|mother|grandmother|daughter|policewoman|bride"
 /* o que a frase diz de cada campo ainda vazio. Vale o termo mais comprido: "castanho claro" antes de "castanho" */
 static void hw_text(HwAsk *q, const char *text, int said) {
     char full[4000], skinless[4000], *t = full; hw_plain(text, full, sizeof full); hw_number(q, t, NULL, said); memcpy(skinless, full, sizeof full);
     for (char *p = skinless; *p; p++) if (hw_starts(skinless, p, "cabelo*|cabeleira|olho*|barba|bigode|sobrancelha*|hair|eye*|beard")) { while (isalpha((unsigned char)*p)) p++; for (int i = 0; i < 3 && *p == ' '; i++) { char *w = p + 1; while (isalpha((unsigned char)*++p)) {} if (hw_starts(w, w, "negr*|afro")) memset(w, '.', (size_t)(p - w)); } if (!*p) break; }      /* "cabelo negro" nao diz a cor da pessoa */
     for (int k = 0; k < HW_NK; k++) {
         t = strcmp(HW_KEYS[k], "ancestry") ? full : skinless;
-        if (q->v[k].val[0]) continue; size_t best = 0; const char *val = NULL; const int an = !strcmp(HW_KEYS[k], "ancestry"); char two[64] = "";
+        if (q->v[k].val[0]) continue; size_t best = 0; const char *val = NULL; if (!k) { const size_t a = hw_says(t, HW_HE), b = hw_says(t, HW_SHE); best = 0; if (a != b) val = a > b ? "male" : "female"; } const int an = !strcmp(HW_KEYS[k], "ancestry"); char two[64] = "";
         for (int i = 0; i < HW_NT; i++) if (!strcmp(HW_T[i].key, HW_KEYS[k])) { const size_t n = hw_says(t, HW_T[i].text); if (n > best) { best = n; val = HW_T[i].val; } if (n && an && strlen(two) + strlen(HW_T[i].val) + 2 < sizeof two) { if (two[0]) strcat(two, ","); strcat(two, HW_T[i].val); } }
         if (val) hw_put(q, HW_KEYS[k], an && strchr(two, ',') && hw_says(t, "half|mixed|mix|mestic*|mistur*|filho de|filha de") ? two : val, said);
     }
@@ -180,7 +183,7 @@ static void hw_fill(HwAsk *q, uint32_t seed) {
     HW_DEF("hair_length", hw_is(q, "hair", "coily") || hw_is(q, "hair", "back") ? "medium" : hw_is(q, "hair", "straight") || hw_is(q, "hair", "wavy") || hw_is(q, "hair", "curly") || hw_is(q, "hair", "braids") ? man || age < 12 || r[3] < .45 ? "medium" : "long" : "short");
     HW_DEF("hair_color", age >= 70 ? r[4] < .5 ? "white" : "gray" : age >= 58 ? "gray" : bl || as || in ? "black" : so ? r[4] < .6 ? "black" : "dark_brown" : wh ? r[4] < .35 ? "brown" : r[4] < .55 ? "dark_brown" : r[4] < .72 ? "blonde" : r[4] < .85 ? "light_brown" : r[4] < .93 ? "auburn" : "red" : r[4] < .5 ? "dark_brown" : "black");
     HW_DEF("beard", !man || age < 20 || as || in ? "none" : r[5] < .5 ? "none" : r[5] < .75 ? "stubble" : r[5] < .92 ? "short" : "full"); HW_DEF("outfit", hw_is(q, "top", "suit") ? "elegant" : hw_is(q, "top", "overalls") ? "work" : hw_is(q, "top", "sport_top") || hw_is(q, "bottom", "leggings") ? "sport" : r[6] < .25 ? "urban" : "casual");
-    HW_DEF("build", age >= 65 && r[7] >= .54 && r[7] < .77 ? "average" : r[7] < .06 ? "very_slim" : r[7] < .24 ? "slim" : r[7] < .54 ? "average" : r[7] < .68 ? "athletic" : r[7] < .77 ? "strong" : r[7] < .91 ? "chubby" : "heavy"); HW_DEF("height", "average"); HW_DEF("expression", "relaxed"); HW_DEF("eyes", "");
+    HW_DEF("build", age >= 65 && r[7] >= .54 && r[7] < .77 ? "average" : r[7] < .015 ? "very_slim" : r[7] < .10 ? "slim" : r[7] < .54 ? "average" : r[7] < .68 ? "athletic" : r[7] < .77 ? "strong" : r[7] < .91 ? "chubby" : "heavy"); HW_DEF("height", "average"); HW_DEF("expression", "relaxed"); HW_DEF("eyes", "");
     if (hw_is(q, "beard", "none") == 0 && (!man || age < 16)) { if (q->v[hw_id("beard")].said) hw_say(q, "a beard is only made on adult men"); hw_put(q, "beard", "none", 0); }
     if (age < 18 && hw_is(q, "outfit", "none")) { hw_say(q, "a person under 18 is always dressed: used casual clothes"); hw_put(q, "outfit", "casual", 0); }
 #undef HW_DEF

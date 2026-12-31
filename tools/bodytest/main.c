@@ -36,6 +36,16 @@ static void bt_proportions(void) {
         bd_end(&g, 1);
     }
 }
+/* ----- grossura dos membros: a volta medida na pele, em cm, contra o alvo e contra as pessoas de verdade ----- */
+static void bt_girths(void) {
+    static const struct { const char *who; double lo, hi; } P[] = {      /* faixa do braco relaxado: percentis 5 e 95 da idade e do sexo, NCHS 3(46), 2015-2018 */
+        {"homem de 35 anos corpo medio", 29.2, 45.2}, {"homem de 35 anos muito magro", 26.5, 45.2}, {"homem de 35 anos magro", 28, 45.2}, {"homem de 35 anos corpo atletico", 29.2, 45.2}, {"homem de 35 anos forte", 29.2, 45.2}, {"homem de 45 anos gordo", 29.2, 45.2}, {"homem de 75 anos", 26.7, 39.6}, {"mulher de 35 anos corpo medio", 25.1, 43.1}, {"mulher de 35 anos muito magra", 23.7, 43.1}, {"mulher de 28 anos atletica", 23.7, 42}, {"mulher de 45 anos gorda", 25.7, 43.5}, {"mulher de 75 anos", 24.9, 41.3}, {"menino de 6 anos", 15.9, 23.5}, {"menina de 10 anos", 17.9, 31}, {"menino de 15 anos", 22.2, 38}};
+    printf("\nlimbs: around the skin, cm (wanted)\n%-34s %-13s %-13s %-13s %-13s %-13s %-13s %-13s\n", "", "upper arm", "elbow", "forearm", "wrist", "palm", "thigh", "calf");
+    for (size_t i = 0; i < sizeof P / sizeof *P; i++) {
+        StAsk a; memset(&a, 0, sizeof a); a.id = "test"; a.spec = "{}"; StGot g; memset(&g, 0, sizeof g); bd_begin(&a); if (setjmp(g_bd.jb)) { bd_end(&g, 0); bt_ok(0, P[i].who, g.error); continue; }
+        HuMan *h = bt_man(P[i].who, (uint32_t)i + 3); double w[HU_G_N], c[HU_G_N]; hu_girths(h, w); HuBone *B = BD_NEW(HuBone, HU_NB); const int nb = hu_rig(h, B); int *J; double *W; hu_weights(h, B, nb, &J, &W); hu_tape(h, B, nb, J, W, 0, 'L', c); hu_tape(h, B, nb, J, W, 1, 'L', c); printf("%-34s", P[i].who); const double k = 100 * h->tall / hu_high(h->p); char t[200];
+        for (int e = 0; e < HU_G_N; e++) { printf(" %4.1f (%4.1f) ", c[e] * k, w[e] * 100); const int leg = e >= HU_G_THIGH; snprintf(t, sizeof t, "limb %d is %.1f cm around, wanted %.1f", e, c[e] * k, w[e] * 100); bt_ok(c[e] * k > w[e] * 97 && (leg || c[e] * k < w[e] * 103), P[i].who, t); } printf("\n"); snprintf(t, sizeof t, "upper arm %.1f cm, people have %.1f to %.1f", c[0] * k, P[i].lo, P[i].hi); bt_ok(c[0] * k >= P[i].lo && c[0] * k <= P[i].hi, P[i].who, t); bd_end(&g, 1); }
+}
 /* ----- nenhum personagem igual ao outro ----- */
 enum { BV_N = 13 };
 static const struct { const char *name; double sd, lo, hi; } BV[BV_N] = {{"height", .065, 1.45, 2.06}, {"weight", .12, 0, 1}, {"muscle", .12, 0, 1}, {"upper arm", .006, .1435, .1775}, {"forearm", .007, .133, .171}, {"hand", .005, .0925, .1195}, {"thigh", .011, .212, .269}, {"shin", .009, .223, .271}, {"shoulders", .012, .165, .270}, {"hips", .007, .085, .160}, {"neck", .004, .035, .095}, {"head width", .004, .085, .140}, {"waist depth", .012, .08, .28}};      /* desvio entre pessoas e faixa aceita; comprimentos em parte da altura */
@@ -65,5 +75,5 @@ static void bt_origin(void) {      /* sem ninguem dizer, a origem varia; idoso e
 }
 int main(int argc, char **argv) {
     if (argc > 1) return body_main(argc - 1, argv + 1); char err[400]; setenv("KATANA_OFFLINE", "1", 0); if (!hb_need(err, sizeof err)) { printf("not tested: %s\n", err); return 3; }
-    bt_proportions(); { static double v[10][BV_N]; bt_people("ten people nobody described", "adulto", 0, v); bt_people("ten people of one crowd: mulher de 30 anos, corpo medio, cabelo castanho longo", "mulher de 30 anos, corpo medio, cabelo castanho longo", 1, v); bt_people("ten people with the same words: homem de 28 anos", "homem de 28 anos", 0, v); } bt_words(); bt_origin(); printf("body: %d checks, %d failures\n", g_n, g_bad); return g_bad != 0;
+    bt_proportions(); bt_girths(); { static double v[10][BV_N]; bt_people("ten people nobody described", "adulto", 0, v); bt_people("ten people of one crowd: mulher de 30 anos, corpo medio, cabelo castanho longo", "mulher de 30 anos, corpo medio, cabelo castanho longo", 1, v); bt_people("ten people with the same words: homem de 28 anos", "homem de 28 anos", 0, v); } bt_words(); bt_origin(); printf("body: %d checks, %d failures\n", g_n, g_bad); return g_bad != 0;
 }

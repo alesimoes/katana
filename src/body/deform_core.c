@@ -160,6 +160,7 @@ static void bb_fmt(BdBuf *b, const char *fmt, ...) { char t[1200]; va_list ap; v
 
 /* ----- JSON em arvore ----- */
 enum { BJ_NULL, BJ_BOOL, BJ_NUM, BJ_STR, BJ_ARR, BJ_OBJ };
+#include "studio/asked.c"
 typedef struct BdJ { int t, nv, cap; double n; char *s, *key; struct BdJ **v; } BdJ;
 static BdJ *bj_new(int t) { BdJ *j = BD_NEW(BdJ, 1); j->t = t; return j; }
 static char *bd_strdup(const char *s) { const size_t n = strlen(s); char *r = bd_alloc(n + 1); memcpy(r, s, n); return r; }
@@ -167,7 +168,7 @@ static BdJ *bj_num(double x) { BdJ *j = bj_new(BJ_NUM); j->n = x; return j; }
 static BdJ *bj_str(const char *s) { BdJ *j = bj_new(BJ_STR); j->s = bd_strdup(s); return j; }
 static BdJ *bj_bool(int v) { BdJ *j = bj_new(BJ_BOOL); j->n = v; return j; }
 static BdJ *bj_push(BdJ *a, BdJ *v) { if (a->nv >= a->cap) { a->cap = a->cap ? a->cap * 2 : 4; a->v = bd_realloc(a->v, sizeof(BdJ *) * (size_t)a->cap); } a->v[a->nv++] = v; return v; }
-static BdJ *bj_get(const BdJ *o, const char *k) { if (o && o->t == BJ_OBJ) for (int i = 0; i < o->nv; i++) if (!strcmp(o->v[i]->key, k)) return o->v[i]; return NULL; }
+static BdJ *bj_get(const BdJ *o, const char *k) { if (o && o->t == BJ_OBJ) for (int i = 0; i < o->nv; i++) if (!strcmp(o->v[i]->key, k)) { asked_got(k); return o->v[i]; } return NULL; }
 static BdJ *bj_at(const BdJ *a, int i) { return a && a->t == BJ_ARR && i >= 0 && i < a->nv ? a->v[i] : NULL; }
 static void bj_del(BdJ *o, const char *k) { for (int i = 0; i < o->nv; i++) if (!strcmp(o->v[i]->key, k)) { memmove(o->v + i, o->v + i + 1, sizeof(BdJ *) * (size_t)(o->nv - i - 1)); o->nv--; return; } }
 static BdJ *bj_set(BdJ *o, const char *k, BdJ *v) { bj_del(o, k); v->key = bd_strdup(k); return bj_push(o, v); }

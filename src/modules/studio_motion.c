@@ -14,6 +14,7 @@
 #include "studio/motion/ground.c"
 #include "studio/motion/keys.c"
 #include "studio/motion/frames.c"
+#include "studio/motion/twist.c"
 #include "studio/motion/arms.c"
 #include "studio/motion/sheet.c"
 #include "studio/motion/swing.c"

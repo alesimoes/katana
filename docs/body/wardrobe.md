@@ -77,3 +77,5 @@ in `extras.wear`: that is why a piece can be cut again for another body, and a p
 - **Emblems** by word are simple shapes. A lion, an eagle or a brand is not drawn: give a picture in `art=`.
 - **What the program does not know** by name needs a line of your own or, for a rigid object, a `.glb` from `StudioMake`. A made `.glb` is scaled to the place by its box and must face forward; soft clothes from a photo are not fitted this way.
 - Judged by eye, by the assistant, on sheets of about fifteen outfits, most of them on one man.
+
+A piece for the head can be carried instead of worn: the key `held` of `katana body make` makes it in the size of the person, and [hold.md](../studio/hold.md) puts it under the arm or in the hand.

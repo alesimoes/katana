@@ -255,7 +255,8 @@ static SndJ *sndj_val(const char **p, int depth) {
     char *e; j->t = 'n'; j->num = strtod(*p, &e); if (e == *p || !(fabs(j->num) < 1e15)) sndj_bad();
     *p = e; return j;
 }
-static const SndJ *sndj_get(const SndJ *j, const char *k) { if (j && j->t == 'o') for (const SndJ *i = j->kid; i; i = i->next) if (!strcmp(i->key, k)) return i->t == 'z' ? NULL : i; return NULL; }
+#include "studio/asked.c"
+static const SndJ *sndj_get(const SndJ *j, const char *k) { if (j && j->t == 'o') for (const SndJ *i = j->kid; i; i = i->next) if (!strcmp(i->key, k)) { asked_got(k); return i->t == 'z' ? NULL : i; } return NULL; }
 /* numero com faixa: fora dela e erro com a faixa escrita, nunca um corte calado */
 static double sndj_num(const SndJ *j, const char *k, double d, double lo, double hi) {
     const SndJ *v = sndj_get(j, k); char nx[120]; if (!v) return d;
