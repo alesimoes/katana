@@ -26,6 +26,10 @@ export class Sound {
 	told(what) { const n = TOLD[what]; if (n) this.one(n, n === "line" ? -20 : -8); }
 	struck(who) { this.one(Math.random() < 0.5 ? "hit_1" : "hit_2", 0, who.pos); }
 	did(who, what) { const n = { attack: ["swing", -7], shoot: ["swing", -7], guard: ["clang", -3], equip: ["draw", -5] }[what]; if (n) this.one(n[0], n[1], who.pos); }
+	hooves(h) {      // um passo por casco: o ritmo de cada andamento
+		const beats = { walk: [0, 0.25, 0.5, 0.75], trot: [0, 0.5], canter: [0, 0.22, 0.44], gallop: [0, 0.16, 0.36, 0.52], back: [0, 0.5] }[h.clip]; if (!beats) return; const u = h.t / (h.times[h.clip] || 1), was = this.beat ?? u; this.beat = u;
+		for (const b of beats) if (was <= u ? was < b && b <= u : b > was || b <= u) this.one("step_" + (1 + Math.floor(Math.random() * 3)), h.clip === "walk" ? -10 : -5, h.pos);
+	}
 	frame(g, dt) {
 		this.cam = g.player.cam;
 		if (!this.calm) return;
@@ -34,6 +38,7 @@ export class Sound {
 		if (g.state !== "play") return;
 		for (const n of [g.player, ...g.npcs]) {
 			const was = this.was.get(n) || n.pos; this.was.set(n, [...n.pos]);
+			if (n.car && n.car.horse && n.car.phase !== "walk") { this.hooves(n.car); continue; }
 			if (!n.onFloor || n.car || dist(n.pos, g.player.pos) > 18) continue;
 			const gone = flat(n.pos, was), run = gone / Math.max(dt, 0.001) > 3; let far = (this.strides.get(n) || 0) + (gone < 1 ? gone : 0);
 			if (far > (run ? 1.25 : 0.72)) { far = 0; this.one("step_" + (1 + Math.floor(Math.random() * 3)), run ? -9 : -14, n.pos); }

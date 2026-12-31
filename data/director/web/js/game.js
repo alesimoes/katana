@@ -5,6 +5,7 @@ import { Dice } from "./math.js";
 import { Ground } from "./ground.js";
 import { Npc, Player } from "./people.js";
 import { Car } from "./car.js";
+import { Horse } from "./horse.js";
 import { Story, slug } from "./story.js";
 import { say, speak } from "./words.js";
 import extra from "./extra.js";
@@ -62,7 +63,7 @@ export class Game {
 				if (ch.role === "enemy") this.foes.push(n);
 			}
 		}
-		for (const c in this.carAt) if (this.carAt[c].place === id) this.cars.set(c, new Car(this, c, D.vehicles[c], this.carAt[c].at));
+		for (const c in this.carAt) if (this.carAt[c].place === id) this.cars.set(c, new (D.vehicles[c].horse ? Horse : Car)(this, c, D.vehicles[c], this.carAt[c].at));
 		ground.cars = [...this.cars.values()];
 		for (const i in D.items) if (D.items[i].place === id && !this.taken[i]) this.loot.push({ item: i, pos: D.items[i].pos, step: false });
 		const p = this.player;
@@ -177,11 +178,12 @@ export class Game {
 	near(p, r) { return flat(p, this.player.pos) < r && Math.abs(p[1] - this.player.pos[1]) < 2.2; }
 	findPrompt() {
 		const M = this.rules.mission, D = this.data, s = this.story.goal(), p = this.player;
+		if (p.car && p.car.horse) return p.car.ridden && Math.abs(p.car.speed) < 2 ? { do: "out", text: say("e_dismount") } : null;
 		if (p.car) return Math.abs(p.car.speed) < 4 ? { do: "out", text: say("e_out") } : null;
 		if (s && (s.do === "talk" || s.do === "deliver") && this.cast[s.who] && this.near(this.cast[s.who].pos, M.talk)) return { do: "talk", text: say("e_talk", D.characters[s.who].name) };
 		for (const l of this.loot) if (this.near(l.pos, M.take)) return { do: "take", loot: l, text: say("e_take", D.items[l.item].name) };
 		if (!this.story.mission) for (const m of this.story.open()) if (m.giver && this.cast[m.giver] && this.near(this.cast[m.giver].pos, M.talk)) return { do: "mission", id: m.id, text: say("e_mission", m.title) };
-		for (const c of this.cars.values()) if (this.near(c.pos, M.car)) return { do: "car", car: c, text: say("e_car", c.info.name) };
+		for (const c of this.cars.values()) if (this.near(c.pos, M.car)) return { do: "car", car: c, text: say(c.horse ? "e_mount" : "e_car", c.info.name) };
 		for (const d of this.doors) if (this.near(d.pos, M.door)) return { do: "door", door: d, text: say(d.leave ? "e_leave" : "e_enter", D.places[d.to].name) };
 		return null;
 	}
@@ -195,7 +197,7 @@ export class Game {
 		else if (p.do === "mission") this.missionBegin(p.id);
 		else if (p.do === "take") this.take(p.loot);
 		else if (p.do === "car") this.enterCar(p.car);
-		else if (p.do === "out") this.leaveCar();
+		else if (p.do === "out") this.getOut();
 		else if (p.do === "door") this.open(p.door.to, p.door.leave ? this.data.places[this.place].at : null);
 	}
 	take(l) {
@@ -206,9 +208,12 @@ export class Game {
 		this.spots = this.spots.filter(q => dist(q, l.pos) > 0.1);
 		if (--this.left <= 0) this.say(this.story.goal().say || [], () => this.stepDone());
 	}
-	enterCar(c) { const p = this.player; p.car = c; c.rider = p; p.solid = false; p.look(c.yaw); }
+	getOut() { const c = this.player.car; if (c && c.horse) c.dismount(); else this.leaveCar(); }      // do cavalo desce-se com calma
+	letDown() { const p = this.player, c = p.car, at = c.spot(); this.leaveCar(); if (!this.ground.blocked(at, p.radius, p.tall)) { const y = this.ground.floor(at[0], at[2], at[1] + 1, at[1] - 1.5); if (y !== null) { at[1] = y; p.pos = at; } } p.yaw = c.yaw - Math.PI / 2; }
+	enterCar(c) { if (c.horse) { this.player.look(c.yaw); c.mount(this.player); return; } const p = this.player; p.car = c; c.rider = p; p.solid = false; p.look(c.yaw); }
 	leaveCar() {
 		const p = this.player, c = p.car, side = c.info.high[0] + 0.6;
+		if (c.horse) { c.disarm(); c.phase = ""; }
 		p.car = null; c.rider = null; c.speed = 0; p.solid = true; p.vel = [0, 0, 0];
 		let out = mad(c.pos, axisX(c.yaw), -side);
 		for (const k of [-1, 1]) { const q = mad(c.pos, axisX(c.yaw), side * k); if (!this.ground.blocked(q, p.radius, p.tall)) { out = q; break; } }      // o lado que estiver livre
@@ -247,7 +252,7 @@ export class Game {
 			case "talk": return say("talk", who);
 			case "get": return n === 1 ? say("get", item) : say("get_many", item, n - this.left, n);
 			case "deliver": return say("deliver", item, who);
-			case "drive": { const car = D.vehicles[s.vehicle].name; return this.player.car && this.player.car.id === s.vehicle ? say("drive", car, s.name || say("spot")) : say("drive_in", car); }
+			case "drive": { const car = D.vehicles[s.vehicle].name; return this.player.car && this.player.car.id === s.vehicle ? say("drive", car, s.name || say("spot")) : say(this.data.vehicles[s.vehicle].horse ? "mount_on" : "drive_in", car); }
 			case "defeat": return say("defeat", who, n - this.left, n);
 			case "escape": return say("escape", who);
 			case "survive": return say("survive", Math.ceil(Math.max(this.timer, 0)));

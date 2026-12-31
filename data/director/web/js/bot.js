@@ -56,7 +56,7 @@ export class Bot {
 	drive(p, dt) {
 		const g = this.g, c = p.car, s = g.story.goal() || {};
 		c.gas = c.turn = c.brakes = 0;
-		if (s.do !== "drive" || c.id !== s.vehicle) { c.brakes = 1; if (Math.abs(c.speed) < 2) { g.leaveCar(); this.goal = null; } return; }      // nao precisa mais do carro
+		if (s.do !== "drive" || c.id !== s.vehicle) { c.brakes = 1; if (Math.abs(c.speed) < 2) { g.getOut(); this.goal = null; } return; }      // nao precisa mais do carro
 		if (!this.goal || dist(this.goal, s.pos) > 0.01 || this.think <= 0) { this.goal = s.pos; this.think = 5; this.way = g.ground.way(c.pos, s.pos, true); this.leg = 0; }
 		const v = c.speed, far = clamp(Math.abs(v) * 0.7, 3, 9);
 		while (this.leg < this.way.length - 1 && flat(this.way[this.leg], c.pos) < far) this.leg++;
