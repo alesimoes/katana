@@ -66,6 +66,8 @@ static int mv_read(MvBook *b, const MvRig *r, const char *txt, size_t len, int o
         if (ok && !mr) for (int s2 = 0; s2 < 2; s2++) { const int c = MV_AIR + s2, k0 = MV_KICK + 3 * s2; for (int i = 0; i + 1 < m->nk[c]; i++) if (m->k[c][i].v > 0.95 && m->k[c][i + 1].v < 0.95) { double t = -1; for (int e2 = 0; e2 < m->nk[k0]; e2++) if (m->k[k0][e2].t > m->k[c][i].t && m->k[k0][e2].t < m->k[c][i + 1].t - 1e-6) t = m->k[k0][e2].t; if (t > 0) { mv_put(m, c, t, m->k[c][i].v, 0); i++; } } }
         /* os controles que mudam comecam e acabam na pose */
         if (ok && !m->hasgait) for (int c = 0; c < MV_NC; c++) { const double z = mv_endv(m, c, e->c[c]); if (!m->nk[c] && z == p->c[c]) continue; if (!m->nk[c] || m->k[c][0].t > 1e-6) mv_put(m, c, 0, p->c[c], 0); if (m->k[c][m->nk[c] - 1].t < m->dur - 1e-6) mv_put(m, c, m->dur, z, 0); }
+        /* mao apoiada fica onde pousou ate a chave que a solta: sem isso o apoio escorregava devagar para a pose do fim, e a mao afundava no muro */
+        if (ok && !m->hasgait && !mr) for (int s2 = 0; s2 < 2; s2++) { const int w = MV_FLOOR + s2, at[3] = {MV_GROUND + 2 * s2, MV_GROUND + 2 * s2 + 1, MV_HIGH + s2}; for (int q = 0; q < 3; q++) { const int c = at[q]; for (int i = 0; i + 1 < m->nk[c]; i++) { const MvK k0 = m->k[c][i], k1 = m->k[c][i + 1]; double off = -1; int on = 0; for (int e2 = 0; e2 < m->nk[w]; e2++) { const MvK *z = &m->k[w][e2]; if (z->t <= k0.t + 1e-6) on = z->v > 0.95; else if (on && off < 0 && z->v < 0.95 && z->t < k1.t - 1e-6) off = z->t; } if (on && off > k0.t + 0.02) { mv_put(m, c, off, k0.v, 0); i++; } } } }
     }
     si_jclose(&j); return ok;
 }

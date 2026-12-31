@@ -162,6 +162,9 @@ static MvAt *rv_path(const RvObj *o, const MvRig *r, const MvClip *g) {
     for (int f = 0; f < g->n; f++) { const double t = g->dur * f / (g->n - 1); SiV a = o->at; SiQ rk = {0, 0, 0, 1}; if (o->nk) { int i = 0; while (i < o->nk - 1 && t > o->key[i + 1][0]) i++; const double *x = o->key[i], *y = o->key[i < o->nk - 1 ? i + 1 : i]; const double d = y[0] - x[0], u = d > 1e-6 ? si_clamp((t - x[0]) / d, 0, 1) : 0; a = si_v(x[1] + (y[1] - x[1]) * u, x[2] + (y[2] - x[2]) * u + (o->arc && hypot(y[1] - x[1], y[3] - x[3]) > 0.08 ? 4.9 * d * d * u * (1 - u) : 0), x[3] + (y[3] - x[3]) * u); rk = mv_euler(x[4] + (y[4] - x[4]) * u, x[5] + (y[5] - x[5]) * u, x[6] + (y[6] - x[6]) * u); }
         a = si_mul(si_add(a, si_mul(o->flow, t)), k); p[f].p = a; p[f].q = si_qmul(rk, rq); const MvPose *q = &g->f[f];
         if (o->hold[0]) { SiV c[2]; for (int s = 0; s < 2; s++) { const int h = r->map[s ? SH_RHAND : SH_LHAND]; c[s] = si_add(q->P[h], si_qrot(q->D[h], si_add(si_mul(r->hd[s], 0.085 * k), si_mul(r->pn[s], 0.035 * k)))); } if (o->hold[0] == 'b') p[f].p = si_add(si_mul(si_add(c[0], c[1]), 0.5), a); else { const int s = o->hold[0] == 'R', h = r->map[s ? SH_RHAND : SH_LHAND]; p[f].q = si_qmul(q->D[h], rq); p[f].p = si_add(c[s], si_qrot(q->D[h], a)); } }
+        if (!strcmp(o->shape, "ball")) for (int it = 0; it < 12; it++) {      /* a bola encosta na pele da mao, nao entra: sai por onde esta mais perto */
+            SiV go = {0, 0, 0}; for (int s = 0; s < 2; s++) { SiV x[24], y[24]; double w[24]; const int m = mvg_rays(r, q, s, x, y, w); for (int e = 0; e < m; e++) { SiV out; const double d = o->size.x * k + w[e] - mvg_segs(p[f].p, p[f].p, x[e], y[e], &out); if (d > 0 && si_len(out) > 1e-6 && d > si_len(go)) go = si_mul(si_unit(out), d); } }
+            if (si_len(go) < 0.0008) break; p[f].p = si_add(p[f].p, si_mul(go, 0.8)); }
         if (o->t1 > 0 && (t < o->t0 || t > o->t1)) p[f].p.y -= 50; }
     return p;
 }

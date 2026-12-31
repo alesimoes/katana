@@ -30,6 +30,7 @@ typedef struct {
     SiV hd[2], th[2], pn[2];      /* mao no descanso: direcao dos dedos, lado do polegar, palma */
     SiV heel[2], tip[2];      /* calcanhar e ponta, a partir do tornozelo */
     MvSkin hull[MV_HULL]; int nh; float wall[2][MV_WH][MV_WA]; double wy0[2], wy1[2], armr[2][3] /* meia grossura do antebraco no cotovelo e no pulso, e da mao */; double knuck[2], palm[2], fat[2];      /* mao: do pulso ao no dos dedos, do osso a pele da palma, meia grossura do dedo */
+    SiV hc, hr;      /* a cabeca como um ovo: meio, a partir do osso, e meias medidas */
     int tw[2][8];      /* ossos auxiliares do braco e do joelho (twist.c); 0 = sem eles */
 } MvRig;
 typedef struct { SiQ D[MV_MAXB]; SiV P[MV_MAXB]; SiQ hq[2]; double tw[2], away[2]; SiV cap[2]; char on[MV_MAXB], gait, low, ov; SiV hip; double go[2], rise, draw, string, two, armed, drop, dead; SiV sh[2], tg[2], pole[2]; char poled, wm[2], held; double wr[2][3]; SiQ wq[2]; SiV wd[2]; SiV off[2]; } MvPose;      /* D: giro global desde o descanso; P: posicao; on: osso com trilha propria; gait: passada, o joelho pode quase esticar; drop: quanto o quadril teve de ceder para o pe alcancar o chao; sh, tg: ombro e alvo da mao; pole: para onde o cotovelo aponta, no peito, ja escolhido se poled; hq: giro da mao, no peito; cap: para onde o joelho aponta, na bacia; wm, wq, wd: o que a mao quer, no peito (1: so apontar a arma para wd; 2: o giro inteiro, wq), para o cotovelo ajudar o pulso; ov: 1 = vale o hq que ja esta escrito, 2 = o giro do antebraco continua o de tw */
