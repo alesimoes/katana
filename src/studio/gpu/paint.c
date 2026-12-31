@@ -17,7 +17,7 @@ static void sg_skin_make(SgSkin *k, const SgChar *c) {
 }
 static int sg_skin_at(const SgSkin *k, VwV3 p, float *u, float *v, VwV3 *q, VwV3 *n) {      /* -1 = longe da pele */
     const int x = (int)floorf((p.x - k->lo.x) / k->h), y = (int)floorf((p.y - k->lo.y) / k->h), z = (int)floorf((p.z - k->lo.z) / k->h); if (x < 0 || y < 0 || z < 0 || x >= k->n[0] || y >= k->n[1] || z >= k->n[2]) return -1; float best = 1e9f; int bt = -1; const SgSurf *s = &k->c->all;
-    for (int i = k->head[((size_t)z * k->n[1] + y) * k->n[0] + x]; i >= 0; i = k->next[i]) { const uint32_t *t = s->ix + k->tri[i] * 3L; float a, b; const float d = sg_tri_dist2(p, s->p[t[0]], s->p[t[1]], s->p[t[2]], &a, &b); if (d < best) { best = d; bt = k->tri[i]; *u = a; *v = b; } } if (bt < 0) return -1;
+    for (int i = k->head[((size_t)z * k->n[1] + y) * k->n[0] + x]; i >= 0; i = k->next[i]) { const uint32_t *t = s->ix + k->tri[i] * 3L; float a, b; const float d = sg_tri_dist2(p, s->p[t[0]], s->p[t[1]], s->p[t[2]], &a, &b); if (d < best && vw3_dot(vw3_cross(vw3_sub(s->p[t[1]], s->p[t[0]]), vw3_sub(s->p[t[2]], s->p[t[0]])), vw3_sub(p, k->c->head.c)) > 0) { best = d; bt = k->tri[i]; *u = a; *v = b; } } if (bt < 0) return -1;
     const uint32_t *t = s->ix + bt * 3L; const float w = 1 - *u - *v; *q = vw3_add(vw3_mul(s->p[t[0]], w), vw3_add(vw3_mul(s->p[t[1]], *u), vw3_mul(s->p[t[2]], *v))); *n = vw3_norm(vw3_add(vw3_mul(s->n[t[0]], w), vw3_add(vw3_mul(s->n[t[1]], *u), vw3_mul(s->n[t[2]], *v)))); return bt;
 }
 /* poe os pontos de um fio ao menos a lo (raiz) .. hi (ponta) da pele: a pele do jogo tem menos triangulos, e a faixa rente entrava nela em pedacos */
@@ -33,10 +33,11 @@ static uint8_t *sg_paint(const SgShot *s, int want, int *W, int *H) {
     const int w = tx->lw[L], h = tx->lh[L]; const size_t N = (size_t)w * h; if (!tx->px[L] || w < 64 || h < 64) return NULL; uint8_t *px = xalloc(N, 4); memcpy(px, tx->px[L], N * 4); float *cov = xalloc(N, sizeof *cov), *lum = xalloc(N, sizeof *lum), (*p)[4] = xalloc(SG_NP_MAX, sizeof *p); SgSkin k; sg_skin_make(&k, c);
     for (int i = 0; i < s->ng; i++) {
         const SgGroom *g = &s->g[i]; const SgStyle *st = &g->st; if ((!i && !strcmp(st->name, "none")) || (i && fabsf(st->len - .010f) < 1e-5f) || g->ns < 1) continue;      /* careca; cilios nao tocam a pele */
-        const int beard = i && sg_is_beard(st), stub = beard && st->len < .005f; const float len = !i ? .0025f : beard ? stub ? st->len : fminf(.5f * st->len, .0055f) : .0035f, dens = !i ? vw_clampf(120000.f / (float)g->ns, 1, 12) : beard ? stub ? 1.5f : 1.7f : .8f, top = !i ? .80f : beard ? stub ? .72f : .90f : .55f; const VwV3 rgb = sg_hair_rgb(st);
+        const int beard = i && sg_is_beard(st), stub = beard && st->len < .005f; const float len = !i ? .004f : beard ? stub ? st->len : fminf(.5f * st->len, .0055f) : .0035f, dens = !i ? vw_clampf(120000.f / (float)g->ns, 1, 12) * (strcmp(st->name, "braids") ? 3.f : 1.f) : beard ? stub ? 1.5f : 4.f : .8f, top = !i ? .88f : beard ? stub ? .72f : .93f : .55f; const VwV3 rgb = sg_hair_rgb(st);
         memset(cov, 0, N * sizeof *cov); memset(lum, 0, N * sizeof *lum); const int per = !i && !strcmp(st->name, "braids");
         for (int j = 0; j < g->ns; j++) {
-            sg_expand(g, (const float (*)[4])g->gp, i ? NULL : &s->sdf, j, p); const VwV3 r = sg_v3(p[0]); VwV3 q, n; float u, v; const int t = sg_skin_at(&k, r, &u, &v, &q, &n); if (t < 0 || vw3_len(vw3_sub(q, r)) > .004f) continue; const VwTri *tr = &c->g.tri[c->tri[t]]; const VwInst *in = &c->g.inst[tr->inst]; const VwPrim *pr = &c->s.prim[in->prim]; if (pr->mat != mat || !pr->uv[sl->uv]) continue;
+            sg_expand(g, (const float (*)[4])g->gp, i ? NULL : &s->sdf, j, p); const VwV3 r = sg_v3(p[0]); VwV3 q, n; float u, v; const int t = sg_skin_at(&k, r, &u, &v, &q, &n); if (t < 0 || vw3_len(vw3_sub(q, r)) > .004f || vw3_dot(n, vw3_sub(r, c->head.c)) < 0) continue;      /* virada para o centro: a pele de dentro da boca */
+            const VwTri *tr = &c->g.tri[c->tri[t]]; const VwInst *in = &c->g.inst[tr->inst]; const VwPrim *pr = &c->s.prim[in->prim]; if (pr->mat != mat || !pr->uv[sl->uv]) continue;
             float l = 0; VwV3 e = r; for (int z = 1; z < st->np && l < len; z++) { const VwV3 a = sg_v3(p[z]); const float d = vw3_len(vw3_sub(a, e)); if (l + d > len) e = sg_mix(e, a, (len - l) / d); else e = a; l += d; } VwV3 D = vw3_sub(e, r); D = vw3_sub(D, vw3_mul(n, vw3_dot(D, n))); if (per) D = vw3_mul(D, .5f);
             const float *U = pr->uv[sl->uv]; float a[3][2]; for (int z = 0; z < 3; z++) { const size_t o = (size_t)(tr->v[z] - in->v0) * 2; a[z][0] = U[o]; a[z][1] = U[o + 1]; }
             const VwV3 e1 = vw3_sub(c->all.p[c->all.ix[t * 3L + 1]], c->all.p[c->all.ix[t * 3L]]), e2 = vw3_sub(c->all.p[c->all.ix[t * 3L + 2]], c->all.p[c->all.ix[t * 3L]]); const float g11 = vw3_dot(e1, e1), g12 = vw3_dot(e1, e2), g22 = vw3_dot(e2, e2), det = g11 * g22 - g12 * g12; if (det < 1e-18f) continue;      /* o passo na pele vira passo na textura */
@@ -49,3 +50,4 @@ static uint8_t *sg_paint(const SgShot *s, int want, int *W, int *H) {
     }
     free(cov); free(lum); free(p); sg_skin_free(&k); *W = w; *H = h; return px;
 }
+static int sg_paint_save(const char *path, uint8_t *px, int w, int h) { for (size_t i = 0; i < (size_t)w * h; i++) memmove(px + i * 3, px + i * 4, 3); return vw_png(path, &px, 1, w, h, 0); }      /* comprimido: vai dentro do modelo. Estraga px */

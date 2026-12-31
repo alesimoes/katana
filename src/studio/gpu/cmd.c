@@ -73,7 +73,7 @@ static int sg_draw(const SgOpt *o) {
     SgShot s; if (!sg_shot_make(&s, o)) return 1;
     { char bs[1600]; int sv = !o->save || sg_groom_save(&s.g[0], o->save); for (int i = 1; o->save && sv && i < s.ng; i++) { snprintf(bs, sizeof bs, "%.1500s.%d", o->save, i); sv = sg_groom_save(&s.g[i], bs); }      /* sobrancelha, cilios e barba em <arquivo>.1, .2 e .3 */
       if (!sv) { fprintf(stderr, "error: cannot write %s\n", o->save); sg_shot_free(&s); return 1; } }
-    if (o->tris) { int bad = sg_cards(&s, o->tris); if (!bad && o->paint) { int w, h; uint8_t *q = sg_paint(&s, 2048, &w, &h); if (q) { bad = !rgba_png_write(o->paint, q, w, h); free(q); } } sg_shot_free(&s); return bad; }
+    if (o->tris) { int bad = sg_cards(&s, o->tris); if (!bad && o->paint) { int w, h; uint8_t *q = sg_paint(&s, 2048, &w, &h); if (q) { bad = !sg_paint_save(o->paint, q, w, h); free(q); } } sg_shot_free(&s); return bad; }
     uint8_t *px = xalloc((size_t)o->w * o->h, 4); memset(px, 255, (size_t)o->w * o->h * 4); int bad = o->sheet ? sg_sheet(&s, o, px) : sg_view(&s, o, 0, px); sg_shot_free(&s);
     if (!bad && !o->check && !rgba_png_write(o->out, px, o->w, o->h)) { fprintf(stderr, "error: cannot write %s\n", o->out); bad = 1; }
     free(px); return bad;

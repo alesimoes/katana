@@ -113,7 +113,7 @@ static float fh_open(const FhVox *x, const float *p, const float *n) {      /* q
 static float fh_step(float a, float b, float x) { x = fminf(1, fmaxf(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
 static float fh_sky(const float *n, float ro) {      /* claridade do reflexo para quem olha de frente e na altura dos olhos; n: z para cima */
     const float z = fminf(1, fmaxf(-1, n[2])), e = z > .7071f ? 1 : z < -.7071f ? -1 : 2 * z * sqrtf(1 - z * z), k = .05f + .55f * ro, up = fh_step(-k, k, e + .04f), az = atan2f(fabsf(n[0]), n[1]), side = fh_step(1, .55f, fabsf(z));
-    const float sky = 1.f - .42f * fh_step(.10f, 1, e), gnd = .13f + .26f * fh_step(-.15f, -1, e); float s = gnd + (sky - gnd) * up; const float a = (az - .75f) / (.16f + .35f * ro), b = (az - 2.3f) / (.20f + .35f * ro), c = (az - 1.45f) / (.22f + .3f * ro);
+    const float sky = 1.f - .42f * fh_step(.10f, 1, e), gnd = .24f + .22f * fh_step(-.15f, -1, e); float s = gnd + (sky - gnd) * up; const float a = (az - .75f) / (.16f + .35f * ro), b = (az - 2.3f) / (.20f + .35f * ro), c = (az - 1.45f) / (.22f + .3f * ro);
     return s + side * (.42f * expf(-a * a) + .30f * expf(-b * b) - .22f * expf(-c * c) * up);
 }
 static void fh_metal(const FvSrc *g, int mat, const FhVox *x, FvTex *t, const FvTex *mr, const FvTex *nm) {
@@ -129,7 +129,7 @@ static void fh_metal(const FvSrc *g, int mat, const FhVox *x, FvTex *t, const Fv
                 float n[3], T[3], B[3]; for (int k = 0; k < 3; k++) { n[k] = b0 * v[0]->n[k] + b1 * v[1]->n[k] + b2 * v[2]->n[k]; T[k] = b0 * v[0]->t[k] + b1 * v[1]->t[k] + b2 * v[2]->t[k]; } f3_norm(n);
                 if (nm) { f3_cross(n, T, B); const float l = sqrtf(f3_dot(B, B)); if (l > 1e-4f) { const uint8_t *c = nm->px + 4 * ((o / (size_t)W * (size_t)nm->h / (size_t)H) * (size_t)nm->w + o % (size_t)W * (size_t)nm->w / (size_t)W); const float u = (float)c[0] / 127.5f - 1, w = ((float)c[1] / 127.5f - 1) * v[0]->t[3], z = (float)c[2] / 127.5f - 1; for (int k = 0; k < 3; k++) n[k] = T[k] * u + B[k] / l * w + n[k] * z; f3_norm(n); } }
                 float ro = m->rough; if (mr) ro *= (float)mr->px[4 * ((o / (size_t)W * (size_t)mr->h / (size_t)H) * (size_t)mr->w + o % (size_t)W * (size_t)mr->w / (size_t)W) + 1] / 255.f; const float ao = b0 * op[ix[0]] + b1 * op[ix[1]] + b2 * op[ix[2]];
-                a[2 * o] += wt * fh_sky(n, ro) * (.18f + .82f * fh_step(.10f, .85f, ao)); a[2 * o + 1] += wt;
+                a[2 * o] += wt * fh_sky(n, ro) * (.42f + .58f * fh_step(.05f, .75f, ao)); a[2 * o + 1] += wt;
             }
         }
         free(op);

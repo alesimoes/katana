@@ -6,14 +6,14 @@ typedef struct { float *px; int w, h; } SgCv;      /* cor (como na tela) e alfa 
 static SgCv sg_cv(int w, int h, VwV3 c) { SgCv q = {xalloc((size_t)w * h, 16), w, h}; for (int i = 0; i < w * h; i++) { q.px[i * 4] = c.x; q.px[i * 4 + 1] = c.y; q.px[i * 4 + 2] = c.z; q.px[i * 4 + 3] = 0; } return q; }
 /* cor de um cabelo cheio, como a tela mostra, a partir da melanina */
 static VwV3 sg_hair_rgb(const SgStyle *st) {
-    if (st->ph < 0) { const float y = vw_clampf(.92f - .63f * sqrtf(fmaxf(st->eu, 0)), .30f, .84f); return vw_v3(y, y * .985f, y * .965f); }      /* sem pigmento o fio nao puxa para o castanho */
+    if (st->ph < 0) { const float y = vw_clampf(.92f - .63f * sqrtf(fmaxf(st->eu, 0)), .30f, .84f); return vw_v3(y, y * .965f, y * .925f); }      /* sem pigmento o fio nao puxa para o castanho */
     const float s[3] = {st->eu * .419f + st->ph * .187f, st->eu * .697f + st->ph * .4f, st->eu * 1.37f + st->ph * 1.05f}; float o[3]; for (int k = 0; k < 3; k++) { static const float K[3] = {1.55f, 2.65f, 2.9f}; const float l = .46f * expf(-K[k] * sqrtf(fmaxf(s[k], 0)) - (k ? 0 : .36f * fmaxf(0, st->eu - 1.5f))); o[k] = powf(vw_clampf(l, .0045f, 1), 1 / 2.2f); } return vw_v3(o[0], o[1], o[2]);
 }
 typedef struct { int n; float in, out, l0, l1, px, wave, turns, drift, dark; int tile; float root, salt; } SgLock;      /* n fios; largura da mecha na raiz e na ponta; onde os fios acabam; meia grossura em pontos; onda e quantas voltas; tile: sem emenda; root: ate onde os fios comecam, para a raiz da faixa nao ser um corte reto; salt: parte dos fios que fica escura, no grisalho */
 static void sg_lock(SgCv *q, int x0, int cw, const SgLock *L, VwV3 c, uint32_t seed) {
     const float ph0 = 2 * SG_PI * sg_rnd(seed, 90);
     for (int j = 0; j < L->n; j++) {
-        const uint32_t s = seed + (uint32_t)j * 131u; const float r = sg_rnd(s, 1) * 2 - 1, u = L->tile ? r : r * (.55f + .45f * fabsf(r)), e = L->tile ? 1 : L->l0 + (L->l1 - L->l0) * sg_rnd(s, 2), ph = L->turns > 0 ? ph0 + (sg_rnd(s, 3) - .5f) * (L->tile ? 6.28f : 1.1f) : 0, d1 = 2 * SG_PI * sg_rnd(s, 4), dr = L->drift * (.4f + sg_rnd(s, 5)), z = (float)j / (float)L->n, lum = (1 - L->dark * (1 - z)) * (.78f + .40f * sg_rnd(s, 6)) * (sg_rnd(s, 11) < L->salt ? .42f : 1), warm = (sg_rnd(s, 7) - .5f) * .10f, tn = L->tile ? floorf(1 + 2 * sg_rnd(s, 8)) : .6f + sg_rnd(s, 8);
+        const uint32_t s = seed + (uint32_t)j * 131u; const float r = sg_rnd(s, 1) * 2 - 1, u = L->tile ? r : r * (.55f + .45f * fabsf(r)), e = L->tile ? 1 : L->l0 + (L->l1 - L->l0) * sg_rnd(s, 2), ph = L->turns > 0 ? ph0 + (sg_rnd(s, 3) - .5f) * (L->tile ? 6.28f : 1.1f) : 0, d1 = 2 * SG_PI * sg_rnd(s, 4), dr = L->drift * (.4f + sg_rnd(s, 5)), z = (float)j / (float)L->n, lum = (1 - L->dark * (1 - z)) * (.78f + .40f * sg_rnd(s, 6)) * (sg_rnd(s, 11) < L->salt ? .55f : 1), warm = (sg_rnd(s, 7) - .5f) * .10f, tn = L->tile ? floorf(1 + 2 * sg_rnd(s, 8)) : .6f + sg_rnd(s, 8);
         const int y1 = (int)(e * (float)q->h); const int y0 = L->tile ? 0 : (int)(L->root * sg_rnd(s, 9) * sg_rnd(s, 10) * (float)q->h); for (int y = y0; y < y1 && y < q->h; y++) {
             const float v = ((float)y + .5f) / (float)q->h, t = v / e, sp = L->in + (L->out - L->in) * sg_smooth(0, 1, v), hw = L->px * (L->tile ? 1 : (1 - .75f * t * t * t) * (y0 ? sg_smooth(-.3f, 1, (float)(y - y0) / (.06f * (float)q->h)) : 1)), x = (float)x0 + (float)cw * (.5f + .5f * u * sp + L->wave * (L->tile ? 1 : sg_smooth(0, .15f, v)) * sinf(ph + 2 * SG_PI * L->turns * v) + dr * sinf(d1 + 2 * SG_PI * tn * v) * (L->tile ? 1 : t)), b = lum * (L->tile ? 1 : .62f + .38f * sg_smooth(0, .22f, v) + .10f * t);
             for (int X = (int)floorf(x - hw - .5f); X <= (int)ceilf(x + hw + .5f); X++) {
@@ -105,7 +105,7 @@ static int sg_face_kind(const SgStyle *st) { return !sg_is_beard(st) ? fabsf(st-
 /* o penteado s em triangulos, num .glb so dele, no lugar em que esta na pessoa */
 static int sg_cards(SgShot *s, const char *out) {
     const SgGroom *g = &s->g[0]; const SgStyle *st = &g->st; const SgBase B = {&s->c.head, &s->sdf}; const int bald = !strcmp(st->name, "none"), braid = !strcmp(st->name, "braids"), radial = st->comb == 2; char tmp[1700]; snprintf(tmp, sizeof tmp, "%.1600s.png", out);
-    GeoScene *S = geo_scene(); const float white[4] = {1, 1, 1, 1}; const VwV3 rgb = sg_hair_rgb(st); long nh = 0, nm = 0, nf = 0; float (*p)[4] = xalloc(SG_NP_MAX, sizeof *p); const VwV3 zero = {0, 0, 0};
+    GeoScene *S = geo_scene(); const float white[4] = {1, 1, 1, 1}; const VwV3 rgb = sg_hair_rgb(st); long nh = 0, nm = 0, nf = 0; float (*p)[4] = xalloc(SG_NP_MAX, sizeof *p); const VwV3 zero = {0, 0, 0}; SgSkin skin; sg_skin_make(&skin, &s->c);
     const int mh = geo_scene_mat(S, "hair_strands", white, 0, .48f), mi = geo_scene_mat(S, "hair_inner", white, 0, .55f), mf = geo_scene_mat(S, "eyebrow_lash_beard", white, 0, .60f); S->mat[mh].alpha = S->mat[mf].alpha = 1; S->mat[mh].cutoff = S->mat[mf].cutoff = .4f;
     if (!bald) {
         const float L = st->len; int n, seg; float w; if (L < .02f) { n = 1700; seg = 1; w = .011f; } else if (L < .08f) { n = 1150; seg = 3; w = .013f; } else if (L < .20f) { n = 760; seg = 5; w = .018f; } else { n = 430; seg = st->wave_l > .05f && st->wave_r > .004f ? 11 : 9; w = .024f; } if (radial && L > .03f) { n = 1250; seg = 3; w = .022f; } if (braid) { n = 700; seg = 1; w = .012f; }
@@ -121,18 +121,19 @@ static int sg_cards(SgShot *s, const char *out) {
             if (L < .03f || braid) {      /* fio curto demais para uma faixa: deita na direcao em que o cabelo cai */
                 VwV3 r = sg_v3(p[0]), N = sg_out(&B, r), gn; if (sg_sdf_at(&s->sdf, r, &gn) < .019f) N = gn; VwV3 f = braid ? vw3_sub(sg_v3(p[np - 1]), r) : vw_v3((sg_rnd(sd, 5) - .5f) * .5f, -.8f, -.45f + .3f * sg_rnd(sd, 6)); f = vw3_norm(vw3_sub(f, vw3_mul(N, vw3_dot(f, N)))); const float l = braid ? .016f : fmaxf(.009f, L); const VwV3 d = vw3_norm(vw3_add(vw3_mul(f, .92f), vw3_mul(N, braid ? .10f : .25f + 14 * L))); for (int k = 0; k < 4; k++) { const VwV3 e = vw3_add(r, vw3_add(vw3_mul(d, l * (float)k / 3), vw3_mul(N, .0006f))); p[k][0] = e.x; p[k][1] = e.y; p[k][2] = e.z; } np = 4;
             }
+            if (!braid && !radial && L < .08f) sg_skin_lift(&skin, p, np, .0010f, .0040f);      /* rente, a faixa entrava na pele e sobravam cacos dela na testa e na nuca */
             float len = 0; for (int k = 1; k < np; k++) len += vw3_len(vw3_sub(sg_v3(p[k]), sg_v3(p[k - 1]))); if (L >= .08f && len < .035f) continue; const float full = vw_clampf(len / fmaxf(L * .7f, .009f), .30f, 1), rr = sg_rnd(sd, 1); const int col = i < n * (radial ? 70 : 45) / 100 ? (int)(rr * 2) : i < n * 85 / 100 ? 2 + (int)(rr * 4) : 6 + (int)(rr * 2); const float u0 = ((float)col + .012f) / 8, u1 = ((float)col + .988f) / 8; const int fl = sg_rnd(sd, 2) < .5f; int sg = (int)ceilf((float)seg * full); if (sg < 1) sg = 1;
             sg_strip(m, &B, (const float (*)[4])p, np, sg, w * (.45f + .55f * full) * (.85f + .3f * sg_rnd(sd, 3)), radial && L > .05f ? (sg_rnd(sd, 4) - .5f) * 3.1f : (sg_rnd(sd, 4) - .5f) * .5f, zero, fl ? u1 : u0, fl ? u0 : u1, radial && L > .05f, mh);
         }
         if (L >= .08f && !braid) {      /* junto da pele: faixas curtas, so com o comeco do fio, para o couro nao aparecer na risca e na testa */
-            const int z = sg_pick(g, 520, NULL, id); for (int i = 0; i < z; i++) { const uint32_t sd = (uint32_t)i * 6151u + 11u; sg_expand(g, (const float (*)[4])g->gp, &s->sdf, id[i], p); int e = 1; float l = 0; for (; e < st->np && l < .040f; e++) l += vw3_len(vw3_sub(sg_v3(p[e]), sg_v3(p[e - 1]))); if (e < 2 || l < .03f) continue; const int col = 2 + (int)(sg_rnd(sd, 1) * 4); sg_strip(m, &B, (const float (*)[4])p, e, 2, .019f, (sg_rnd(sd, 4) - .5f) * .3f, zero, ((float)col + .012f) / 8, ((float)col + .988f) / 8, 0, mh); }
+            const int z = sg_pick(g, 520, NULL, id); for (int i = 0; i < z; i++) { const uint32_t sd = (uint32_t)i * 6151u + 11u; sg_expand(g, (const float (*)[4])g->gp, &s->sdf, id[i], p); int e = 1; float l = 0; for (; e < st->np && l < .040f; e++) l += vw3_len(vw3_sub(sg_v3(p[e]), sg_v3(p[e - 1]))); if (e < 2 || l < .03f) continue; sg_skin_lift(&skin, p, e, .0008f, .0040f); const int col = 2 + (int)(sg_rnd(sd, 1) * 4); sg_strip(m, &B, (const float (*)[4])p, e, 2, .019f, (sg_rnd(sd, 4) - .5f) * .3f, zero, ((float)col + .012f) / 8, ((float)col + .988f) / 8, 0, mh); }
         }
         nh = m->nt - nm; free(id); free(ok); geo_scene_node(S, "hair", -1, geo_scene_mesh(S, m, "hair"));
     }
     if (s->ng > 1) {      /* rosto: 8 colunas de 256: 0-2 sobrancelha, 3-4 cilios, 5-7 barba. A pele por baixo vem pintada (paint.c): aqui so vai o que sai dela */
-        SgCv q = sg_cv(2048, 512, vw3_mul(rgb, .5f)); int kind[4] = {0}; for (int i = 1; i < s->ng; i++) kind[i] = sg_face_kind(&s->g[i].st); GeoMesh *m = geo_new(); geo_attr(m, GEO_UV | GEO_NR); SgSkin skin; sg_skin_make(&skin, &s->c);
+        SgCv q = sg_cv(2048, 512, vw3_mul(rgb, .5f)); int kind[4] = {0}; for (int i = 1; i < s->ng; i++) kind[i] = sg_face_kind(&s->g[i].st); GeoMesh *m = geo_new(); geo_attr(m, GEO_UV | GEO_NR);
         for (int k = 0; k < 8; k++) {
-            const int f = k < 3 ? 0 : k < 5 ? 1 : 2; const SgStyle *t = st; for (int i = 1; i < s->ng; i++) if (kind[i] == f) t = &s->g[i].st; SgStyle ls; if (f == 1) { ls = sg_lash_tint(t, st); t = &ls; } const VwV3 c = vw3_mul(sg_hair_rgb(t), f == 1 ? .80f : f ? 1.f : .92f); const float sa = f == 1 ? 0 : sg_salt(t);
+            const int f = k < 3 ? 0 : k < 5 ? 1 : 2; const SgStyle *t = st; for (int i = 1; i < s->ng; i++) if (kind[i] == f) t = &s->g[i].st; SgStyle ls; if (f == 1) { ls = sg_lash_tint(t, st); t = &ls; } const VwV3 c = vw3_mul(sg_hair_rgb(t), f == 1 ? .80f : f ? 1.25f : .92f); const float sa = f == 1 ? 0 : sg_salt(t);
             if (f == 2 && t->len < .005f) { sg_dashes(&q, k * 256, 256, 46 - 12 * (k - 5), 512 * .22f, 1.5f, c, sa, 5000u + (uint32_t)k * 331u); continue; }
             const SgLock l = f == 0 ? (SgLock){7, .80f, .55f, .70f, 1, 3.6f, 0, 0, .06f, .3f, 0, .5f, sa} : f == 1 ? (SgLock){4, .25f, .90f, .75f, 1, 3.2f, 0, 0, .02f, .2f, 0, 0} : t->len > .03f ? (SgLock){46 - 8 * (k - 5), .92f, .55f, .55f, 1, 1.5f, .05f, 2, .12f, .50f, 0, .6f, sa} : (SgLock){34 - 7 * (k - 5), .95f, .80f, .50f, 1, 1.7f, .03f, 1.5f, .12f, .45f, 0, .7f, sa}; sg_lock(&q, k * 256, 256, &l, c, 5000u + (uint32_t)k * 331u);
         }
@@ -142,7 +143,8 @@ static int sg_cards(SgShot *s, const char *out) {
             const VwV3 hc = s->c.head.c, far_ = vw_v3(.3f, .4f, .3f); SgHair h; sg_hair_build(&h, &s->g[i], NULL, &s->f, vw3_sub(hc, far_), vw3_add(hc, far_), 3.f, NULL, NULL, 0); sg_mass_cards(m, &h.mass, 1100, .045f, mb); sg_hair_free(&h); nf = m->nt;
         }
         for (int i = 1; i < s->ng; i++) {
-            const SgGroom *f = &s->g[i]; const int k = kind[i]; const float L = f->st.len; const int stub = k == 2 && L < .005f, big = k == 2 && L > .03f, few = k == 2 && f->ns < 14000, n = k == 0 ? 240 : k == 1 ? 90 : stub ? 700 : (big ? 1500 : 2000) * (few ? 9 : 20) / 20, seg = k == 1 ? 2 : k == 0 ? 2 : stub ? 1 : big ? 4 : 2; const float w = k == 0 ? .0026f : k == 1 ? .0026f : stub ? .0085f : big ? .011f : .0075f; int *id = xalloc((size_t)n + 1, sizeof *id); const int c = sg_pick(f, n, NULL, id);
+            SgGroom fg = s->g[i]; fg.st.wave_r = 0; fg.st.frizz *= .3f; const SgGroom *f = &fg; const int k = kind[i]; const float L = f->st.len;      /* a onda do fio ja esta no desenho: na faixa inteira ela virava garrancho */
+            const int stub = k == 2 && L < .005f, big = k == 2 && L > .03f, few = k == 2 && f->ns < 14000, n = k == 0 ? 240 : k == 1 ? 90 : stub ? 700 : (big ? 1500 : 2000) * (few ? 9 : 20) / 20, seg = k == 1 ? 2 : k == 0 ? 2 : stub ? 1 : big ? 4 : 2; const float w = k == 0 ? .0026f : k == 1 ? .0026f : stub ? .0085f : big ? .011f : .0075f; int *id = xalloc((size_t)n + 1, sizeof *id); const int c = sg_pick(f, n, NULL, id);
             for (int j = 0; j < c; j++) {
                 const uint32_t sd = (uint32_t)j * 104729u + (uint32_t)i; sg_expand(f, (const float (*)[4])f->gp, NULL, id[j], p); int np = f->st.np; if (stub) { const VwV3 r = sg_v3(p[0]), d = vw3_norm(vw3_sub(sg_v3(p[np - 1]), r)); VwV3 N = sg_out(&B, r), gn; if (sg_sdf_at(&s->sdf, r, &gn) < .019f) N = gn; const VwV3 t = vw3_norm(vw3_sub(d, vw3_mul(N, vw3_dot(d, N)))); for (int z = 0; z < 4; z++) { const VwV3 e = vw3_add(r, vw3_add(vw3_mul(t, .008f * ((float)z / 3 - .5f)), vw3_mul(N, .0005f))); p[z][0] = e.x; p[z][1] = e.y; p[z][2] = e.z; } np = 4; }
                 if (k != 1) sg_skin_lift(&skin, p, np, k ? stub ? .0005f : .0007f : .0005f, k ? stub ? .0005f : big ? .0060f : .0026f : .0009f);
@@ -150,8 +152,7 @@ static int sg_cards(SgShot *s, const char *out) {
             }
             free(id);
         }
-        sg_skin_free(&skin);
         nm += nf; nf = m->nt - nf; if (m->nt) geo_scene_node(S, "face_hair", -1, geo_scene_mesh(S, m, "face_hair")); else geo_free(m);
     }
-    free(p); const int ok = nh + nm + nf > 0 && geo_glb_save(S, out); if (ok) printf("hair in triangles: %ld inside, %ld in strips with strands, %ld in eyebrows, lashes and beard: %s\n", nm, nh, nf, out); else fprintf(stderr, "error: %s\n", nh + nm + nf ? geo_err() : "there is no hair to write"); geo_scene_free(S); return !ok;
+    free(p); sg_skin_free(&skin); const int ok = nh + nm + nf > 0 && geo_glb_save(S, out); if (ok) printf("hair in triangles: %ld inside, %ld in strips with strands, %ld in eyebrows, lashes and beard: %s\n", nm, nh, nf, out); else fprintf(stderr, "error: %s\n", nh + nm + nf ? geo_err() : "there is no hair to write"); geo_scene_free(S); return !ok;
 }
