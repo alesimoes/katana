@@ -14,7 +14,7 @@ none() { N=$((N+1)); if [ -e "$2" ]; then F=$((F+1)); echo "FAIL $1: $2 should n
 t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
 
 # todas declaradas, cada uma pelo seu modulo
-o=$("$K" module show studio; for m in import finish materials physics audio view gen fivem world city era motion vehicle director; do "$K" module show studio_$m; done)
+o=$("$K" module show studio; for m in import finish materials physics audio view gen fivem world city era motion vehicle horse director; do "$K" module show studio_$m; done)
 for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioWorld StudioCity StudioMotion StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate StudioFivem StudioVehicle StudioHorse StudioFinish GameProject GameMission; do has "$n is registered" "$o" "$n"; done
 
 # efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
