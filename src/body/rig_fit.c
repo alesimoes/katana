@@ -50,7 +50,7 @@ static int rf_bone(const HuBone *B, int nb, const char *name, int s) { char n[40
 typedef struct { BdV a, na; RfM rot; BdV d; double k, along; } RfBoneMap;
 static RfBoneMap rf_map(BdV a, BdV b, BdV na, BdV nbv, double k) {
     RfBoneMap m; m.a = a; m.na = na; m.k = k; const double l = bv_dist(a, b), nl = bv_dist(na, nbv); m.along = l > 1e-6 ? bd_clamp(nl / (k * l), .6, 1.7) : 1; m.d = l > 1e-6 ? bv_norm(bv_sub(b, a)) : bv(0, 1, 0);
-    const BdM r = bm_trs(bv(0, 0, 0), bq_between(m.d, nl > 1e-6 ? bv_norm(bv_sub(nbv, na)) : m.d), bv(1, 1, 1)); memcpy(m.rot.m, r.m, sizeof m.rot.m); return m;
+    const BdM r = bm_trs(bv(0, 0, 0), bq_between(m.d, nl > 1e-6 ? bv_norm(bv_sub(nbv, na)) : m.d), bv(1, 1, 1)); m.rot = rf_id(); memcpy(m.rot.m, r.m, sizeof r.m); return m;      /* BdM tem 12 numeros; a ultima linha fica 0 0 0 1 */
 }
 static BdV rf_apply(const RfBoneMap *m, BdV x) { BdV r = bv_mul(bv_sub(x, m->a), m->k); r = bv_mad(r, m->d, bv_dot(r, m->d) * (m->along - 1)); return bv_add(m->na, rf_pt(&m->rot, r, 0)); }
 /* a mao: do punho ao meio dela (d), a largura para o lado do polegar (w, virada para a frente) e o comprimento */
@@ -68,6 +68,52 @@ static RfBoneMap rf_hand_map(RfHand a, RfHand b, BdV wa, BdV wb, double k) {
 static int rf_under(const HuBone *B, int i, int root) { while (i >= 0 && i != root) i = B[i].parent; return i == root; }
 static unsigned rf_cell(int x, int y, int z, unsigned mask) { return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u) & mask; }
 
+/* ---------- as maos: a rede da poucos pontos a uma mao (dedos grudados e curtos). Quando a mao da peca tem cor de pele, ela sai e entra a do corpo
+ * doador, que ja esta no lugar dela (dp), com os mesmos ossos e a cor tirada da propria peca; mao de outra cor (luva, metal, monstro) fica ---------- */
+static int rf_skin(const uint8_t *c) { const double y = .3 * c[0] + .6 * c[1] + .1 * c[2]; return c[0] > c[1] && c[1] >= c[2] && y > 95; }
+static int rf_texture(const BdGlb *g, const BdJ *prim, const char *tmp, RgbaImg *im) {
+    const BdJ *mt = bj_at(bj_get(g->root, "materials"), bj_i(prim, "material", -1)), *bt = bj_get(bj_get(mt, "pbrMetallicRoughness"), "baseColorTexture"); if (!bt) return 0;
+    const BdJ *tx = bj_at(bj_get(g->root, "textures"), bj_i(bt, "index", -1)), *img = bj_at(bj_get(g->root, "images"), bj_i(tx, "source", -1)), *v = bj_at(bj_get(g->root, "bufferViews"), bj_i(img, "bufferView", -1)); if (!v) return 0;
+    FILE *f = fopen(tmp, "wb"); if (!f) return 0; fwrite(g->bin.p + (size_t)bj_d(v, "byteOffset", 0), 1, (size_t)bj_d(v, "byteLength", 0), f); fclose(f); const int ok = rgba_load(tmp, im); remove(tmp); return ok;
+}
+/* tira os triangulos de mao da peca e poe as maos do doador na parte 0; devolve quantas maos trocou */
+static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *acc, const HuBone *B, int nb, const HbObj *base, const BdV *dp, const int *J, const double *W, int nd, const BdV *NA, double H) {
+    int done = 0; double rgb[2][3]; char swap[2] = {0, 0}; char *gone = BD_NEW(char, M->nt);
+    for (int s = 0; s < 2; s++) { const int ha = rf_bone(B, nb, "hand", s); if (ha < 0) continue;
+        char *under = BD_NEW(char, nb); for (int i = 0; i < nb; i++) under[i] = rf_under(B, i, ha);
+        /* a mao nova (pontos do doador) e para onde ela aponta: o que sobra da antiga ali sai pela posicao e cor, ligado a que osso for */
+        BdV *hv = BD_NEW(BdV, nd), mid = bv(0, 0, 0); int nhv = 0; for (int v = 0; v < nd; v++) { double w = 0; for (int e = 0; e < BD_K; e++) if (W[v * BD_K + e] > 0 && under[J[v * BD_K + e]]) w += W[v * BD_K + e]; if (w > .2) { hv[nhv++] = dp[v]; mid = bv_add(mid, dp[v]); } }
+        const BdV d0 = bv_norm(bv_sub(nhv ? bv_mul(mid, 1.0 / nhv) : NA[ha], NA[ha]));
+        double sum[3] = {0, 0, 0}; int total = 0, skin = 0; char *cand = BD_NEW(char, M->nt);
+        for (int q = 0; q < M->np; q++) { const int f = M->part[q].first, n = M->part[q].count; const BdJ *at = bj_get(M->part[q].prim, "attributes"); RgbaImg im; int nu = 0; if (!bj_get(at, "TEXCOORD_0") || !rf_texture(M->g, M->part[q].prim, tmp, &im)) continue; double *uv = bd_acc_read(M->g, bj_i(at, "TEXCOORD_0", -1), 2, &nu);
+            for (int t = 0; t < M->nt; t++) { if (M->tri[3 * t] < f || M->tri[3 * t] >= f + n) continue; int in = 1, sk = 0; double far_ = 0; BdV c3 = bv(0, 0, 0);
+                for (int e = 0; e < 3; e++) { const int v = M->tri[3 * t + e]; double w = 0; for (int i = 0; i < nb; i++) if (under[i]) w += acc[(size_t)weld[v] * nb + i]; if (w <= .5) in = 0; c3 = bv_add(c3, bv_mul(M->p[v], 1.0 / 3)); }
+                const double along = bv_dot(bv_sub(c3, NA[ha]), d0); far_ = bv_dist(c3, NA[ha]);
+                if (far_ > .17 * H) continue; int near = 0; if (along > -.035 * H) for (int k = 0; k < nhv && !near; k++) near = bv_dist(hv[k], c3) < .035 * H;
+                if (!in && !near) continue; int here = 0; for (int e = 0; e < 3; e++) { const int v = M->tri[3 * t + e] - f; const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *c = im.rgba + 4 * ((size_t)y * im.w + x); if (rf_skin(c)) { sk++; here++; if (in) for (int k = 0; k < 3; k++) sum[k] += c[k]; } if (in) total++; }
+                if ((in && (sk >= 2 || far_ > .035 * H)) || (near && (here >= 2 || along > .045 * H))) cand[t] = 1; if (in) skin += sk; }
+            bd_free(uv); free(im.rgba); }
+        if (total > 60 && skin > total / 3) { swap[s] = 1; done++; for (int k = 0; k < 3; k++) rgb[s][k] = sum[k] / skin / 255; for (int t = 0; t < M->nt; t++) gone[t] |= cand[t]; }
+        bd_free(under); bd_free(cand); bd_free(hv); }
+    if (!done) { bd_free(gone); return 0; }
+    /* a peca sem as maos antigas: indices novos, mesmos pontos */
+    BdGlb *g = M->g;
+    for (int q = 0; q < M->np; q++) { const int f = M->part[q].first, n = M->part[q].count; double *ix = BD_NEW(double, 3 * M->nt); int ni = 0; for (int t = 0; t < M->nt; t++) if (!gone[t] && M->tri[3 * t] >= f && M->tri[3 * t] < f + n) for (int e = 0; e < 3; e++) ix[ni++] = M->tri[3 * t + e] - f; if (ni) bj_set(M->part[q].prim, "indices", bj_num(bd_acc_add(g, ix, ni, "SCALAR", 5125, 34963, 0))); bd_free(ix); }
+    /* as maos do doador */
+    for (int s = 0; s < 2; s++) { if (!swap[s]) continue; const int ha = rf_bone(B, nb, "hand", s); int *to = BD_NEW(int, nd); for (int v = 0; v < nd; v++) { double w = 0; for (int e = 0; e < BD_K; e++) if (W[v * BD_K + e] > 0 && rf_under(B, J[v * BD_K + e], ha)) w += W[v * BD_K + e]; to[v] = w > .2 ? -2 : -1; }
+        double *ix = BD_NEW(double, 6 * base->nf); int ni = 0, nv = 0;
+        for (int f = 0; f < base->nf; f++) { const int *c = base->f + 4 * f; int in = 1, m = c[3] < 0 ? 3 : 4; for (int e = 0; e < m; e++) in &= c[e] >= 0 && c[e] < nd && to[c[e]] != -1; if (!in) continue; for (int e = 0; e < m; e++) if (to[c[e]] == -2) to[c[e]] = nv++;
+            for (int k = 2; k < m; k++) { ix[ni++] = to[c[0]]; ix[ni++] = to[c[k - 1]]; ix[ni++] = to[c[k]]; } }
+        if (ni) { double *P = BD_NEW(double, 3 * nv), *N = BD_NEW(double, 3 * nv), *jd = BD_NEW(double, 4 * nv), *wd = BD_NEW(double, 4 * nv); BdV *q3 = BD_NEW(BdV, nv), *nn = BD_NEW(BdV, nv);
+            for (int v = 0; v < nd; v++) { const int k = to[v]; if (k < 0) continue; q3[k] = dp[v]; double a[HU_NB]; memset(a, 0, sizeof a); for (int e = 0; e < BD_K; e++) if (W[v * BD_K + e] > 0) a[J[v * BD_K + e]] += W[v * BD_K + e]; int j4[4]; double w4[4]; hu_four(a, nb, j4, w4); for (int e = 0; e < 4; e++) { jd[4 * k + e] = j4[e]; wd[4 * k + e] = w4[e]; } }
+            for (int i = 0; i < ni; i += 3) { const int a = (int)ix[i], b = (int)ix[i + 1], c = (int)ix[i + 2]; const BdV x = bv_sub(q3[b], q3[a]), y = bv_sub(q3[c], q3[a]), z = bv(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x); nn[a] = bv_add(nn[a], z); nn[b] = bv_add(nn[b], z); nn[c] = bv_add(nn[c], z); }
+            for (int k = 0; k < nv; k++) { const BdV z = bv_norm(nn[k]); P[3 * k] = q3[k].x; P[3 * k + 1] = q3[k].y; P[3 * k + 2] = q3[k].z; N[3 * k] = z.x; N[3 * k + 1] = z.y; N[3 * k + 2] = z.z; }
+            BdJ *mt = bj_new(BJ_OBJ), *pb = bj_new(BJ_OBJ); double lin[4] = {pow(rgb[s][0], 2.2), pow(rgb[s][1], 2.2), pow(rgb[s][2], 2.2), 1}; bj_set(mt, "name", bj_str("hand_skin")); bj_set(mt, "doubleSided", bj_bool(1)); bj_set(pb, "baseColorFactor", bj_darr(lin, 4)); bj_set(pb, "metallicFactor", bj_num(0)); bj_set(pb, "roughnessFactor", bj_num(.62)); bj_set(mt, "pbrMetallicRoughness", pb); BdJ *mats = bj_need(g->root, "materials", BJ_ARR); bj_push(mats, mt);
+            BdJ *pr = bj_new(BJ_OBJ), *a = bj_new(BJ_OBJ); bj_set(a, "POSITION", bj_num(bd_acc_add(g, P, nv, "VEC3", 5126, 34962, 1))); bj_set(a, "NORMAL", bj_num(bd_acc_add(g, N, nv, "VEC3", 5126, 34962, 0))); bj_set(a, "JOINTS_0", bj_num(bd_acc_add(g, jd, nv, "VEC4", 5123, 34962, 0))); bj_set(a, "WEIGHTS_0", bj_num(bd_acc_add(g, wd, nv, "VEC4", 5126, 34962, 0))); bj_set(pr, "attributes", a); bj_set(pr, "indices", bj_num(bd_acc_add(g, ix, ni, "SCALAR", 5125, 34963, 0))); bj_set(pr, "material", bj_num(mats->nv - 1)); bj_push(bj_get(M->part[0].mesh, "primitives"), pr);
+            bd_free(P); bd_free(N); bd_free(jd); bd_free(wd); bd_free(q3); bd_free(nn); }
+        bd_free(ix); bd_free(to); }
+    bd_free(gone); return done;
+}
 static int rf_rig(const char *in, const char *out, int woman, char *note, size_t cap) {
     char err[400]; if (!hb_need(err, sizeof err)) bd_fail("connect to the internet once: the body files are downloaded", "%s", err);
     /* a peca */
@@ -91,7 +137,7 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
         NA[ua] = S; NB[ua] = NA[fa] = E; NB[fa] = NA[ha] = Wr; if (cl >= 0) NB[cl] = S;
         mp[ua] = rf_map(B[ua].a, B[fa].a, S, E, k); mp[fa] = rf_map(B[fa].a, B[ha].a, E, Wr, k); { char *di = BD_NEW(char, nd), *ti = BD_NEW(char, M->nv); for (int v = 0; v < nd; v++) { double w = 0; for (int e = 0; e < BD_K; e++) if (W[v * BD_K + e] > 0 && rf_under(B, J[v * BD_K + e], ha)) w += W[v * BD_K + e]; di[v] = w > .6; }
           const BdV d0 = bv_norm(bv_sub(T.hand[s], Wr)); for (int i = 0; i < M->nv; i++) { const BdV r = bv_sub(M->p[i], Wr); const double a = bv_dot(r, d0); ti[i] = a > .005 * T.H && a < .13 * T.H && bv_len(bv_mad(r, d0, -a)) < .065 * T.H; }
-          mp[ha] = rf_hand_map(rf_hand(h->p, di, nd, B[ha].a), rf_hand(M->p, ti, M->nv, Wr), B[ha].a, Wr, k); bd_free(di); bd_free(ti); } NB[ha] = rf_apply(&mp[ha], B[ha].b); done[ua] = done[fa] = done[ha] = 1;
+          mp[ha] = rf_hand_map(rf_hand(h->p, di, nd, B[ha].a), rf_hand(M->p, ti, M->nv, Wr), B[ha].a, Wr, k); bd_free(di); bd_free(ti); mp[ha].k = bd_clamp(mp[ha].k, .96 * k, 1.12 * k); } NB[ha] = rf_apply(&mp[ha], B[ha].b); done[ua] = done[fa] = done[ha] = 1;
         /* perna: joelho e tornozelo no meio do que a peca tem naquela altura */
         BdV K = NA[sh], An = NA[ft], c;
         if (rf_slab(M->p, M->nv, K.y, .012 * T.H, T.cx, side, .17 * T.H, &c)) { K.x = c.x; K.z = c.z; }
@@ -144,18 +190,19 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
     for (int q2 = 0; q2 < M->np; q2++) { const int f = M->part[q2].first, n = M->part[q2].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n), *jd = BD_NEW(double, 4 * n), *wd = BD_NEW(double, 4 * n); double a[HU_NB];
         for (int v = 0; v < n; v++) { const BdV p = M->p[f + v], nn = M->n[f + v]; P[3 * v] = p.x; P[3 * v + 1] = p.y; P[3 * v + 2] = p.z; N[3 * v] = nn.x; N[3 * v + 1] = nn.y; N[3 * v + 2] = nn.z; memset(a, 0, sizeof a); for (int i = 0; i < nb; i++) a[i] = acc[(size_t)weld[f + v] * nb + i]; int j4[4]; double w4[4]; hu_four(a, nb, j4, w4); for (int e = 0; e < 4; e++) { jd[4 * v + e] = j4[e]; wd[4 * v + e] = w4[e]; } }
         BdJ *at = bj_get(M->part[q2].prim, "attributes"); bj_set(at, "POSITION", bj_num(bd_acc_add(g, P, n, "VEC3", 5126, 34962, 1))); if (bj_get(at, "NORMAL")) bj_set(at, "NORMAL", bj_num(bd_acc_add(g, N, n, "VEC3", 5126, 34962, 0))); bj_set(at, "JOINTS_0", bj_num(bd_acc_add(g, jd, n, "VEC4", 5123, 34962, 0))); bj_set(at, "WEIGHTS_0", bj_num(bd_acc_add(g, wd, n, "VEC4", 5126, 34962, 0))); bd_free(P); bd_free(N); bd_free(jd); bd_free(wd); }
+    char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.tex.tmp", out); const int hands = rf_hands(M, tmp, weld, acc, B, nb, h->base, dp, J, W, nd, NA, T.H);
     bj_set(g->root, "nodes", bj_new(BJ_ARR)); BdJ *scs = bj_new(BJ_ARR); bj_push(scs, bj_new(BJ_OBJ)); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
     BdJ *rn = bj_new(BJ_OBJ), *x = bj_new(BJ_OBJ), *bo = bj_new(BJ_OBJ); bj_set(bo, "species", bj_str("human")); bj_set(bo, "sex", bj_str(woman ? "female" : "male")); bj_set(bo, "age", bj_num(30)); bj_set(bo, "height", bj_num(round(T.H * 1e4) / 1e4)); bj_set(x, "body", bo); bj_set(rn, "name", bj_str("rig")); bj_set(rn, "extras", x);
     const int rig = bd_node_add(g, rn, -1); int *id = BD_NEW(int, nb); double *ib = BD_NEW(double, 16 * nb); BdJ *jo = bj_new(BJ_ARR); BdM *world = BD_NEW(BdM, nb);
     for (int i = 0; i < nb; i++) {      /* o eixo de cada osso gira com ele */
-        RfM old; memcpy(old.m, B[i].m.m, sizeof old.m); old.m[3] = old.m[7] = old.m[11] = 0; RfM r = rf_mul(&mp[i].rot, &old); r.m[3] = NA[i].x; r.m[7] = NA[i].y; r.m[11] = NA[i].z; memcpy(world[i].m, r.m, sizeof r.m);
+        RfM old = rf_id(); memcpy(old.m, B[i].m.m, sizeof B[i].m.m); old.m[3] = old.m[7] = old.m[11] = 0; RfM r = rf_mul(&mp[i].rot, &old); r.m[3] = NA[i].x; r.m[7] = NA[i].y; r.m[11] = NA[i].z; memcpy(world[i].m, r.m, sizeof world[i].m);
         BdM l = world[i], inv; if (B[i].parent >= 0) { bm_inv(&world[B[i].parent], &inv); l = bm_mul(&inv, &world[i]); } const BdQ qr = bm_quat(&l); const double Tl[3] = {l.m[3], l.m[7], l.m[11]}, Q[4] = {qr.x, qr.y, qr.z, qr.w}; BdJ *n = bj_new(BJ_OBJ), *e = bj_new(BJ_OBJ); bj_set(e, "role", bj_str(B[i].role)); bj_set(n, "name", bj_str(B[i].name)); bj_set(n, "translation", bj_darr(Tl, 3)); bj_set(n, "rotation", bj_darr(Q, 4)); bj_set(n, "extras", e);
         id[i] = bd_node_add(g, n, B[i].parent >= 0 ? id[B[i].parent] : rig); bj_push(jo, bj_num(id[i])); bm_inv(&world[i], &inv); for (int c = 0; c < 4; c++) for (int kk = 0; kk < 4; kk++) ib[16 * i + 4 * c + kk] = kk < 3 ? inv.m[4 * kk + c] : c == 3;
     }
     BdJ *sk = bj_new(BJ_OBJ), *sks = bj_new(BJ_ARR); bj_set(sk, "name", bj_str("rig")); bj_set(sk, "inverseBindMatrices", bj_num(bd_acc_add(g, ib, nb, "MAT4", 5126, 0, 0))); bj_set(sk, "joints", jo); bj_push(sks, sk); bj_set(g->root, "skins", sks);
     const BdJ *meshes = bj_get(g->root, "meshes"); BdJ *last = NULL; for (int i = 0; i < M->np; i++) { if (M->part[i].mesh == last) continue; last = M->part[i].mesh; int mi = 0; while (mi < meshes->nv && meshes->v[mi] != last) mi++; BdJ *n = bj_new(BJ_OBJ); bj_set(n, "name", bj_str("body")); bj_set(n, "mesh", bj_num(mi)); bj_set(n, "skin", bj_num(0)); bd_node_add(g, n, rig); }
     bd_glb_save(g, out);
-    snprintf(note, cap, "%d bones on a piece %.2f m tall, %d triangles; each finger has its own bones", nb, T.H, M->nt);
+    snprintf(note, cap, "%d bones on a piece %.2f m tall, %d triangles; each finger has its own bones; %d of 2 hands replaced by ours", nb, T.H, M->nt, hands);
     return 1;
     #undef RF_Y
     #undef RF_BODY

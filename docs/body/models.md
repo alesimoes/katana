@@ -145,3 +145,5 @@ With `metal` `all,helmet` (the words "modern armor", "power armor", "armadura mo
 surface, panel seams and a closed helmet (`src/body/human_armor.c`). `metal_color` colors each part. `gear` adds `thrusters`, `flames`, `jetpack`,
 `repulsors`, `wrist_blasters`, `shoulder_cannon`, `missile_pods`. Medieval armor is a wardrobe set (`outfit` `armor`) and is not affected. Flying itself
 is game logic: there is no flight animation yet.
+
+`body rig` also replaces the hands of a network figure when they are skin colored: the old triangles around the hand are removed and the hands of the donor body are added in the same place and pose, with the skin color read from the piece.
