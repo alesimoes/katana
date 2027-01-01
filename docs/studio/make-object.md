@@ -29,7 +29,7 @@ katana studio make-object "taco azul" --plan        # what was understood, nothi
 
 ## Figures that move
 
-A standing figure (a person, armor, orc, demon, robot...; or any request with `--rig`) is drawn from the front with the arms away from the body, made by TRELLIS.2 in its 1024 mode (the face needs the fine grid), finished, and then gets our skeleton (`katana body rig`) and movements (`studio life`): `<name>_rig.glb` and `<name>_live.glb`. The height is `--size` (1.8 m if not given). Fingers have their own bones; the copies for distance have no skeleton.
+A standing figure (a person, armor, orc, demon, robot...; or any request with `--rig`) is drawn from the front with the arms away from the body, made by TRELLIS.2, finished, and then gets our skeleton (`katana body rig`) and movements (`studio life`): `<name>_rig.glb` and `<name>_live.glb`. The height is `--size` (1.8 m if not given). Fingers have their own bones; the copies for distance have no skeleton.
 
 ## Words
 
