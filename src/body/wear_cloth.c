@@ -2,7 +2,8 @@
  * O molde sai do corpo liso com a folga pedida; a saia continua a barra em aneis com pano sobrando. Depois o pano cai de verdade (deform_cloth.c), em cima
  * do corpo e das pecas que ja estao nele: as dobras sao do caimento, nao desenho. */
 /* medidas de uma parte; cm onde nao ha outra unidade. A tabela e a lingua dos catalogos: nome=valor */
-#define WR_PARAMS(X) X(only, 0) \
+#define WR_PARAMS(X) X(only, 0) X(torn, 0) \
+    X(len, 0) X(radius, 0) X(pitch, 0) X(yaw, 0) X(curl, 0) X(twist, 0) X(off_x, 0) X(off_y, 0) X(off_z, 0) X(taper, 1) \
     X(torso, 0) X(sleeve, 0) X(leg, 0) X(hem, -1) X(rise, 0) X(ease, 2) X(arm_ease, 2) X(leg_ease, 2) X(cuff, 0) X(gather, 0) X(flare, 1) X(folds, 1) X(neck, 8) X(depth, 3) X(vneck, 0) X(collar, 0) X(open, 0) X(slit, 0) X(belted, 0) X(thick, 2) X(stiff, 0) \
     X(wrap, 170) X(peak, 0) X(face, 62) X(mantle, 17) \
     X(at, 0) X(from, 0) X(to, 1) X(arc, 360) X(turn, 0) X(gap, 1) X(gap2, -1) X(flute, 0) X(ridge, 0) X(bulge, 0) X(lames, 1) X(rim, 2) X(rivet, 0) X(points, 0) X(point_h, 0) X(taut, 12) X(dome, 0) X(brim, 0) X(brim_arc, 360) X(droop, 1) X(flat, 0) X(mirror, 1) \
@@ -17,7 +18,7 @@ static const struct { const char *name; double def; } WR_PN[] = {
     WR_PARAMS(X)
 #undef X
 };
-typedef struct { char type[12], mat[16], dye[24], dye2[24], pat[16], art[200], limb[12], id[24]; double v[WP_N]; } WrPart;      /* type: cloth, cape, hood, shell, cap, skin, shoe, made; art: desenho do bordado ou do brasao */
+typedef struct { char type[12], mat[16], dye[24], dye2[24], pat[16], art[200], limb[12], id[24]; double v[WP_N]; } WrPart;      /* type: cloth, cape, hood, shell, cap, skin, shoe, made, grow; art: desenho do bordado ou do brasao */
 #define P_(n) (s->v[WP_##n])
 
 /* tecido da simulacao por material */
@@ -96,6 +97,12 @@ static int wr_loop_at(const WrMesh *m, double y, int **out) {
 }
 static int wr_hard(const char *mat);
 static void wr_rigid(const WrBody *b, WrMesh *m, int v0, int v1, const char *bone, int side);
+/* calca e bermuda: abaixo do gancho cada perna fica do seu lado, no lugar e nos pesos. Sem isso a coxa grossa amassava o pano de uma dentro do da outra */
+static void wr_apart(const WrBody *b, WrMesh *m) {
+    for (int i = 0; i < m->n; i++) { const double y = m->r[i].y, x = m->r[i].x; if (y > b->crotch + .01 || fabs(x) < 1e-4) continue; const int sd = x < 0;
+        if (y < b->crotch - .025) m->p[i].x = sd ? fmin(m->p[i].x, -.005) : fmax(m->p[i].x, .005);
+        float *w = wm_w(m, i); for (int q = 0; q < b->nb; q++) if (w[q] > 0 && b->side[q] == !sd) { const char *n = b->B[q].name; for (int z = 0; z < b->nb; z++) if (b->side[z] == sd && !strncmp(n, b->B[z].name, strlen(n) - 1)) { w[z] += w[q]; w[q] = 0; break; } } }
+}
 /* tronco, mangas, pernas e saia; de metal, uma chapa com o mesmo corte */
 static WrMesh *wr_cloth(WrBody *b, const WrPart *s, uint32_t *rng) {
     WrMesh *m = wm_copy(b->skin); const int legs = P_(leg) > 0, torso = P_(torso) > 0; const double K = P_(size) / 100, hem = wr_level(b, P_(hem) < 0 ? .75 : P_(hem)), ycut = b->crotch + .09, top = b->waist + P_(rise) / 100, yb = b->waist; const int skirt = !legs && hem < ycut, plate = wr_hard(s->mat); double *k = BD_NEW(double, m->n), *q;
@@ -121,7 +128,7 @@ static WrMesh *wr_cloth(WrBody *b, const WrPart *s, uint32_t *rng) {
         wr_drape(b, m, s->mat, np ? pin : NULL, .003 + P_(thick) / 1000, 1.5, room); bd_free(room); bd_free(pin); wm_loop(m);
     } else { wm_loop(m); }
     if (plate) { for (int i = 0; i < m->n; i++) { const double f = bd_smooth(0, .05, m->p[i].z - wr_zc(b, m->p[i].y)); m->p[i].z += f * (P_(ridge) * .01 * exp(-fabs(m->p[i].x) / .035) + P_(bulge) * .01 * exp(-pow((m->p[i].y - b->waist - .12) / .10, 2) - pow(m->p[i].x / .13, 2))); } wr_rigid(b, m, 0, m->n, NULL, -1); }
-    wr_push(b, m, .005, 3); if (!plate) { for (int z = 0; z < 2; z++) { wm_smooth(m, 2, NULL, .4); wr_push(b, m, .005, 3); } wm_ease(m, 6); } return m;
+    wr_push(b, m, .005, 3); if (!plate) { for (int z = 0; z < 2; z++) { wm_smooth(m, 2, NULL, .4); wr_push(b, m, .005, 3); } wm_ease(m, 6); } if (legs) wr_apart(b, m); return m;
 }
 /* capa: um pano visto de tras. Comeca nos ombros, contorna o pescoco e cai por tras dos bracos */
 static WrMesh *wr_cape(WrBody *b, const WrPart *s, uint32_t *rng) {

@@ -57,6 +57,15 @@ Settings of `shell`: `from`, `to` (along the limb), `arc`, `turn` (degrees), `ga
 `lames` (overlapping bands), `ridge`, `bulge`, `flute`, `rim`, `rivet`, `points`, `point_h`, `taut`. All parts: `mat`, `dye` (a name or `#rrggbb`), `dye2`, `pat`
 (`stripes`, `plaid`, `herringbone`, ...), `art` (`cross`, `fleur`, `star`, ..., or the path of a `.png`), `emblem_size`.
 
+## What grows on the body
+
+Pieces `horns`, `ram_horns`, `tusks`, `fangs`, `antennae`, `back_spikes`, `tail`, `dragon_wings`, `angel_wings` and `halo` use the part `grow`
+(`src/body/wear_grow.c`): a tapered tube along a curve (`len`, `radius`, `yaw`, `pitch`, `curl`, `twist`, `taper`, `ridge`), or a wing
+(`pat=wing` membrane, `pat=feather` feathers). `limb=head|torso|pelvis` with the direction `off_x off_y off_z` says where it starts; `gap` lifts it
+off the skin. `dye=skin` takes the skin color. Each is rigid on the bone it starts from: wings and tail have no bones of their own yet.
+
+Cloth, capes and hoods take `torn=1` (torn) or `torn=1.7` (in rags).
+
 ## How it is made
 
 `wear_spec.c` reads the words; `wear_surf.c` has the mesh and the measured body; `wear_cloth.c` and `wear_shell.c` make the parts; `wear_paint.c` lays the patterns

@@ -87,6 +87,17 @@ two are too alike. It draws nothing.
 - **Historical** and **armor** are the sets `peasant` and `plate armor` of [`wardrobe.md`](wardrobe.md): made here, because the pack has no period clothes.
 - **Clothes** are the cuts of the pack ([generate.md](../studio/generate.md), Limits).
 
+### Covered skin: metal, armor, suits, glow, torn clothes
+
+- Without `helmet`, a metal arm or leg is not painted skin: the skin is removed and a mechanism is built over the skeleton (frame, pistons, cables,
+  joint discs, partial plates, segmented fingers), and `half_face` gets a sunken plate, a lens over the eye, a jaw rod and cables (`src/body/human_mech.c`).
+- `metal` also takes `helmet` (the head is smoothed into a closed helmet, no hair). `all, helmet` is a full powered armor.
+- `metal_color` and `suit` share one writing: `red; head gold; forearms gold`. Parts: head, torso, arms, forearms, hands, legs, shins, feet, left, right;
+  a segment with no part colors everything. Metal gets raised panel seams and a face plate; `suit` is a smooth skin-tight suit.
+- `glow`: `eyes`, `chest`, with an optional color (`eyes and chest light blue`).
+- `damage`: `torn` or `shredded`. Cloth gets slashes and jagged hems; the shirt and trousers of the outfit become wardrobe pieces so they can tear.
+- Anything that grows on the body (horns, tail, wings, halo...) is a wardrobe piece: see [wardrobe.md](wardrobe.md).
+
 ### The data: origin, size, licence
 
 katana looks for the data in `KATANA_HUMAN_DATA` (a folder with `core` and `pack`), then in `~/.katana/human`, then where the MPFB extension of Blender keeps

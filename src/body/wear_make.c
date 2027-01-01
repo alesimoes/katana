@@ -43,9 +43,9 @@ static void wr_dress(WrBody *b, const WrList *l, WrSuit *S, BdGlb *g) {
         for (int k = 0; k < p->n; k++) {
             const WrPart *s = &p->p[k]; if (!strcmp(s->type, "shoe")) continue; if (S->n >= WR_MAXM) bd_fail("ask for fewer pieces at once", "too many pieces"); WrDone *d = S->d + S->n; memset(d, 0, sizeof *d); d->s = s; d->of = p; if (k) snprintf(d->name, sizeof d->name, "%s_%d", p->name, k + 1); else snprintf(d->name, sizeof d->name, "%s", p->name); if (p->held) snprintf(d->name, sizeof d->name, "held%d_%d", p->held, k + 1); for (int z = 0; z < 4; z++) hw_rnd(&rng); d->rng = rng;
             if (!strcmp(s->type, "made")) { int m0; d->made = wr_made(b, s, d->name, g, &m0); d->made->matbase = m0; S->n++; continue; }
-            WrMesh *m = !strcmp(s->type, "cloth") ? wr_cloth(b, s, &rng) : !strcmp(s->type, "cape") ? wr_cape(b, s, &rng) : !strcmp(s->type, "hood") ? wr_hood(b, s, &rng) : !strcmp(s->type, "glove") ? wr_glove(b, s) : !strcmp(s->type, "shell") ? wr_shell(b, s) : NULL; if (!m) bd_fail("use cloth, cape, hood, shell, glove, shoe or made", "\"%s\" is not a kind of part", s->type);
+            WrMesh *m = !strcmp(s->type, "cloth") ? wr_cloth(b, s, &rng) : !strcmp(s->type, "cape") ? wr_cape(b, s, &rng) : !strcmp(s->type, "hood") ? wr_hood(b, s, &rng) : !strcmp(s->type, "glove") ? wr_glove(b, s) : !strcmp(s->type, "shell") ? wr_shell(b, s) : !strcmp(s->type, "grow") ? wr_grow(b, s) : NULL; if (!m) bd_fail("use cloth, cape, hood, shell, glove, shoe, grow or made", "\"%s\" is not a kind of part", s->type);
             if (!strcmp(s->type, "shell")) wm_loop(m); if (!strcmp(s->type, "shell") || (!strcmp(s->type, "cloth") && wr_hard(s->mat))) wr_rim(m, s);
-            if (!m->nt) { wm_free(m); continue; } d->m = m; S->n++; if (!p->held) wr_wear(b, m); bd_tick(p->name);
+            if (!m->nt) { wm_free(m); continue; } if (!strcmp(s->type, "cloth") || !strcmp(s->type, "cape") || !strcmp(s->type, "hood")) wr_tear(b, m, s->v[WP_torn], rng); if (!m->nt) { wm_free(m); continue; } d->m = m; S->n++; if (!p->held && strcmp(s->type, "grow")) wr_wear(b, m); bd_tick(p->name);
         }
     }
 }

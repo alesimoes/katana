@@ -39,6 +39,7 @@ static void bck_loose(Bck *C) {
         if ((kind == BK_EYE || kind == BK_HAIR) && gap < 0.03 * C->H) continue;
         int in = 0; BckHit h; for (int q = 0; q < 6; q++) in += bck_ray(&C->T, c, bck_six[q], sz, 5 * C->H, C->body, &h); if (in >= 5 && gap < 0.03 * C->H) continue;       /* dentro do corpo (lingua, dentes): nao aparece */
         if (said >= 6) { more++; continue; }
+        if (!strncmp(C->S.m[m].name, "halo", 4)) continue;      /* a aureola flutua de proposito */
         said++; bck_where(C, c, wh, sizeof wh);
         /* vestida, a pele coberta nao existe: o antebraco dentro de uma manga larga fica solto, perto do pano */
         bck_add(C, (kind == BK_BODY && !C->ncloth) || (kind != BK_BODY && sz > 0.15 * C->H) || gap > 0.03 * C->H ? BF_ERROR : BF_WARN, "body.loose", at, kind == BK_BODY ? "move the part until it enters the body, then join the surfaces (boolean union or voxel remesh); compute its position from the bone, not from a fixed number" : BFIX("move it about %.1f cm towards the body, or fit it with a Shrinkwrap modifier", gap * 100), "a piece of \"%s\" (%.0f cm) floats %.1f cm away from the rest, near the %s", C->S.m[m].name, sz * 100, gap * 100, wh);
