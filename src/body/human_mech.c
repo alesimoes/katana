@@ -70,11 +70,12 @@ static void mch_joint(Mech *K, const MchLimb *m, BdV c, double R) {
     for (int s = -1; s <= 1; s += 2) { const BdV o = bv_mad(c, x, s * R * .70); mch_rod(K, o, bv_mad(o, x, s * R * .14), R * .40, R * .34, MCH_STEEL); mch_rod(K, bv_mad(o, x, s * R * .10), bv_mad(o, x, s * R * .24), R * .13, R * .11, MCH_CHROME); for (int i = 0; i < 5; i++) { const double a = 2 * BD_PI * i / 5; const BdV q = bv_mad(bv_mad(o, m->f, R * .27 * cos(a)), m->d, R * .27 * sin(a)); mch_rod(K, q, bv_mad(q, x, s * R * .18), R * .05, R * .05, MCH_DARK); } }
 }
 static int mch_find(const HuBone *B, int nb, const char *name, int side) { char n[40]; snprintf(n, sizeof n, "%s_%c", name, side ? 'R' : 'L'); for (int i = 0; i < nb; i++) if (!strcmp(B[i].name, n)) return i; return -1; }
+static int mch_find_mid(const HuBone *B, int nb, const char *name) { for (int i = 0; i < nb; i++) if (!strcmp(B[i].name, name)) return i; return -1; }
 /* braco (leg = 0) ou perna de um lado */
 static void mch_member(Mech *K, const HbObj *o, const BdV *p, const int *J, const double *W, const HuBone *B, int nb, int side, int leg) {
     const int up = mch_find(B, nb, leg ? "thigh" : "upper_arm", side), lo = mch_find(B, nb, leg ? "shin" : "forearm", side), end = mch_find(B, nb, leg ? "foot" : "hand", side); if (up < 0 || lo < 0 || end < 0) return;
     const MchLimb U = mch_limb(o, p, J, W, B, up), L = mch_limb(o, p, J, W, B, lo);
-    K->bone = up; mch_segment(K, &U, 1, leg ? .82 : 1.06); mch_ball(K, mch_at(&U, .02, 0, 0), mch_r(&U, .05) * .66, MCH_DARK); mch_rod(K, mch_at(&U, -.01, 0, 0), mch_at(&U, .07, 0, 0), mch_r(&U, .05) * (leg ? .80 : .96), mch_r(&U, .07) * (leg ? .76 : .90), MCH_DARK); mch_ring(K, mch_at(&U, .075, 0, 0), U.d, mch_r(&U, .07) * (leg ? .78 : .92), .004, MCH_CHROME);
+    K->bone = up; mch_segment(K, &U, 1, leg ? .72 : 1.06); mch_ball(K, mch_at(&U, .02, 0, 0), mch_r(&U, .05) * .66, MCH_DARK); mch_rod(K, mch_at(&U, -.01, 0, 0), mch_at(&U, .07, 0, 0), mch_r(&U, .05) * (leg ? .70 : .96), mch_r(&U, .07) * (leg ? .66 : .90), MCH_DARK); mch_ring(K, mch_at(&U, .075, 0, 0), U.d, mch_r(&U, .07) * (leg ? .68 : .92), .004, MCH_CHROME);
     mch_joint(K, &U, U.b, mch_r(&U, .9) * .95); K->bone = lo; mch_segment(K, &L, 0, leg ? .98 : 1.06); mch_joint(K, &L, L.b, mch_r(&L, .92) * .90);
     K->bone = end;
     if (!leg) {
@@ -100,5 +101,6 @@ static void mch_face(Mech *K, const HbObj *o, const BdV *p, const HuBone *B, int
     const BdV hinge = mch_skin(o, p, nr, bv(eye.x + .040, eye.y - .052, eye.z - .072), .002), jaw = mch_skin(o, p, nr, bv(eye.x + .004, eye.y - .084, eye.z - .012), .0025), mid = bv_lerp(hinge, jaw, .55);
     mch_rod(K, bv_add(hinge, bv(-.006, 0, 0)), bv_add(hinge, bv(.005, 0, 0)), .0115, .0100, MCH_DARK); mch_rod(K, bv_add(hinge, bv(.004, 0, 0)), bv_add(hinge, bv(.009, 0, 0)), .0048, .0040, MCH_CHROME); mch_rod(K, hinge, mid, .0046, .0046, MCH_STEEL); mch_rod(K, mid, jaw, .0027, .0027, MCH_CHROME); mch_ball(K, jaw, .0048, MCH_DARK);
     for (int i = 0; i < 3; i++) { const double dx = .007 * i; const BdV q[4] = {bv_add(hinge, bv(0, -.008 - .004 * i, -.004 * i)), mch_skin(o, p, nr, bv(eye.x + .030 - dx, eye.y - .115, eye.z - .065 + .006 * i), .006), mch_skin(o, p, nr, bv(eye.x + .022 - dx, eye.y - .150, eye.z - .055 + .007 * i), .005), mch_skin(o, p, nr, bv(eye.x + .022 - dx, eye.y - .180, eye.z - .055 + .007 * i), -.006)}; mch_cable(K, q, 4, i == 1 ? .0022 : .0032, i == 1 ? MCH_CHROME : MCH_RUBBER); }
+    { const BdV e = mch_skin(o, p, nr, bv(eye.x + .075, eye.y - .018, eye.z - .095), 0); mch_rod(K, bv_add(e, bv(-.004, 0, 0)), bv_add(e, bv(.006, 0, 0)), .019, .016, MCH_STEEL); mch_ring(K, bv_add(e, bv(.007, 0, 0)), bv(1, 0, 0), .0115, .0024, MCH_DARK); mch_rod(K, bv_add(e, bv(.004, 0, 0)), bv_add(e, bv(.010, 0, 0)), .0062, .0054, MCH_CHROME); mch_rod(K, bv_add(e, bv(.005, .012, -.004)), bv_add(e, bv(.006, .044, -.016)), .0022, .0014, MCH_DARK); }
     bd_free(nr); (void)neck;
 }

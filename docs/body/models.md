@@ -130,3 +130,10 @@ the request ends with the result of the check.
 
 An imported model keeps its own bone names. The check and the clothes module find the function of each bone from `extras.role`, or
 from the usual naming schemes. Neither creates a skeleton or skin weights for a mesh that has none.
+
+## Modern armor and gear
+
+With `metal` `all,helmet` (the words "modern armor", "power armor", "armadura moderna"/"tecnologica") the body gets overlapping plates cut from its own
+surface, panel seams and a closed helmet (`src/body/human_armor.c`). `metal_color` colors each part. `gear` adds `thrusters`, `flames`, `jetpack`,
+`repulsors`, `wrist_blasters`, `shoulder_cannon`, `missile_pods`. Medieval armor is a wardrobe set (`outfit` `armor`) and is not affected. Flying itself
+is game logic: there is no flight animation yet.

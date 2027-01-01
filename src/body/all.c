@@ -23,6 +23,7 @@
 #include "body/wear_swing.c"
 #include "body/human_suit.c"
 #include "body/human_mech.c"
+#include "body/human_armor.c"
 #include "body/human_make.c"
 #include "body/make.c"
 #define ST_MAKER_BODY body_make, BODY_KINDS, "a realistic body with skeleton; person: sex, age, height, build, ancestry, hair, outfit, in plain words, all optional; animal: your own realistic \"model\" .glb", "{\"kind\":\"human\",\"sex\":\"female\",\"age\":30,\"outfit\":\"casual\"}"

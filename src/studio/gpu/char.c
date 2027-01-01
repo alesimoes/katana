@@ -77,7 +77,7 @@ static int sg_char_load(SgChar *c, const char *glb) {
         if (k0 == SG_C_HAIR) continue;
         { const int t0 = c->all.nt; sg_surf_add(&c->all, &c->g, i, p->nv, &c->tri); int k = t0; for (int t = t0; t < c->all.nt; t++) if (!sg_clear(&c->s, &c->g, c->tri[t])) { memmove(c->all.ix + k * 3L, c->all.ix + t * 3L, 12); c->tri[k++] = c->tri[t]; } c->all.nt = k; }
         if (k0 != SG_C_SKIN) continue;
-        sg_surf_add(&c->scalp, &c->g, i, p->nv, NULL); if (hj < 0 || nd->skin < 0 || !p->jnt) continue;
+        if (strncmp(c->s.mat[p->mat].name, "suit", 4)) sg_surf_add(&c->scalp, &c->g, i, p->nv, NULL); if (hj < 0 || nd->skin < 0 || !p->jnt) continue;
         const VwSkin *sk = &c->s.skin[nd->skin];
         for (int v = 0; v < p->nv; v++) for (int k = 0; k < 4; k++) if (p->wgt[v * 4L + k] > .6f && p->jnt[v * 4L + k] < sk->n && sk->joint[p->jnt[v * 4L + k]] == hj) { const VwV3 q = c->g.p[in->v0 + (uint32_t)v]; lo = vw3_min(lo, q); hi = vw3_max(hi, q); nh++; }
     }
@@ -85,7 +85,7 @@ static int sg_char_load(SgChar *c, const char *glb) {
     { const float H = hi.y - lo.y; c->head.r = vw_v3(.36f * H, .455f * H, .435f * H); c->head.c = vw_v3((lo.x + hi.x) * .5f, hi.y - .455f * H, lo.z + .435f * H); fprintf(stderr, "head %.3f %.3f %.3f to %.3f %.3f %.3f\n", lo.x, lo.y, lo.z, hi.x, hi.y, hi.z); }
 root:
     c->root = xalloc((size_t)c->all.nv + 1, sizeof(float)); int m = 0;
-    for (int t = 0; t < c->all.nt; t++) { const int skin = !c->on || c->cls[c->g.tri[c->tri[t]].inst] == SG_C_SKIN; if (skin) for (int k = 0; k < 3; k++) { const uint32_t v = c->all.ix[t * 3L + k]; c->root[v] = sg_scalp(&c->head, c->all.p[v]); m++; } }
+    for (int t = 0; t < c->all.nt; t++) { const int skin = !c->on || (c->cls[c->g.tri[c->tri[t]].inst] == SG_C_SKIN && strncmp(c->s.mat[c->s.prim[c->g.inst[c->g.tri[c->tri[t]].inst].prim].mat].name, "suit", 4)); if (skin) for (int k = 0; k < 3; k++) { const uint32_t v = c->all.ix[t * 3L + k]; c->root[v] = sg_scalp(&c->head, c->all.p[v]); m++; } }
     sg_char_fx(c); return m > 0;
 }
 static float sg_near(const SgSurf *m, VwV3 p, VwV3 *q, VwV3 *n) {      /* ponto da superficie mais perto */
