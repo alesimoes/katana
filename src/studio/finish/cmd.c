@@ -105,7 +105,7 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
         const SiV p = smf_pivot(m, pk, &what); si_xform(m, (SiQ){0, 0, 0, 1}, 1, si_mul(p, -1)); si_rep(rep, 0, "pivot: %s", what); const char k = o->parts ? o->parts[0] : 'a';
         if (k == 'l') smf_split_parts(&h, 'l', name); else if (k == 'a' && m->no > 1 && m->no <= 32) smf_split_parts(&h, 'n', name); else { smf_part_add(&h, name, "chassis", si_v(0, 0, 0)); for (int t = 0; t < m->nt; t++) m->T[t].obj = 0; }
     }
-    smf_open(&h); smf_groups(&h); smf_look(&h); if (o->opaque) { for (int t = 0; t < m->nt; t++) h.code[t] &= ~3; h.two[SMF_SOLID] = 1; } if (!m->nt) { si_fail("export the model again", "nothing can be seen"); goto end; }
+    smf_open(&h); smf_groups(&h); smf_look(&h); h.solid = o->opaque; if (o->opaque) { for (int t = 0; t < m->nt; t++) h.code[t] &= ~3; h.two[SMF_SOLID] = 1; } if (!m->nt) { si_fail("export the model again", "nothing can be seen"); goto end; }
     SiV lo, hi; si_box(m, &lo, &hi); const SiV sz = si_sub(hi, lo); const double D = si_len(sz); si_rep(rep, 0, "class %s: %.3f wide, %.3f high, %.3f long, in metres", C->n, sz.x, sz.y, sz.z);
     if (h.hidden) si_rep(rep, 0, "%ld triangles inside, which nobody sees, were dropped", h.hidden); if (h.turned) si_rep(rep, 0, "%ld triangles were inside out and were turned", h.turned);
 

@@ -3,7 +3,7 @@
 enum { SMF_SOLID, SMF_CUT, SMF_GLASS };      /* grupo: opaco, recorte, transparente */
 #define SMF_THREADS 4
 typedef struct { char name[64], bone[32]; SiV c; double r, width; int wheel, front; } SmfPart;      /* c: origem do no */
-typedef struct {
+typedef struct { int solid;
     SiModel m; Img *tx; int *code; SmfPart *part; int np;      /* code: por triangulo da alta */
     SiCar car; int two[3]; long hidden, turned;
 } SmfHigh;
