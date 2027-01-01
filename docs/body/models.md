@@ -14,6 +14,10 @@ katana body check woman.glb
 The same requests come from the studio (`ST_MAKER_BODY`, [`architecture.md`](../studio/architecture.md) section 4). For a finished character, with hair, relief,
 movement and pictures, use `StudioCharacter` ([generate.md](../studio/generate.md)).
 
+## A head made on its own
+
+`katana body head body.glb head.glb out.glb`: the network that makes a whole figure gives its face few points. A head made from a close portrait is scaled and placed over the head of the body (closest points, no rotation: both face +Z), the old head above the chin is cut away, and both go into one file with their own textures. The seam is a flat cut under the chin.
+
 ## A skeleton on a figure without one
 
 `katana body rig piece.glb out.glb` puts the 68 bone skeleton of the human generator on a standing figure made elsewhere (TRELLIS.2, or any static `.glb`): Y up, facing +Z, arms away from the body. A body of ours is posed to the measures of the piece (hands, elbows, crotch, knees) and each point of the piece copies its weights. Mesh, textures and materials stay. Above the neck everything follows the head; the hand is turned and sized to the hand of the piece, and each finger has its own bones (fingers fused in the mesh bend together).

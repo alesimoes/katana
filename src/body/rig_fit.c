@@ -187,22 +187,32 @@ static void rf_part(BdGlb *g, BdGlb *src, const RfMesh *M, int q, const char *ke
     BdJ *pr = bj_push(prims, bj_new(BJ_OBJ)), *a = bj_new(BJ_OBJ); bj_set(a, "POSITION", bj_num(bd_acc_add(g, P, nv, "VEC3", 5126, 34962, 1))); bj_set(a, "NORMAL", bj_num(bd_acc_add(g, N, nv, "VEC3", 5126, 34962, 0))); if (uv) bj_set(a, "TEXCOORD_0", bj_num(bd_acc_add(g, U, nv, "VEC2", 5126, 34962, 0))); if (tg) bj_set(a, "TANGENT", bj_num(bd_acc_add(g, T, nv, "VEC4", 5126, 34962, 0)));
     bj_set(pr, "attributes", a); bj_set(pr, "indices", bj_num(bd_acc_add(g, ix, ni, "SCALAR", 5125, 34963, 0))); if (mat >= 0) bj_set(pr, "material", bj_num(mat));
 }
+/* cabelo comprido da peca da cabeca (abaixo do corte, dos lados do pescoco, na frente) nao entra no corpo: cada lado gira inteiro para a
+ * frente em torno de um eixo atras da orelha, o tanto que livra a roupa; girar mantem o comprimento e o formato da tranca */
+static void rf_braids(const RfMesh *B, const char *kb, RfMesh *C, double s, BdV t, BdV c, double cut, double H) {
+    enum { NB = 96, GX = 64 }; const double dy = .008 * H, cell = .01 * H, yp = cut + .03 * H; double *front = BD_NEW(double, (size_t)GX * NB); for (int i = 0; i < GX * NB; i++) front[i] = -1e9;
+    for (int i = 0; i < B->nt; i++) { if (!kb[i]) continue; for (int e = 0; e < 3; e++) { const BdV p = B->p[B->tri[3 * i + e]]; const int x = (int)floor((p.x - c.x) / cell) + GX / 2, y = (int)floor((cut - p.y) / dy); if (x >= 0 && x < GX && y >= 0 && y < NB && p.z > front[(size_t)y * GX + x]) front[(size_t)y * GX + x] = p.z; } }
+    double zp[2] = {0, 0}; int zn[2] = {0, 0}; for (int v = 0; v < C->nv; v++) { const BdV p = bv_add(bv_mul(C->p[v], s), t); if (fabs(p.y - yp) < .02 * H && fabs(p.x - c.x) > .036 * H) { const int sd = p.x > c.x; zp[sd] += p.z; zn[sd]++; } }
+    double ang[2] = {0, 0}; for (int sd = 0; sd < 2; sd++) zp[sd] = zn[sd] ? zp[sd] / zn[sd] : c.z;
+    for (int v = 0; v < C->nv; v++) { const BdV p = bv_add(bv_mul(C->p[v], s), t); const int y = (int)floor((cut - p.y) / dy), x = (int)floor((p.x - c.x) / cell) + GX / 2, sd = p.x > c.x; if (y < 0 || y >= NB || x < 0 || x >= GX || fabs(p.x - c.x) < .04 * H || p.z < zp[sd] - .01 * H) continue; const double f = front[(size_t)y * GX + x]; if (f < -1e8) continue; const double need = f + .002 * H - p.z, a = need > 0 ? atan2(need, yp - p.y) : 0; if (a > ang[sd]) ang[sd] = a; }
+    for (int sd = 0; sd < 2; sd++) ang[sd] = fmin(ang[sd], .38);
+    for (int v = 0; v < C->nv; v++) { const BdV p = bv_add(bv_mul(C->p[v], s), t); const int sd = p.x > c.x; if (p.y >= yp || p.z < c.z - .02 * H) continue;
+        const double w = bd_clamp((fabs(p.x - c.x) - .032 * H) / (.012 * H), 0, 1) * bd_clamp((yp - p.y) / (.07 * H), 0, 1); if (w <= 0) continue; const double a = ang[sd] * w, ca = cos(a), sa = sin(a), ry = p.y - yp, rz = p.z - zp[sd];
+        const BdV q = bv(p.x, yp + ry * ca + rz * sa, zp[sd] + rz * ca - ry * sa), n = C->n[v]; C->p[v] = bv_mul(bv_sub(q, t), 1 / s); C->n[v] = bv(n.x, n.y * ca + n.z * sa, n.z * ca - n.y * sa); }
+    bd_free(front);
+}
 static void rf_head(const char *body, const char *head, const char *out, char *note, size_t cap) {
     RfMesh *B = rf_open(body), *C = rf_open(head); double lo, top, cx, hlo, htop, hcx; rf_ends(B->p, B->nv, &lo, &top, &cx); rf_ends(C->p, C->nv, &hlo, &htop, &hcx); const double H = top - lo, Hh = htop - hlo;
     BdV c = bv(cx, 0, 0); { BdV m; if (rf_slab(B->p, B->nv, top - .06 * H, .02 * H, cx, 0, .08 * H, &m)) c = m; }
     BdV *bp = BD_NEW(BdV, 900), *hp = BD_NEW(BdV, 5000); int nb = 0, nh = 0, all = 0; for (int i = 0; i < B->nv; i++) all += B->p[i].y > top - .125 * H && hypot(B->p[i].x - c.x, B->p[i].z - c.z) < .075 * H; const int sb = all / 900 + 1; for (int i = 0, k = 0; i < B->nv && nb < 900; i++) if (B->p[i].y > top - .125 * H && hypot(B->p[i].x - c.x, B->p[i].z - c.z) < .075 * H && k++ % sb == 0) bp[nb++] = B->p[i];
-    const int sh = C->nv / 5000 + 1; for (int i = 0; i < C->nv && nh < 5000; i += sh) hp[nh++] = C->p[i]; if (nb < 60) bd_fail("check the body", "no head was found on the body");
-    double best = 1e9, s = 1; BdV t = bv(0, 0, 0); for (int k = 0; k < 9; k++) { double sk = (.14 + .02 * k) * H / (.6 * Hh); BdV hm; if (!rf_slab(C->p, C->nv, htop - .28 * Hh, .05 * Hh, hcx, 0, Hh, &hm)) hm = bv(hcx, 0, 0); BdV tk = bv(c.x - sk * hm.x, top - sk * htop, c.z - sk * hm.z); const double e = rf_icp(bp, nb, hp, nh, &sk, &tk); if (e < best) { best = e; s = sk; t = tk; } }
+    if (nb < 60) bd_fail("check the body", "no head was found on the body");
+    static const double part[5] = { 1.0, .78, .6, .46, .36 }; const int sh = C->nv / 5000 + 1; double best = 1e9, s = 1; BdV t = bv(0, 0, 0);
+    for (int f = 0; f < 5; f++) { const double Hf = part[f] * Hh; nh = 0; for (int i = 0; i < C->nv && nh < 5000; i += sh) if (C->p[i].y > htop - Hf) hp[nh++] = C->p[i]; if (nh < 200) continue; BdV hm; if (!rf_slab(C->p, C->nv, htop - .28 * Hf, .05 * Hf, hcx, 0, Hh, &hm)) hm = bv(hcx, 0, 0);
+        for (int k = 0; k < 9; k++) { const double sk = (.14 + .02 * k) * H / (.6 * Hf); double s1 = sk; BdV t1 = bv(c.x - sk * hm.x, top - sk * htop, c.z - sk * hm.z); const double e = rf_icp(bp, nb, hp, nh, &s1, &t1); if (e < best) { best = e; s = s1; t = t1; } } }
     const double cut = top - .128 * H;      /* logo abaixo do queixo: gola, ombros e o resto do cabelo ficam os do corpo */
-    char *kb = BD_NEW(char, B->nt), *kh = BD_NEW(char, C->nt); int gone = 0;
-    for (int i = 0; i < C->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, C->p[C->tri[3 * i + e]]); m = bv_add(bv_mul(m, s / 3), t); kh[i] = m.y > cut - .012 * H; }
-    { const double cell = .016 * H; const unsigned hs = 1u << 17; int *first = BD_NEW(int, hs), *next = BD_NEW(int, C->nv); BdV *q = BD_NEW(BdV, C->nv); for (unsigned i = 0; i < hs; i++) first[i] = -1; for (int v = 0; v < C->nv; v++) { q[v] = bv_add(bv_mul(C->p[v], s), t); const unsigned k = rf_cell((int)floor(q[v].x / cell), (int)floor(q[v].y / cell), (int)floor(q[v].z / cell), hs - 1); next[v] = first[k]; first[k] = v; }
-      BdV mid = bv(0, 0, 0); int mn = 0; for (int v = 0; v < C->nv; v++) if (q[v].y > top - .1 * H) { mid = bv_add(mid, q[v]); mn++; } mid = mn ? bv_mul(mid, 1.0 / mn) : c;
-      for (int i = 0; i < B->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, B->p[B->tri[3 * i + e]]); m = bv_mul(m, 1.0 / 3); kb[i] = 1; if (m.y <= cut) continue;
-          int hit = hypot(m.x - mid.x, m.z - mid.z) < .052 * H && m.y < top + .01 * H; const int ix = (int)floor(m.x / cell), iy = (int)floor(m.y / cell), iz = (int)floor(m.z / cell);
-          for (int x = ix - 1; x <= ix + 1 && !hit; x++) for (int y = iy - 1; y <= iy + 1 && !hit; y++) for (int z = iz - 1; z <= iz + 1 && !hit; z++) for (int v = first[rf_cell(x, y, z, hs - 1)]; v >= 0 && !hit; v = next[v]) hit = bv_dist(q[v], m) < cell;
-          if (hit) { kb[i] = 0; gone++; } }
-      bd_free(first); bd_free(next); bd_free(q); }
+    char *kb = BD_NEW(char, B->nt), *kh = BD_NEW(char, C->nt); int gone = 0; for (int i = 0; i < C->nt; i++) kh[i] = 1;
+    for (int i = 0; i < B->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, B->p[B->tri[3 * i + e]]); m = bv_mul(m, 1.0 / 3); const double r = hypot(m.x - c.x, m.z - c.z); kb[i] = !((m.y > cut && r < .09 * H) || (m.y > top - .17 * H && r < .036 * H));      /* o pescoco antigo sai ate a gola: o da peca nova desce ate la */ gone += !kb[i]; }
+    rf_braids(B, kb, C, s, t, c, cut, H);
     /* um arquivo so: o binario, os acessos e o material da cabeca vao atras dos do corpo */
     BdGlb *g = B->g, *hg = C->g; BdJ *prims = bj_new(BJ_ARR); const int nmat = bj_need(g->root, "materials", BJ_ARR)->nv, ntex = bj_need(g->root, "textures", BJ_ARR)->nv, nimg = bj_need(g->root, "images", BJ_ARR)->nv, nsmp = bj_need(g->root, "samplers", BJ_ARR)->nv;
     BdJ *himg = bj_need(hg->root, "images", BJ_ARR);
