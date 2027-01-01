@@ -83,6 +83,13 @@ static char *rf_skins(const RfMesh *M, const char *tmp) {      /* quais pontos t
         bd_free(uv); free(im.rgba); }
     return o;
 }
+static char *rf_pinks(const RfMesh *M, const char *tmp) {
+    char *o = BD_NEW(char, M->nv);
+    for (int q = 0; q < M->np; q++) { const int f = M->part[q].first; const BdJ *at = bj_get(M->part[q].prim, "attributes"); RgbaImg im; int nu = 0; if (!bj_get(at, "TEXCOORD_0") || !rf_texture(M->g, M->part[q].prim, tmp, &im)) continue; double *uv = bd_acc_read(M->g, bj_i(at, "TEXCOORD_0", -1), 2, &nu);
+        for (int v = 0; v < nu && v < M->part[q].count; v++) { const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *c = im.rgba + 4 * ((size_t)y * im.w + x); o[f + v] = (char)(rf_skin(c) && c[1] < .8 * c[0]); }
+        bd_free(uv); free(im.rgba); }
+    return o;
+}
 /* tira os triangulos de mao da peca e poe as maos do doador na parte 0; devolve quantas maos trocou */
 static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *acc, const HuBone *B, int nb, const HbObj *base, const BdV *dp, const int *J, const double *W, int nd, const BdV *NA, double H) {
     int done = 0; double rgb[2][3]; char swap[2] = {0, 0}; char *gone = BD_NEW(char, M->nt);
@@ -269,13 +276,14 @@ static void rf_head(const char *body, const char *head, const char *out, char *n
     for (int i = 0; i < B->nv; i++) nbs += bs[i] && B->p[i].y > top - .125 * H && fabs(B->p[i].x - c.x) < .06 * H;
     for (int i = 0; i < C->nv; i++) ncs += cs[i];
     const int by_skin = nbs > 200 && ncs > 600;
+    char *pink = rf_pinks(C, tmp);      /* pele de ombro que o desenho da cabeca trouxe; cabelo claro tem o verde perto do vermelho e fica */
     BdV *bp = BD_NEW(BdV, 900), *hp = BD_NEW(BdV, 5000); int nb = 0, nh = 0, all = 0; for (int i = 0; i < B->nv; i++) all += (!by_skin || bs[i]) && B->p[i].y > top - .125 * H && hypot(B->p[i].x - c.x, B->p[i].z - c.z) < .075 * H; const int sb = all / 900 + 1; for (int i = 0, k = 0; i < B->nv && nb < 900; i++) if ((!by_skin || bs[i]) && B->p[i].y > top - .125 * H && hypot(B->p[i].x - c.x, B->p[i].z - c.z) < .075 * H && k++ % sb == 0) bp[nb++] = B->p[i];
     if (nb < 60) bd_fail("check the body", "no head was found on the body");
     static const double part[5] = { 1.0, .78, .6, .46, .36 }; const int sh = C->nv / 5000 + 1; double best = 1e9, s = 1; BdV t = bv(0, 0, 0);
     for (int f = 0; f < 5; f++) { const double Hf = part[f] * Hh; nh = 0; for (int i = 0; i < C->nv && nh < 5000; i += sh) if ((!by_skin || cs[i]) && C->p[i].y > htop - Hf) hp[nh++] = C->p[i]; if (nh < 200) continue; BdV hm; if (!rf_slab(C->p, C->nv, htop - .28 * Hf, .05 * Hf, hcx, 0, Hh, &hm)) hm = bv(hcx, 0, 0);
         for (int k = 0; k < 9; k++) { const double sk = (.14 + .02 * k) * H / (.6 * Hf); double s1 = sk; BdV t1 = bv(c.x - sk * hm.x, top - sk * htop, c.z - sk * hm.z); const double e = rf_icp(bp, nb, hp, nh, &s1, &t1); if (e < best) { best = e; s = s1; t = t1; } } }
     const double cut = top - .128 * H;      /* logo abaixo do queixo: gola, ombros e o resto do cabelo ficam os do corpo */
-    char *kb = BD_NEW(char, B->nt), *kh = BD_NEW(char, C->nt); int gone = 0; for (int i = 0; i < C->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, C->p[C->tri[3 * i + e]]); m = bv_add(bv_mul(m, s / 3), t); kh[i] = !(m.y < top - .165 * H && fabs(m.x - c.x) < .038 * H && m.z < c.z + .05 * H); }      /* a aba que sobra na base do pescoco desenhado */
+    char *kb = BD_NEW(char, B->nt), *kh = BD_NEW(char, C->nt); int gone = 0; for (int i = 0; i < C->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, C->p[C->tri[3 * i + e]]); m = bv_add(bv_mul(m, s / 3), t); kh[i] = !(m.y < top - .165 * H && (pink[C->tri[3 * i]] || (fabs(m.x - c.x) < .038 * H && m.z < c.z + .05 * H))); }      /* a aba que sobra na base do pescoco desenhado */
     for (int i = 0; i < B->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, B->p[B->tri[3 * i + e]]); m = bv_mul(m, 1.0 / 3); const double r = hypot(m.x - c.x, m.z - c.z); const int face = by_skin && bs[B->tri[3 * i]] && m.y > cut - .018 * H && fabs(m.x - c.x) < .06 * H; kb[i] = !(face || (m.y > cut && fabs(m.x - c.x) < .075 * H && m.z > c.z - .11 * H && m.z < c.z + .16 * H) || (m.y > cut && r < .09 * H) || (m.y > top - .17 * H && r < .036 * H));      /* o pescoco antigo sai ate a gola: o da peca nova desce ate la */ gone += !kb[i]; }
     rf_braids(B, kb, C, s, t, c, cut, H);
     /* um arquivo so: o binario, os acessos e o material da cabeca vao atras dos do corpo */
