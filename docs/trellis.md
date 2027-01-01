@@ -9,8 +9,15 @@ inside the engine, in C, with no Python and no external program. The model is TR
 what has run is the image input, the image encoder, the structure flow (on the card, 22 network calls in 264 s) and, with an
 invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode; the default 1024 cascade has not run). With the structure decoder on the machine (authorized
 2026-12-28), one real photo ran end to end in the 512 mode and the object that came out is the object of the photo, looked at in
-our own viewer (see "What ran with the real weights"). No output of a real weight was compared number by number with the public
-implementation.
+our own viewer (see "What ran with the real weights").
+
+**Compared with the official code, real weights (2027-01-01).** One picture, 512 mode; the official PyTorch modules on the CPU,
+given the same inputs katana had: image crop identical; image encoder identical (cosine 1.000000 on all 1029 tokens); first call
+of the structure, shape and material flow networks within 2e-5 (relative error); structure decoder the same 1357 voxels; shape
+decoder, with the same children chosen, within 5.4e-4 (100 of 1.6 million children on the threshold choose otherwise); material
+decoder within 9e-5. Not compared numerically: the 1024 flow networks and the mesh, the sampler and the mesh being checked by
+reading the official code. Faults seen in figures (closed eyes, merged arrows) are therefore in what the model gives at this size,
+not in these networks.
 See "What is done", "What ran with the real weights" and "What is missing".
 
 ## The pipeline (read from `pipeline.json`, the configs, the tensor shapes in the local files and the public code)
