@@ -160,6 +160,69 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
     #undef RF_Y
     #undef RF_BODY
 }
+/* ---------- a cabeca gerada a parte (a rede da o corpo todo com poucos pontos no rosto) entra no lugar da cabeca do corpo ---------- */
+static RfMesh *rf_open(const char *path) {
+    RfMesh *M = BD_NEW(RfMesh, 1); M->g = bd_glb_load(path); const BdJ *sc = bj_at(bj_get(M->g->root, "scenes"), bj_i(M->g->root, "scene", 0)), *ns = bj_get(sc, "nodes"); const RfM I = rf_id(); for (int i = 0; ns && i < ns->nv; i++) rf_walk(M, (int)ns->v[i]->n, &I); if (!M->nt) bd_fail("give a .glb with a mesh", "%s has no triangles", path); return M;
+}
+static void rf_ends(const BdV *p, int n, double *lo, double *top, double *cx) { double a = 1e9, b = -1e9, x0 = 1e9, x1 = -1e9; for (int i = 0; i < n; i++) { a = fmin(a, p[i].y); b = fmax(b, p[i].y); x0 = fmin(x0, p[i].x); x1 = fmax(x1, p[i].x); } *lo = a; *cx = (x0 + x1) / 2; double t = a; for (int i = 0; i < n; i++) if (fabs(p[i].x - *cx) < .015 * (b - a)) t = fmax(t, p[i].y); *top = t; }
+/* escala e posicao (sem girar: os dois olham para +Z) que poem a cabeca nova sobre a do corpo: ponto mais perto, sem os 30% piores */
+typedef struct { double d; int a, b; } RfPair;
+static int rf_pair_cmp(const void *x, const void *y) { const double a = ((const RfPair *)x)->d, b = ((const RfPair *)y)->d; return a < b ? -1 : a > b; }
+static double rf_icp(const BdV *bp, int nb, const BdV *hp, int nh, double *s, BdV *t) {
+    RfPair *pr = BD_NEW(RfPair, nb); double err = 1e9;
+    for (int it = 0; it < 25; it++) {
+        for (int i = 0; i < nb; i++) { double best = 1e18; int at = 0; const BdV q = bv_mul(bv_sub(bp[i], *t), 1 / *s); for (int j = 0; j < nh; j++) { const BdV d = bv_sub(hp[j], q); const double v = bv_dot(d, d); if (v < best) { best = v; at = j; } } pr[i].d = sqrt(best) * *s; pr[i].a = i; pr[i].b = at; }
+        qsort(pr, (size_t)nb, sizeof *pr, rf_pair_cmp); const int m = nb * 7 / 10; BdV bm = bv(0, 0, 0), hm = bm; err = 0; for (int k = 0; k < m; k++) { bm = bv_add(bm, bp[pr[k].a]); hm = bv_add(hm, hp[pr[k].b]); err += pr[k].d * pr[k].d; } bm = bv_mul(bm, 1.0 / m); hm = bv_mul(hm, 1.0 / m); err = sqrt(err / m);
+        double num = 0, den = 0; for (int k = 0; k < m; k++) { const BdV h = bv_sub(hp[pr[k].b], hm); num += bv_dot(h, bv_sub(bp[pr[k].a], bm)); den += bv_dot(h, h); } if (den > 1e-12) *s = bd_clamp(num / den, .3, 1.6); *t = bv_sub(bm, bv_mul(hm, *s));
+    }
+    bd_free(pr); return err;
+}
+static void rf_offset(BdJ *o, int tex) { for (int i = 0; o && i < o->nv; i++) { BdJ *v = o->v[i]; if (!v || (v->t != BJ_OBJ && v->t != BJ_ARR)) continue; const size_t l = v->key ? strlen(v->key) : 0; if (l > 7 && !strcmp(v->key + l - 7, "Texture")) bj_set(v, "index", bj_num(bj_i(v, "index", 0) + tex)); rf_offset(v, tex); } }
+/* uma parte com os triangulos que ficam, so com os vertices usados, ja no lugar (escala s, posicao t) */
+static void rf_part(BdGlb *g, BdGlb *src, const RfMesh *M, int q, const char *keep, double s, BdV t, int mat, BdJ *prims) {
+    const int f = M->part[q].first, n = M->part[q].count; const BdJ *at = bj_get(M->part[q].prim, "attributes"); int *to = BD_NEW(int, n), nv = 0, ni = 0, nu = 0, ng = 0; double *ix = BD_NEW(double, 3 * M->nt); for (int i = 0; i < n; i++) to[i] = -1;
+    for (int i = 0; i < M->nt; i++) { if (!keep[i] || M->tri[3 * i] < f || M->tri[3 * i] >= f + n) continue; for (int e = 0; e < 3; e++) { const int v = M->tri[3 * i + e] - f; if (to[v] < 0) to[v] = nv++; ix[ni++] = to[v]; } } if (!ni) return;
+    double *uv = bj_get(at, "TEXCOORD_0") ? bd_acc_read(src, bj_i(at, "TEXCOORD_0", -1), 2, &nu) : NULL, *tg = bj_get(at, "TANGENT") ? bd_acc_read(src, bj_i(at, "TANGENT", -1), 4, &ng) : NULL; double *P = BD_NEW(double, 3 * nv), *N = BD_NEW(double, 3 * nv), *U = BD_NEW(double, 2 * nv), *T = BD_NEW(double, 4 * nv);
+    for (int v = 0; v < n; v++) { const int k = to[v]; if (k < 0) continue; const BdV p = bv_add(bv_mul(M->p[f + v], s), t), nn = M->n[f + v]; P[3 * k] = p.x; P[3 * k + 1] = p.y; P[3 * k + 2] = p.z; N[3 * k] = nn.x; N[3 * k + 1] = nn.y; N[3 * k + 2] = nn.z; if (uv) { U[2 * k] = uv[2 * v]; U[2 * k + 1] = uv[2 * v + 1]; } if (tg) for (int e = 0; e < 4; e++) T[4 * k + e] = tg[4 * v + e]; }
+    BdJ *pr = bj_push(prims, bj_new(BJ_OBJ)), *a = bj_new(BJ_OBJ); bj_set(a, "POSITION", bj_num(bd_acc_add(g, P, nv, "VEC3", 5126, 34962, 1))); bj_set(a, "NORMAL", bj_num(bd_acc_add(g, N, nv, "VEC3", 5126, 34962, 0))); if (uv) bj_set(a, "TEXCOORD_0", bj_num(bd_acc_add(g, U, nv, "VEC2", 5126, 34962, 0))); if (tg) bj_set(a, "TANGENT", bj_num(bd_acc_add(g, T, nv, "VEC4", 5126, 34962, 0)));
+    bj_set(pr, "attributes", a); bj_set(pr, "indices", bj_num(bd_acc_add(g, ix, ni, "SCALAR", 5125, 34963, 0))); if (mat >= 0) bj_set(pr, "material", bj_num(mat));
+}
+static void rf_head(const char *body, const char *head, const char *out, char *note, size_t cap) {
+    RfMesh *B = rf_open(body), *C = rf_open(head); double lo, top, cx, hlo, htop, hcx; rf_ends(B->p, B->nv, &lo, &top, &cx); rf_ends(C->p, C->nv, &hlo, &htop, &hcx); const double H = top - lo, Hh = htop - hlo;
+    BdV c = bv(cx, 0, 0); { BdV m; if (rf_slab(B->p, B->nv, top - .06 * H, .02 * H, cx, 0, .08 * H, &m)) c = m; }
+    BdV *bp = BD_NEW(BdV, 900), *hp = BD_NEW(BdV, 5000); int nb = 0, nh = 0, all = 0; for (int i = 0; i < B->nv; i++) all += B->p[i].y > top - .125 * H && hypot(B->p[i].x - c.x, B->p[i].z - c.z) < .075 * H; const int sb = all / 900 + 1; for (int i = 0, k = 0; i < B->nv && nb < 900; i++) if (B->p[i].y > top - .125 * H && hypot(B->p[i].x - c.x, B->p[i].z - c.z) < .075 * H && k++ % sb == 0) bp[nb++] = B->p[i];
+    const int sh = C->nv / 5000 + 1; for (int i = 0; i < C->nv && nh < 5000; i += sh) hp[nh++] = C->p[i]; if (nb < 60) bd_fail("check the body", "no head was found on the body");
+    double best = 1e9, s = 1; BdV t = bv(0, 0, 0); for (int k = 0; k < 9; k++) { double sk = (.14 + .02 * k) * H / (.6 * Hh); BdV hm; if (!rf_slab(C->p, C->nv, htop - .28 * Hh, .05 * Hh, hcx, 0, Hh, &hm)) hm = bv(hcx, 0, 0); BdV tk = bv(c.x - sk * hm.x, top - sk * htop, c.z - sk * hm.z); const double e = rf_icp(bp, nb, hp, nh, &sk, &tk); if (e < best) { best = e; s = sk; t = tk; } }
+    const double cut = top - .128 * H;      /* logo abaixo do queixo: gola, ombros e o resto do cabelo ficam os do corpo */
+    char *kb = BD_NEW(char, B->nt), *kh = BD_NEW(char, C->nt); int gone = 0;
+    for (int i = 0; i < C->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, C->p[C->tri[3 * i + e]]); m = bv_add(bv_mul(m, s / 3), t); kh[i] = m.y > cut - .012 * H; }
+    { const double cell = .016 * H; const unsigned hs = 1u << 17; int *first = BD_NEW(int, hs), *next = BD_NEW(int, C->nv); BdV *q = BD_NEW(BdV, C->nv); for (unsigned i = 0; i < hs; i++) first[i] = -1; for (int v = 0; v < C->nv; v++) { q[v] = bv_add(bv_mul(C->p[v], s), t); const unsigned k = rf_cell((int)floor(q[v].x / cell), (int)floor(q[v].y / cell), (int)floor(q[v].z / cell), hs - 1); next[v] = first[k]; first[k] = v; }
+      BdV mid = bv(0, 0, 0); int mn = 0; for (int v = 0; v < C->nv; v++) if (q[v].y > top - .1 * H) { mid = bv_add(mid, q[v]); mn++; } mid = mn ? bv_mul(mid, 1.0 / mn) : c;
+      for (int i = 0; i < B->nt; i++) { BdV m = bv(0, 0, 0); for (int e = 0; e < 3; e++) m = bv_add(m, B->p[B->tri[3 * i + e]]); m = bv_mul(m, 1.0 / 3); kb[i] = 1; if (m.y <= cut) continue;
+          int hit = hypot(m.x - mid.x, m.z - mid.z) < .052 * H && m.y < top + .01 * H; const int ix = (int)floor(m.x / cell), iy = (int)floor(m.y / cell), iz = (int)floor(m.z / cell);
+          for (int x = ix - 1; x <= ix + 1 && !hit; x++) for (int y = iy - 1; y <= iy + 1 && !hit; y++) for (int z = iz - 1; z <= iz + 1 && !hit; z++) for (int v = first[rf_cell(x, y, z, hs - 1)]; v >= 0 && !hit; v = next[v]) hit = bv_dist(q[v], m) < cell;
+          if (hit) { kb[i] = 0; gone++; } }
+      bd_free(first); bd_free(next); bd_free(q); }
+    /* um arquivo so: o binario, os acessos e o material da cabeca vao atras dos do corpo */
+    BdGlb *g = B->g, *hg = C->g; BdJ *prims = bj_new(BJ_ARR); const int nmat = bj_need(g->root, "materials", BJ_ARR)->nv, ntex = bj_need(g->root, "textures", BJ_ARR)->nv, nimg = bj_need(g->root, "images", BJ_ARR)->nv, nsmp = bj_need(g->root, "samplers", BJ_ARR)->nv;
+    BdJ *himg = bj_need(hg->root, "images", BJ_ARR);
+    for (int i = 0; i < himg->nv; i++) { BdJ *im = himg->v[i]; const BdJ *v = bj_at(bj_get(hg->root, "bufferViews"), bj_i(im, "bufferView", -1)); if (!v) bd_fail("finish the head again", "the head texture is not inside the file"); const int bv_ = bd_view_add(g, hg->bin.p + (size_t)bj_d(v, "byteOffset", 0), (size_t)bj_d(v, "byteLength", 0), 0); bj_set(im, "bufferView", bj_num(bv_)); bj_push(bj_need(g->root, "images", BJ_ARR), im); }
+    BdJ *htex = bj_need(hg->root, "textures", BJ_ARR), *hsm = bj_need(hg->root, "samplers", BJ_ARR), *hmt = bj_need(hg->root, "materials", BJ_ARR);
+    for (int i = 0; i < hsm->nv; i++) bj_push(bj_need(g->root, "samplers", BJ_ARR), hsm->v[i]);
+    for (int i = 0; i < htex->nv; i++) { BdJ *x = htex->v[i]; bj_set(x, "source", bj_num(bj_i(x, "source", 0) + nimg)); if (bj_get(x, "sampler")) bj_set(x, "sampler", bj_num(bj_i(x, "sampler", 0) + nsmp)); bj_push(bj_need(g->root, "textures", BJ_ARR), x); }
+    for (int i = 0; i < hmt->nv; i++) { rf_offset(hmt->v[i], ntex); bj_push(bj_need(g->root, "materials", BJ_ARR), hmt->v[i]); }
+    for (int q = 0; q < B->np; q++) rf_part(g, B->g, B, q, kb, 1, bv(0, 0, 0), bj_i(B->part[q].prim, "material", -1), prims);
+    for (int q = 0; q < C->np; q++) rf_part(g, hg, C, q, kh, s, t, bj_i(C->part[q].prim, "material", 0) + nmat, prims);
+    BdJ *ms = bj_new(BJ_ARR), *me = bj_new(BJ_OBJ), *no = bj_new(BJ_OBJ), *ns = bj_new(BJ_ARR), *scs = bj_new(BJ_ARR), *sc = bj_new(BJ_OBJ), *rn = bj_new(BJ_ARR);
+    bj_set(me, "name", bj_str("body")); bj_set(me, "primitives", prims); bj_push(ms, me); bj_set(g->root, "meshes", ms); bj_set(no, "name", bj_str("body")); bj_set(no, "mesh", bj_num(0)); bj_push(ns, no); bj_set(g->root, "nodes", ns); bj_push(rn, bj_num(0)); bj_set(sc, "nodes", rn); bj_push(scs, sc); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
+    bd_glb_save(g, out); snprintf(note, cap, "head fitted: scale %.3f, %.1f mm from the old one, %d triangles of the old head removed", s, 1000 * best, gone);
+}
+static int body_head_main(int argc, char **argv) {
+    if (argc < 3) { fprintf(stderr, "usage: katana body head <body.glb> <head.glb> <out.glb>   puts a head made on its own (more detail) on a standing figure (docs/body/models.md)\n"); return 2; }
+    StAsk a; StGot g; memset(&a, 0, sizeof a); memset(&g, 0, sizeof g); a.id = "head"; a.spec = "{}"; a.out = argv[2]; a.seed = 1; char note[300] = "";
+    bd_begin(&a); if (setjmp(g_bd.jb)) { bd_end(&g, 0); fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 1; }
+    rf_head(argv[0], argv[1], argv[2], note, sizeof note); bd_end(&g, 1); printf("saved %s\n%s\n", argv[2], note); return 0;
+}
 static int body_rig_main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: katana body rig <piece.glb> <out.glb> [woman]   puts our skeleton on a standing figure without one (docs/body/models.md)\n"); return 2; }
     StAsk a; StGot g; memset(&a, 0, sizeof a); memset(&g, 0, sizeof g); a.id = "rig"; a.spec = "{}"; a.out = argv[1]; a.seed = 1; char note[300] = "";

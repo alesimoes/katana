@@ -32,6 +32,7 @@
 static int body_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "check")) return body_check_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "make")) return body_make_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "head")) return body_head_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "rig")) return body_rig_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "wardrobe")) return wr_list_main(argc > 1 ? argv[1] : NULL);
     fprintf(stderr, "usage: katana body check <file.glb> [options]            (docs/body/check.md)\n       katana body make '<description in JSON>' <out.glb> [triangles]   (docs/body/models.md)\n       katana body wardrobe [\"clothes in words\"]                       (docs/body/wardrobe.md)\n"); return 2;
