@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2027-01-01, neural characters that move)
+
+Special characters (armor, orc, demon, robot) are made by `katana studio make-object` with TRELLIS.2 and then get our skeleton (`katana body rig`, `src/body/rig_fit.c`), finger bones and movements,
+including flight (`data/motion/extra/flight.json`) and opening and closing the hands (`hands.json`). The playbook is `data/guide/recipes/figure.md`.
+Tried on one armor piece. Not tried: a full `make-object` run with the new rig step, the agent in chat, and the figure inside a Godot or Unreal game.
+Open: rougher skin and faces than the person generator (the loss happens in our finish step, not only in the network), weak metal and lights, no skeleton on the distance copies.
+
 ## Update (2026-12-30, a medieval game that can be played)
 
 Branch `game`. A medieval project starts with a whole mission (`docs/studio/director.md`), and both players (Godot, browser) have a map, save, sound, hair and compressed textures.

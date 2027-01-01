@@ -1,7 +1,7 @@
 /* ---------- studio/object/cmd.c: katana studio make-object: de uma frase ao objeto pronto, e ao recurso de FiveM (docs/studio/make-object.md) ----------
  * Etapas, cada uma num processo proprio, uma por vez na memoria: imagem (render), forma e material (trellis), acabamento (studio finish), recurso
  * (studio ship). O que cada uma grava fica em <pasta>/work; o mesmo pedido, chamado de novo, segue da primeira que falta. */
-typedef struct { const char *text, *look, *photo, *out, *name, *cls, *axis, *way; double size; long seed; int fivem, plan; } ObOpt;
+typedef struct { const char *text, *look, *photo, *out, *name, *cls, *axis, *way; double size; long seed; int fivem, plan, rig; } ObOpt;
 typedef struct { ObOpt o; ObAsk a; char dir[1200], name[24], cls[40], axis[10], key[1700]; double size, t0; int step, steps, said; double last; } ObJob;
 
 static double ob_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
@@ -64,6 +64,7 @@ static int ob_picture(ObJob *j) {
     for (int t = 0; t < 4; t++) {
         snprintf(pr, sizeof pr, "%s %s.%s The whole object is visible and centered, with wide empty margin on every side, seen from a three-quarter view slightly above. It floats in front of a perfectly plain, uniform, solid %s background, with no floor, no shadow, no reflection, no text, no logo, no people and no other object. Even soft light from all sides, sharp focus, realistic materials, high detail.",
             j->o.photo ? "Studio product photograph of only the object of the reference image, the same shape, colors and materials:" : "Studio product photograph of a single", j->a.en, ob_form(j), dark ? "dark neutral gray" : "light gray");
+        if (j->o.rig) snprintf(pr, sizeof pr, "Full body character reference of %s. One single figure standing upright, seen exactly from the front, both arms straight and held clearly away from the body, hands open and empty, legs apart, the whole figure from head to feet visible with wide empty margin. Perfectly plain, uniform, solid %s background, no floor, no shadow, no text, no other object. Even soft light, sharp focus, realistic materials, high detail.", j->a.en, dark ? "dark neutral gray" : "pure white");
         char sd[24], nw[1400]; snprintf(sd, sizeof sd, "%ld", j->o.seed + t * 101); snprintf(nw, sizeof nw, "%s", ob_path(j, "new.png")); remove(nw); const char *a[24] = {"render", "generate", "--engine", "flux", "--prompt", pr, "--size", "1024x1024", "--steps", "4", "--seed", sd, "--out", nw}; int n = 14; if (j->o.photo) { a[n++] = "--init"; a[n++] = j->o.photo; } a[n] = NULL;
         const int rc = ob_run(j, "picture.log", NULL, a); if (rc || !ob_have(nw)) { printf("error: the picture was not made (exit code %d)\n", rc); ob_tail(j, "picture.log", 4); return 0; }
         if (ob_cut(nw, cut, 0, why, sizeof why)) { rename(nw, ref); ob_say(j, "picture: ready, %s", ref); return 1; } if (strstr(why, "blends")) dark = !dark; if (t < 3) ob_say(j, "picture: %s; drawing another", why); rename(nw, ref);
@@ -105,6 +106,18 @@ static int ob_ship(ObJob *j) {
     }
     if (j->a.way == 'V' && !wheels) printf("note: it is an object to look at, it does not drive\n"); if (ob_in("bat|axe|knife|sword|pistol|smg|rifle|shotgun|sniper", j->cls)) printf("note: in the game it is an object, not a weapon that hits: a weapon needs its own data and animations, which katana does not write\n"); return 1;
 }
+/* ---- figura em pe: gerada de frente, ganha o nosso esqueleto e os movimentos (body rig, studio life) ---- */
+static int ob_figure(const char *s) {
+    static const char W[] = "|person|man|woman|human|character|knight|warrior|soldier|armor|armour|orc|demon|robot|cyborg|monster|wizard|mage|zombie|ogre|troll|ninja|pirate|alien|dwarf|gnome|pessoa|homem|mulher|humano|personagem|cavaleiro|guerreiro|soldado|armadura|orco|demonio|robo|ciborgue|monstro|mago|zumbi|ogro|pirata|anao|gnomo|";
+    static const char NOT[] = "|statue|bust|figurine|toy|estatua|busto|boneco|stand|suporte|"; int yes = 0; char w[40];
+    while (s && *s) { int n = 0; while (*s && (isalpha((unsigned char)*s) || (unsigned char)*s >= 128)) { if (n < 36) w[n++] = (char)tolower((unsigned char)*s); s++; } if (n) { char k[44]; snprintf(k, sizeof k, "|%.*s|", n, w); if (strstr(NOT, k)) return 0; yes |= strstr(W, k) != NULL; } if (*s) s++; }
+    return yes;
+}
+static void ob_alive(ObJob *j) {
+    char glb[1400], rig[1400], live[1400]; snprintf(glb, sizeof glb, "%s/%s.glb", j->dir, j->name); snprintf(rig, sizeof rig, "%s/%s_rig.glb", j->dir, j->name); snprintf(live, sizeof live, "%s/%s_live.glb", j->dir, j->name);
+    ob_say(j, "skeleton: fitting ours to the figure, then the movements"); const char *const a[] = {"body", "rig", glb, rig, NULL}; if (ob_run(j, "rig.log", NULL, a) || !ob_have(rig)) { printf("NOT DONE (tell the user): the skeleton could not be fitted, the figure does not move\n"); ob_tail(j, "rig.log", 3); return; }
+    const int fly = strstr(j->a.en, "fly") || strstr(j->a.en, "wing") || strstr(j->a.en, "jet") || (j->o.text && (strstr(j->o.text, "voa") || strstr(j->o.text, "voo"))); const char *const b[] = {"studio", "life", rig, "-o", live, "--moves", fly ? "parado, andar, correr, pular, soco, chute, open_close_hands, take_off, hover, fly, fly_fist, fly_land" : "parado, andar, correr, pular, soco, chute, open_close_hands", NULL}; if (ob_run(j, "life.log", NULL, b) || !ob_have(live)) { printf("with skeleton, no movements: %s\n", rig); ob_tail(j, "life.log", 3); return; } printf("with movements: %s\n", live);
+}
 /* ---- o pedido ---- */
 static const char OB_HELP[] =
     "katana studio make-object \"<words>\" [--fivem]     any object from one sentence, in English or Portuguese:\n"
@@ -113,6 +126,7 @@ static const char OB_HELP[] =
     "  --photo F        start from this photo (plain background or transparent PNG is best) instead of a drawn picture\n"
     "  --size M         real size in metres of the longest side, or 80cm; needed when the object is not a known one\n"
     "  --look \"...\"     how it looks, in English, for the drawn picture\n"
+    "  --rig            the figure stands up with our skeleton and movements (on by itself for a person, armor, orc, robot...)\n"
     "  --name N, -o F   file name and folder (default objects/<name>)\n"
     "  --class C        katana studio finish classes; --axis height|width|length|longest\n"
     "  --way code|image bat, crate, barrel, drum, weapons, motorcycle, bicycle, skateboard, balls, punching bag, weight bench, pull up bar, treadmill, net, goal and skipping rope are made by code in seconds; image forces the picture and the 3D model\n"
@@ -120,7 +134,7 @@ static const char OB_HELP[] =
     "The same request again goes on from where it stopped.\n";
 static int ob_opts(int argc, char **argv, ObOpt *o) {
     for (int i = 0; i < argc; i++) {
-        const char *a = argv[i]; if (!strcmp(a, "--fivem")) { o->fivem = 1; continue; } if (!strcmp(a, "--plan")) { o->plan = 1; continue; } if (a[0] != '-') { if (o->text) return ob_bad("put the whole request between quotes", "too many arguments: %s", a); o->text = a; continue; }
+        const char *a = argv[i]; if (!strcmp(a, "--fivem")) { o->fivem = 1; continue; } if (!strcmp(a, "--plan")) { o->plan = 1; continue; } if (!strcmp(a, "--rig")) { o->rig = 1; continue; } if (a[0] != '-') { if (o->text) return ob_bad("put the whole request between quotes", "too many arguments: %s", a); o->text = a; continue; }
         if (i + 1 >= argc) return ob_bad("katana studio make-object help", "%s needs a value, or is not an option", a); const char *v = argv[++i]; char *e;
         if (!strcmp(a, "-o")) o->out = v; else if (!strcmp(a, "--photo")) o->photo = v; else if (!strcmp(a, "--look")) o->look = v; else if (!strcmp(a, "--name")) o->name = v; else if (!strcmp(a, "--class")) o->cls = v; else if (!strcmp(a, "--axis")) o->axis = v; else if (!strcmp(a, "--way")) o->way = v; else if (!strcmp(a, "--seed")) o->seed = atol(v);
         else if (!strcmp(a, "--size")) { o->size = strtod(v, &e); while (*e == ' ') e++; const double m = *e ? ob_metre(e) : 1; if (!(o->size * m > .005 && o->size * m < 60)) return ob_bad("--size 0.85 or --size 85cm", "size \"%s\" is not a size in metres", v); o->size *= m; } else return ob_bad("katana studio make-object help", "%s is not an option", a);
@@ -130,16 +144,18 @@ static int ob_opts(int argc, char **argv, ObOpt *o) {
 /* o que vai ser feito; 0: o erro ja foi escrito */
 static int ob_plan(ObJob *j) {
     ObOpt *o = &j->o; ObAsk *a = &j->a; char err[600], b[60]; if (!ob_read(o->text ? o->text : o->look ? o->look : "", o->look, a, err, sizeof err)) { printf("error: %s\n", err); return 0; }
+    if (!o->rig) o->rig = (!a->way || a->way == 'p') && (ob_figure(o->text) || ob_figure(o->look)); if (o->rig) a->way = 0;
     if (a->way == 'p') return ob_bad("StudioCharacter(...) (katana studio generate person)", "a person is made by another tool"); if (a->way == 'h') return ob_bad("StudioWorld(kind=\"house\", ...)", "a building or a city is made by another tool");
     o->fivem |= a->fivem; if (o->fivem && a->way && strchr("12", a->way) && !(o->way && !strcmp(o->way, "code"))) a->way = 'V'; if (o->way && strcmp(o->way, "auto")) { const char w = a->n ? a->n->way : 0; if (!strcmp(o->way, "image")) a->way = a->way == 'V' || (a->way && strchr("12", a->way)) ? 'V' : 0; else if (!strcmp(o->way, "code") && strchr(OB_CODE, w) && w) a->way = w; else return ob_bad("leave way out", "way \"%.30s\" is not possible for this object", o->way); }
     if (o->photo) { if (access(o->photo, R_OK)) return ob_bad("give the path of a PNG or JPEG", "cannot read the photo %s", o->photo); if (a->way != 'V') a->way = 0; }
-    snprintf(j->cls, sizeof j->cls, "%s", o->cls ? o->cls : a->n ? a->n->cls : "object"); const char *car; if (!smf_class(j->cls, &car)) return ob_bad("katana studio finish classes", "class \"%.40s\" does not exist", j->cls);
+    snprintf(j->cls, sizeof j->cls, "%s", o->cls ? o->cls : o->rig ? "statue" : a->n ? a->n->cls : "object"); const char *car; if (!smf_class(j->cls, &car)) return ob_bad("katana studio finish classes", "class \"%.40s\" does not exist", j->cls);
     j->size = o->size > 0 ? o->size : a->size; const char ax = o->size > 0 ? 'm' : a->axis; snprintf(j->axis, sizeof j->axis, "%s", o->axis ? o->axis : ax == 'h' ? "height" : ax == 'w' ? "width" : ax == 'l' ? "length" : ax == 'm' ? "longest" : "");
+    if (o->rig) { if (!(o->size > 0)) j->size = 1.8; snprintf(j->axis, sizeof j->axis, "height"); }
     if (!(j->size > 0) && !strcmp(j->cls, "object")) return ob_bad("the same call with size=<longest side in metres> (--size 0.4)", "the real size of \"%.200s\" is not known here", a->en);
     if (j->size > 60) return ob_bad("give the size in metres", "%.0f m is too big for an object", j->size);
     sh_name(o->name && o->name[0] ? o->name : a->name, j->name, 20); if (a->way == 'v') return 1;
     uint64_t ph = 0; if (o->photo) { size_t n; char *p = stu_slurp(o->photo, &n); if (p) ph = stu_hash(p, n); free(p); }
-    snprintf(j->key, sizeof j->key, "1 way=%c seed=%ld photo=%016llx body=%06x%d grip=%06x%d metal=%d worn=%d tape=%d\n%s\n", a->way && a->way != 'V' ? a->way : 'i', o->seed, (unsigned long long)ph, a->col, a->has_col, a->grip, a->has_grip, a->metal, a->worn, a->tape, a->way && a->way != 'V' ? "" : a->en);
+    snprintf(j->key, sizeof j->key, "1 way=%c seed=%ld photo=%016llx body=%06x%d grip=%06x%d metal=%d worn=%d tape=%d rig=%d\n%s\n", a->way && a->way != 'V' ? a->way : 'i', o->seed, (unsigned long long)ph, a->col, a->has_col, a->grip, a->has_grip, a->metal, a->worn, a->tape, o->rig, a->way && a->way != 'V' ? "" : a->en);
     /* sem pasta pedida, outro pedido com o mesmo nome fica como esta, e este ganha _2 */
     if (o->out && o->out[0]) { snprintf(j->dir, sizeof j->dir, "%s", o->out); return 1; }
     snprintf(b, sizeof b, "%s", j->name); for (int k = 1; k < 100; k++) { if (k > 1) { char t[8]; const int l = snprintf(t, sizeof t, "_%d", k); snprintf(j->name, sizeof j->name, "%.*s%s", 20 - l, b, t); } snprintf(j->dir, sizeof j->dir, "objects/%s", j->name); size_t n; char *was = stu_slurp(ob_path(j, "request.txt"), &n); const int free_ = !was, mine = was && !strcmp(was, j->key); free(was); if (mine || (free_ && access(j->dir, F_OK))) return 1; }
@@ -167,6 +183,7 @@ static int ob_main(int argc, char **argv) {
         if (!ob_have(p)) { ob_say(j, "shape: %s, modelled here", j->a.n->en); if (!ob_shape(w, &k, tmp) || rename(tmp, p)) return !ob_bad("choose another folder", "%s cannot be written", p); } else ob_say(j, "shape: kept from the last time");
     } else { if (!ob_picture(j)) return 1; j->step++; if (!ob_solid(j)) return 1; }
     j->step++; if (!ob_finish(j, code)) return 1; if (j->o.fivem) { j->step++; if (!ob_ship(j)) return 1; }
+    if (j->o.rig) ob_alive(j);
     ob_show(j, "finish.log", "DEFECT", 4); ob_show(j, "finish.log", "class ", 1); ob_show(j, "finish.log", "triangles by distance", 1); printf("model: %s/%s.glb\npicture: %s/%s.png\n", j->dir, j->name, j->dir, j->name); if (code && gr_letter(w)) printf("moving parts and places of hands, feet and seat: %s/%s_rig.glb\n", j->dir, j->name); { char ph[1400]; snprintf(ph, sizeof ph, "%s/%s_photo.png", j->dir, j->name); if (ob_have(ph)) printf("photo: %s\n", ph); } ob_cant(j); { size_t n2; char *t = stu_slurp(ob_path(j, "finish.log"), &n2), *q = t ? strstr(t, "openings up to ") : NULL; if (q) printf("NOT DONE (tell the user): %.*s\n", (int)strcspn(q, "\n"), q); q = t ? strstr(t, "the shape differs ") : NULL; if (q) printf("NOT DONE (tell the user): %.*s\n", (int)strcspn(q, "\n"), q); free(t); }
     if (!code && !j->o.photo && (j->a.odd[0] || strchr(j->a.en, ','))) printf("not certain (compare with the picture and tell the user what is missing): %s\n", strchr(j->a.en, ',') ? strchr(j->a.en, ',') + 2 : j->a.odd);
     printf("studio make-object: ok, %.0f s\n", ob_now() - t0); return 0;

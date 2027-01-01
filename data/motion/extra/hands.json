@@ -1,0 +1,6 @@
+{"poses": {
+"hands_up": {"footL":[0.12,0,0.12],"footR":[-0.12,0,0.1],"handL":[0.06,-0.42,0.70],"handR":[-0.06,-0.42,0.70],"palmL":-20,"palmR":-20,"gripL":0.0,"gripR":0.0,"head":[0,10,0]}
+},
+"moves": [
+{"name":"open_close_hands","words":"abrir e fechar a mao|abrir a mao|fechar a mao|abrir as maos|punho","say":"raises both hands, closes the fists and opens them","group":"hands","set":"hands","base":"hands_up","loop":1,"time":2.0,"keys":[[0.25,{"gripL":0.0,"gripR":0.0}],[0.9,{"gripL":1,"gripR":1}],[1.25,{"gripL":1,"gripR":1}],[1.85,{"gripL":0.0,"gripR":0.0}]]}
+]}

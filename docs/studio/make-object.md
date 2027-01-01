@@ -27,6 +27,10 @@ katana studio make-object "taco azul" --plan        # what was understood, nothi
 - **Progress** is one short line per step, and about one per minute in the 3D step. Complete logs: `<folder>/work/*.log`.
 - **A picture is checked** before the long step: plain background, one object, not cut by the edge. Up to 4 are drawn. A photo with a busy background goes through the image model, which takes the object out of it; that object is a redrawing, not the pixels of the photo.
 
+## Figures that move
+
+A standing figure (a person, armor, orc, demon, robot...; or any request with `--rig`) is drawn from the front with the arms away from the body, made by TRELLIS.2, finished, and then gets our skeleton (`katana body rig`) and movements (`studio life`): `<name>_rig.glb` and `<name>_live.glb`. The height is `--size` (1.8 m if not given). Fingers have their own bones; the copies for distance have no skeleton.
+
 ## Words
 
 `src/studio/object/words.c` holds about 170 objects with their class and real size, colors, materials and sizes in the text ("80 cm", "5 metros de altura"). The real size of an object that is not there is asked for (`size`), never guessed. Words it does not know go to the image model as they are; `look` (English) replaces the whole description.

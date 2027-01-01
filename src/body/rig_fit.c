@@ -1,0 +1,161 @@
+/* ---------- body/rig_fit.c: poe o nosso esqueleto numa peca parada com forma de gente (a que sai da geracao 3D) ----------
+ * Um corpo nosso, com esqueleto e pesos, e levado ate as medidas da peca (maos, cotovelos, virilha, joelhos) e cada ponto da peca copia dele a que
+ * ossos responde. A peca mantem malha, textura e material; ganha JOINTS_0, WEIGHTS_0 e a pele "rig" (docs/body/models.md). A peca: Y para cima,
+ * de frente para +Z, bracos afastados do corpo. */
+typedef struct { BdGlb *g; BdV *p, *n; int *tri; int nv, nt, cv, ct, np; struct { BdJ *prim, *mesh; int first, count; } part[64]; } RfMesh;
+typedef struct { double m[16]; } RfM;
+static RfM rf_id(void) { RfM r = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}; return r; }
+static RfM rf_mul(const RfM *a, const RfM *b) { RfM r; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { double s = 0; for (int k = 0; k < 4; k++) s += a->m[4 * i + k] * b->m[4 * k + j]; r.m[4 * i + j] = s; } return r; }
+static BdV rf_pt(const RfM *m, BdV p, double w) { return bv(m->m[0] * p.x + m->m[1] * p.y + m->m[2] * p.z + w * m->m[3], m->m[4] * p.x + m->m[5] * p.y + m->m[6] * p.z + w * m->m[7], m->m[8] * p.x + m->m[9] * p.y + m->m[10] * p.z + w * m->m[11]); }
+static RfM rf_node(const BdJ *n) {
+    RfM r = rf_id(); const BdJ *mx = bj_get(n, "matrix");
+    if (mx && mx->nv == 16) { for (int c = 0; c < 4; c++) for (int k = 0; k < 4; k++) r.m[4 * k + c] = mx->v[4 * c + k]->n; return r; }
+    double t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1}, s[3] = {1, 1, 1}; const BdJ *a = bj_get(n, "translation"), *b = bj_get(n, "rotation"), *c = bj_get(n, "scale");
+    for (int i = 0; a && i < 3 && i < a->nv; i++) t[i] = a->v[i]->n; for (int i = 0; b && i < 4 && i < b->nv; i++) q[i] = b->v[i]->n; for (int i = 0; c && i < 3 && i < c->nv; i++) s[i] = c->v[i]->n;
+    const double x = q[0], y = q[1], z = q[2], w = q[3], R[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)};
+    for (int i = 0; i < 3; i++) { for (int j = 0; j < 3; j++) r.m[4 * i + j] = R[3 * i + j] * s[j]; r.m[4 * i + 3] = t[i]; } return r;
+}
+static void rf_walk(RfMesh *M, int id, const RfM *up) {
+    const BdJ *nodes = bj_get(M->g->root, "nodes"), *n = bj_at(nodes, id); if (!n) return; const RfM l = rf_node(n), w = rf_mul(up, &l);
+    const int mi = bj_i(n, "mesh", -1); BdJ *mesh = mi >= 0 ? bj_at(bj_get(M->g->root, "meshes"), mi) : NULL;
+    if (bj_get(n, "skin")) bd_fail("give a piece without a skeleton", "the piece already has a skeleton");
+    const BdJ *pr = mesh ? bj_get(mesh, "primitives") : NULL;
+    for (int q = 0; pr && q < pr->nv && M->np < 64; q++) {
+        BdJ *p = pr->v[q], *at = bj_get(p, "attributes"); int nv = 0, nn = 0, ni = 0; double *P = bd_acc_read(M->g, bj_i(at, "POSITION", -1), 3, &nv), *N = bj_get(at, "NORMAL") ? bd_acc_read(M->g, bj_i(at, "NORMAL", -1), 3, &nn) : NULL, *I = bj_get(p, "indices") ? bd_acc_read(M->g, bj_i(p, "indices", -1), 1, &ni) : NULL; if (!I) ni = nv;
+        if (M->nv + nv > M->cv) { M->cv = (M->nv + nv) * 2; M->p = bd_realloc(M->p, sizeof(BdV) * (size_t)M->cv); M->n = bd_realloc(M->n, sizeof(BdV) * (size_t)M->cv); }
+        if (M->nt + ni / 3 > M->ct) { M->ct = (M->nt + ni / 3) * 2; M->tri = bd_realloc(M->tri, sizeof(int) * 3 * (size_t)M->ct); }
+        for (int v = 0; v < nv; v++) { M->p[M->nv + v] = rf_pt(&w, bv(P[3 * v], P[3 * v + 1], P[3 * v + 2]), 1); M->n[M->nv + v] = N ? bv_norm(rf_pt(&w, bv(N[3 * v], N[3 * v + 1], N[3 * v + 2]), 0)) : bv(0, 0, 0); }
+        for (int t = 0; t < ni / 3; t++) for (int e = 0; e < 3; e++) { const int k = I ? (int)I[3 * t + e] : 3 * t + e; if (k < 0 || k >= nv) bd_fail(g_bd_bad, "bad index in the piece"); M->tri[3 * (M->nt) + e] = M->nv + k; if (e == 2) M->nt++; }
+        M->part[M->np].prim = p; M->part[M->np].mesh = mesh; M->part[M->np].first = M->nv; M->part[M->np].count = nv; M->np++; M->nv += nv; bd_free(P); bd_free(N); bd_free(I);
+    }
+    const BdJ *ch = bj_get(n, "children"); for (int i = 0; ch && i < ch->nv; i++) rf_walk(M, (int)ch->v[i]->n, &w);
+}
+/* centro dos pontos numa fatia de altura, de um lado; 0 se nao ha nenhum */
+static int rf_slab(const BdV *p, int n, double y, double dy, double cx, int side, double reach, BdV *o) {
+    BdV s = bv(0, 0, 0); int c = 0; for (int i = 0; i < n; i++) { const double x = p[i].x - cx; if (fabs(p[i].y - y) > dy || (side && x * side < 0) || fabs(x) > reach) continue; s = bv_add(s, p[i]); c++; } if (!c) return 0; *o = bv_mul(s, 1.0 / c); return 1;
+}
+typedef struct { double floor, top, crotch, cx, cz, H; BdV hand[2]; } RfBody;      /* hand: 0 esquerda (+X), 1 direita */
+static RfBody rf_measure(const BdV *p, int n) {
+    RfBody b; memset(&b, 0, sizeof b); double lo = 1e9, hi = -1e9, x0 = 1e9, x1 = -1e9; for (int i = 0; i < n; i++) { lo = fmin(lo, p[i].y); hi = fmax(hi, p[i].y); x0 = fmin(x0, p[i].x); x1 = fmax(x1, p[i].x); } b.cx = (x0 + x1) / 2; b.floor = lo;
+    const double R = hi - lo; double top = lo; for (int i = 0; i < n; i++) if (fabs(p[i].x - b.cx) < .015 * R) top = fmax(top, p[i].y); b.top = top; b.H = top - lo;      /* o alto da cabeca, no meio: chifre e aba nao contam */
+    b.crotch = lo + .47 * b.H; double cr = 1e9; for (int i = 0; i < n; i++) if (fabs(p[i].x - b.cx) < .006 * b.H && p[i].y > lo + .30 * b.H && p[i].y < lo + .58 * b.H) cr = fmin(cr, p[i].y); if (cr < 1e8) b.crotch = cr;
+    BdV c; b.cz = rf_slab(p, n, lo + .66 * b.H, .03 * b.H, b.cx, 0, .08 * b.H, &c) ? c.z : 0;
+    for (int s = 0; s < 2; s++) { const int side = s ? -1 : 1; double far = 0; for (int i = 0; i < n; i++) { const double y = (p[i].y - lo) / b.H, x = (p[i].x - b.cx) * side; if (y > .33 && y < .64) far = fmax(far, x); }
+        BdV sum = bv(0, 0, 0); int m = 0; for (int i = 0; i < n; i++) { const double y = (p[i].y - lo) / b.H, x = (p[i].x - b.cx) * side; if (y > .33 && y < .64 && x > far - .055 * b.H) { sum = bv_add(sum, p[i]); m++; } }
+        if (!m) bd_fail("draw the figure standing, with the arms away from the body", "no hand was found on one side"); b.hand[s] = bv_mul(sum, 1.0 / m); }
+    return b;
+}
+static int rf_bone(const HuBone *B, int nb, const char *name, int s) { char n[40]; if (s >= 0) snprintf(n, sizeof n, "%s_%c", name, s ? 'R' : 'L'); else snprintf(n, sizeof n, "%s", name); for (int i = 0; i < nb; i++) if (!strcmp(B[i].name, n)) return i; return -1; }
+/* leva um ponto preso ao osso a-b ate o osso na-nb: gira, estica ao longo e engrossa por k */
+typedef struct { BdV a, na; RfM rot; BdV d; double k, along; } RfBoneMap;
+static RfBoneMap rf_map(BdV a, BdV b, BdV na, BdV nbv, double k) {
+    RfBoneMap m; m.a = a; m.na = na; m.k = k; const double l = bv_dist(a, b), nl = bv_dist(na, nbv); m.along = l > 1e-6 ? bd_clamp(nl / (k * l), .6, 1.7) : 1; m.d = l > 1e-6 ? bv_norm(bv_sub(b, a)) : bv(0, 1, 0);
+    const BdM r = bm_trs(bv(0, 0, 0), bq_between(m.d, nl > 1e-6 ? bv_norm(bv_sub(nbv, na)) : m.d), bv(1, 1, 1)); memcpy(m.rot.m, r.m, sizeof m.rot.m); return m;
+}
+static BdV rf_apply(const RfBoneMap *m, BdV x) { BdV r = bv_mul(bv_sub(x, m->a), m->k); r = bv_mad(r, m->d, bv_dot(r, m->d) * (m->along - 1)); return bv_add(m->na, rf_pt(&m->rot, r, 0)); }
+/* a mao: do punho ao meio dela (d), a largura para o lado do polegar (w, virada para a frente) e o comprimento */
+typedef struct { BdV d, w, o; double len; } RfHand;
+static RfHand rf_hand(const BdV *p, const char *in, int n, BdV wrist) {
+    RfHand h; BdV c = bv(0, 0, 0); int m = 0; for (int i = 0; i < n; i++) if (in[i]) { c = bv_add(c, p[i]); m++; } c = m ? bv_mul(c, 1.0 / m) : bv_add(wrist, bv(0, -1, 0)); h.d = bv_norm(bv_sub(c, wrist)); h.len = 0;
+    BdV u = bv(0, 0, 1); u = bv_norm(bv_mad(u, h.d, -bv_dot(u, h.d))); const BdV v = bv_norm(bv(h.d.y * u.z - h.d.z * u.y, h.d.z * u.x - h.d.x * u.z, h.d.x * u.y - h.d.y * u.x));
+    double suu = 0, svv = 0, suv = 0; for (int i = 0; i < n; i++) if (in[i]) { const BdV r = bv_sub(p[i], c); const double a = bv_dot(r, u), b = bv_dot(r, v); suu += a * a; svv += b * b; suv += a * b; h.len = fmax(h.len, bv_dot(bv_sub(p[i], wrist), h.d)); }
+    double t = .5 * atan2(2 * suv, suu - svv); if (cos(t) < 0) t += 3.14159265358979; h.w = bv_norm(bv_mad(bv_mul(u, cos(t)), v, sin(t))); h.o = bv_norm(bv(h.d.y * h.w.z - h.d.z * h.w.y, h.d.z * h.w.x - h.d.x * h.w.z, h.d.x * h.w.y - h.d.y * h.w.x)); return h;
+}
+static RfBoneMap rf_hand_map(RfHand a, RfHand b, BdV wa, BdV wb, double k) {
+    RfBoneMap m; m.a = wa; m.na = wb; m.along = 1; m.d = a.d; m.k = a.len > 1e-6 && b.len > 1e-6 ? bd_clamp(b.len / a.len, .7 * k, 1.5 * k) : k; m.rot = rf_id();
+    const BdV A[3] = {a.d, a.w, a.o}, B[3] = {b.d, b.w, b.o}; for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) { double s = 0; for (int e = 0; e < 3; e++) { const double br = r == 0 ? B[e].x : r == 1 ? B[e].y : B[e].z, ac = c == 0 ? A[e].x : c == 1 ? A[e].y : A[e].z; s += br * ac; } m.rot.m[4 * r + c] = s; } return m;
+}
+static int rf_under(const HuBone *B, int i, int root) { while (i >= 0 && i != root) i = B[i].parent; return i == root; }
+static unsigned rf_cell(int x, int y, int z, unsigned mask) { return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u) & mask; }
+
+static int rf_rig(const char *in, const char *out, char *note, size_t cap) {
+    char err[400]; if (!hb_need(err, sizeof err)) bd_fail("connect to the internet once: the body files are downloaded", "%s", err);
+    /* a peca */
+    RfMesh *M = BD_NEW(RfMesh, 1); M->g = bd_glb_load(in);
+    { const BdJ *sc = bj_at(bj_get(M->g->root, "scenes"), bj_i(M->g->root, "scene", 0)), *ns = bj_get(sc, "nodes"); const RfM I = rf_id(); for (int i = 0; ns && i < ns->nv; i++) rf_walk(M, (int)ns->v[i]->n, &I); }
+    if (!M->nt) bd_fail("give a .glb with a mesh", "the piece has no triangles");
+    /* o corpo doador */
+    HwAsk *q = xalloc(1, sizeof *q); hw_put(q, "sex", "male", 2); hw_put(q, "age", "30", 2); hw_put(q, "build", "athletic", 2); hw_put(q, "muscle", "average", 2); hw_fill(q, 7); HuMan *h = BD_NEW(HuMan, 1); hu_make(h, q, 7); HuBone *B = BD_NEW(HuBone, HU_NB); const int nb = hu_rig(h, B); int *J; double *W; hu_weights(h, B, nb, &J, &W);
+    const int nd = 13380 < h->base->n ? 13380 : h->base->n; const RfBody D = rf_measure(h->p, nd), T = rf_measure(M->p, M->nv); const double k = T.H / D.H;
+    #define RF_Y(y) ((y) < D.crotch ? T.floor + ((y) - D.floor) * (T.crotch - T.floor) / (D.crotch - D.floor) : T.crotch + ((y) - D.crotch) * (T.top - T.crotch) / (D.top - D.crotch))
+    #define RF_BODY(P) bv(T.cx + ((P).x - D.cx) * k, RF_Y((P).y), T.cz + ((P).z - D.cz) * k)
+    BdV *NA = BD_NEW(BdV, nb), *NB = BD_NEW(BdV, nb); for (int i = 0; i < nb; i++) { NA[i] = RF_BODY(B[i].a); NB[i] = RF_BODY(B[i].b); }
+    RfBoneMap *mp = BD_NEW(RfBoneMap, nb); char *done = BD_NEW(char, nb);
+    for (int s = 0; s < 2; s++) { const int side = s ? -1 : 1;
+        const int ua = rf_bone(B, nb, "upper_arm", s), fa = rf_bone(B, nb, "forearm", s), ha = rf_bone(B, nb, "hand", s), th = rf_bone(B, nb, "thigh", s), sh = rf_bone(B, nb, "shin", s), ft = rf_bone(B, nb, "foot", s), cl = rf_bone(B, nb, "clavicle", s);
+        if (ua < 0 || fa < 0 || ha < 0 || th < 0 || sh < 0 || ft < 0) bd_fail("report this", "the donor skeleton lacks a bone");
+        /* braco: do ombro ate a mao achada */
+        const double wide = bd_clamp(1 + .5 * (fabs(T.hand[s].x - T.cx) / (fabs(D.hand[s].x - D.cx) * k + 1e-9) - 1), .85, 1.2); BdV S = NA[ua]; S.x = T.cx + (S.x - T.cx) * wide;
+        const double ld = bv_dist(B[ua].a, D.hand[s]), fw = bv_dist(B[ua].a, B[ha].a) / ld, fe = bv_dist(B[ua].a, B[fa].a) / bv_dist(B[ua].a, B[ha].a); const BdV Wr = bv_lerp(S, T.hand[s], fw); BdV E = bv_lerp(S, Wr, fe);
+        { const BdV d = bv_norm(bv_sub(Wr, S)); BdV sum = bv(0, 0, 0); int c = 0; for (int i = 0; i < M->nv; i++) { const BdV r = bv_sub(M->p[i], E); const double a = bv_dot(r, d); if (fabs(a) < .012 * T.H && bv_len(bv_mad(r, d, -a)) < .075 * T.H) { sum = bv_add(sum, M->p[i]); c++; } } if (c > 8) E = bv_lerp(E, bv_mul(sum, 1.0 / c), .8); }
+        NA[ua] = S; NB[ua] = NA[fa] = E; NB[fa] = NA[ha] = Wr; if (cl >= 0) NB[cl] = S;
+        mp[ua] = rf_map(B[ua].a, B[fa].a, S, E, k); mp[fa] = rf_map(B[fa].a, B[ha].a, E, Wr, k); { char *di = BD_NEW(char, nd), *ti = BD_NEW(char, M->nv); for (int v = 0; v < nd; v++) { double w = 0; for (int e = 0; e < BD_K; e++) if (W[v * BD_K + e] > 0 && rf_under(B, J[v * BD_K + e], ha)) w += W[v * BD_K + e]; di[v] = w > .6; }
+          const BdV d0 = bv_norm(bv_sub(T.hand[s], Wr)); for (int i = 0; i < M->nv; i++) { const BdV r = bv_sub(M->p[i], Wr); const double a = bv_dot(r, d0); ti[i] = a > .005 * T.H && a < .13 * T.H && bv_len(bv_mad(r, d0, -a)) < .065 * T.H; }
+          mp[ha] = rf_hand_map(rf_hand(h->p, di, nd, B[ha].a), rf_hand(M->p, ti, M->nv, Wr), B[ha].a, Wr, k); bd_free(di); bd_free(ti); } NB[ha] = rf_apply(&mp[ha], B[ha].b); done[ua] = done[fa] = done[ha] = 1;
+        /* perna: joelho e tornozelo no meio do que a peca tem naquela altura */
+        BdV K = NA[sh], An = NA[ft], c;
+        if (rf_slab(M->p, M->nv, K.y, .012 * T.H, T.cx, side, .17 * T.H, &c)) { K.x = c.x; K.z = c.z; }
+        if (rf_slab(M->p, M->nv, An.y, .012 * T.H, T.cx, side, .20 * T.H, &c)) { An.x = c.x; An.z = c.z; }
+        BdV Hp = NA[th]; const double dk = fabs(B[sh].a.x - D.cx) * k; if (dk > 1e-6) Hp.x = T.cx + (Hp.x - T.cx) * bd_clamp(sqrt(fabs(K.x - T.cx) / dk), .85, 1.2);
+        const BdV foot_off = bv_sub(An, NA[ft]); NA[th] = Hp; NB[th] = NA[sh] = K; NB[sh] = NA[ft] = An; NB[ft] = bv_add(NB[ft], foot_off);
+        mp[th] = rf_map(B[th].a, B[sh].a, Hp, K, k); mp[sh] = rf_map(B[sh].a, B[ft].a, K, An, k); mp[ft] = rf_map(B[ft].a, B[ft].b, An, NB[ft], k); done[th] = done[sh] = done[ft] = 1;
+    }
+    /* o resto: dedos seguem a mao (ja alinhada) ou o pe; o tronco segue a altura */
+    for (int i = 0; i < nb; i++) if (!done[i]) {
+        int a = B[i].parent; while (a >= 0 && strncmp(B[a].name, "hand_", 5) && strncmp(B[a].name, "foot_", 5)) a = B[a].parent;
+        if (a >= 0) { mp[i] = mp[a]; NA[i] = rf_apply(&mp[a], B[i].a); NB[i] = rf_apply(&mp[a], B[i].b); } else mp[i] = rf_map(B[i].a, B[i].b, NA[i], NB[i], k);
+    }
+    BdV *dp = BD_NEW(BdV, nd); for (int v = 0; v < nd; v++) { BdV s = bv(0, 0, 0); double all = 0; for (int e = 0; e < BD_K; e++) { const double w = W[v * BD_K + e]; if (w <= 0) continue; s = bv_add(s, bv_mul(rf_apply(&mp[J[v * BD_K + e]], h->p[v]), w)); all += w; } dp[v] = all > 0 ? bv_mul(s, 1.0 / all) : RF_BODY(h->p[v]); }
+    /* pontos da peca no mesmo lugar viram um so, para as costuras da textura nao abrirem */
+    int *weld = BD_NEW(int, M->nv); int nu = 0; BdV *up = BD_NEW(BdV, M->nv), *un = BD_NEW(BdV, M->nv);
+    { const unsigned hs = 1u << 19; int *head = BD_NEW(int, hs), *next = BD_NEW(int, M->nv); for (unsigned i = 0; i < hs; i++) head[i] = -1; const double e = 1e-5 * T.H;
+      for (int v = 0; v < M->nv; v++) { const BdV p = M->p[v]; const unsigned c = rf_cell((int)floor(p.x / (e * 4)), (int)floor(p.y / (e * 4)), (int)floor(p.z / (e * 4)), hs - 1); int u = head[c]; while (u >= 0 && bv_dist(up[u], p) > e) u = next[u]; if (u < 0) { u = nu++; up[u] = p; next[u] = head[c]; head[c] = u; } weld[v] = u; un[u] = bv_add(un[u], M->n[v]); } bd_free(head); bd_free(next); }
+    /* cada ponto copia os pesos dos pontos do doador mais perto, do mesmo lado */
+    float *acc = BD_NEW(float, (size_t)nu * (size_t)nb);
+    { int *side = BD_NEW(int, nd); for (int v = 0; v < nd; v++) { double sw[2] = {0, 0}; for (int e = 0; e < BD_K; e++) { const char *n = B[J[v * BD_K + e]].name; const size_t l = strlen(n); if (l > 2 && n[l - 2] == '_') sw[n[l - 1] == 'R'] += W[v * BD_K + e]; } side[v] = sw[0] > .5 ? 1 : sw[1] > .5 ? -1 : 0; }
+      const double cell = .04 * T.H; const unsigned hs = 1u << 16; int *head = BD_NEW(int, hs), *next = BD_NEW(int, nd); for (unsigned i = 0; i < hs; i++) head[i] = -1; for (int v = 0; v < nd; v++) { const unsigned c = rf_cell((int)floor(dp[v].x / cell), (int)floor(dp[v].y / cell), (int)floor(dp[v].z / cell), hs - 1); next[v] = head[c]; head[c] = v; }
+      enum { NEAR = 6 };
+      for (int u = 0; u < nu; u++) { const BdV p = up[u]; const double px = p.x - T.cx; const int ps = fabs(px) > .03 * T.H ? (px > 0 ? 1 : -1) : 0; const int ix = (int)floor(p.x / cell), iy = (int)floor(p.y / cell), iz = (int)floor(p.z / cell); int id[NEAR]; double d2[NEAR]; int got = 0; const BdV nn = bv_norm(un[u]);
+          for (int r = 1; r <= 8 && got < NEAR; r *= 2) { got = 0; for (int x = ix - r; x <= ix + r; x++) for (int y = iy - r; y <= iy + r; y++) for (int z = iz - r; z <= iz + r; z++) for (int v = head[rf_cell(x, y, z, hs - 1)]; v >= 0; v = next[v]) {
+                      if (ps && side[v] && side[v] != ps) continue; if ((int)floor(dp[v].x / cell) != x || (int)floor(dp[v].y / cell) != y || (int)floor(dp[v].z / cell) != z) continue; const BdV d = bv_sub(dp[v], p); const double q2 = bv_dot(d, d) * (bv_dot(h->p[v], h->p[v]) > 0 && bv_dot(d, nn) > .02 * T.H ? 2.5 : 1);
+                      if (got < NEAR) { id[got] = v; d2[got++] = q2; } else { int w = 0; for (int i = 1; i < NEAR; i++) if (d2[i] > d2[w]) w = i; if (q2 < d2[w]) { id[w] = v; d2[w] = q2; } } } }
+          if (!got) { int best = 0; double bd2 = 1e30; for (int v = 0; v < nd; v++) { const BdV d = bv_sub(dp[v], p); const double q2 = bv_dot(d, d); if (q2 < bd2) { bd2 = q2; best = v; } } id[0] = best; d2[0] = bd2; got = 1; }
+          for (int i = 0; i < got; i++) { const double w = 1 / (d2[i] + 4e-6 * T.H * T.H); for (int e = 0; e < BD_K; e++) { const double x = W[id[i] * BD_K + e]; if (x > 0) acc[(size_t)u * nb + J[id[i] * BD_K + e]] += (float)(w * x); } } }
+      bd_free(head); bd_free(next); bd_free(side); }
+    /* acima do pescoco so a cabeca (capacete e rosto ficam inteiros) */
+    const int head_b = rf_bone(B, nb, "head", -1);
+    for (int u = 0; u < nu; u++) { float *a = acc + (size_t)u * nb; double all = 0; for (int i = 0; i < nb; i++) all += a[i]; if (all > 0) for (int i = 0; i < nb; i++) a[i] /= (float)all; }
+    /* suaviza pela superficie */
+    char *finger = BD_NEW(char, nu); for (int u = 0; u < nu; u++) { double w = 0; for (int i = 0; i < nb; i++) { int q3 = B[i].parent; while (q3 >= 0 && strncmp(B[q3].name, "hand_", 5)) q3 = B[q3].parent; if (q3 >= 0) w += acc[(size_t)u * nb + i]; } finger[u] = w > .25; }
+    { float *sum = BD_NEW(float, (size_t)nu * (size_t)nb); int *deg = BD_NEW(int, nu);
+      for (int it = 0; it < 8; it++) { memset(sum, 0, sizeof(float) * (size_t)nu * (size_t)nb); memset(deg, 0, sizeof(int) * (size_t)nu); for (int t = 0; t < M->nt; t++) for (int e = 0; e < 3; e++) { const int a = weld[M->tri[3 * t + e]], c = weld[M->tri[3 * t + (e + 1) % 3]]; if (a == c) continue; for (int i = 0; i < nb; i++) { sum[(size_t)a * nb + i] += acc[(size_t)c * nb + i]; sum[(size_t)c * nb + i] += acc[(size_t)a * nb + i]; } deg[a]++; deg[c]++; }
+          for (int u = 0; u < nu; u++) if (deg[u] && (!finger[u] || !it)) for (int i = 0; i < nb; i++) acc[(size_t)u * nb + i] = .5f * acc[(size_t)u * nb + i] + .5f * sum[(size_t)u * nb + i] / (float)deg[u]; }
+      bd_free(sum); bd_free(deg); }
+    if (head_b >= 0) { const double y0 = NA[head_b].y + .012 * T.H; for (int u = 0; u < nu; u++) { const double t = bd_smooth(y0 - .02 * T.H, y0 + .01 * T.H, up[u].y); if (t <= 0 || fabs(up[u].x - T.cx) > .14 * T.H) continue; float *a = acc + (size_t)u * nb; for (int i = 0; i < nb; i++) a[i] *= (float)(1 - t); a[head_b] += (float)t; } }
+    /* grava: atributos novos em cada parte, ossos e a pele */
+    BdGlb *g = M->g;
+    for (int q2 = 0; q2 < M->np; q2++) { const int f = M->part[q2].first, n = M->part[q2].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n), *jd = BD_NEW(double, 4 * n), *wd = BD_NEW(double, 4 * n); double a[HU_NB];
+        for (int v = 0; v < n; v++) { const BdV p = M->p[f + v], nn = M->n[f + v]; P[3 * v] = p.x; P[3 * v + 1] = p.y; P[3 * v + 2] = p.z; N[3 * v] = nn.x; N[3 * v + 1] = nn.y; N[3 * v + 2] = nn.z; memset(a, 0, sizeof a); for (int i = 0; i < nb; i++) a[i] = acc[(size_t)weld[f + v] * nb + i]; int j4[4]; double w4[4]; hu_four(a, nb, j4, w4); for (int e = 0; e < 4; e++) { jd[4 * v + e] = j4[e]; wd[4 * v + e] = w4[e]; } }
+        BdJ *at = bj_get(M->part[q2].prim, "attributes"); bj_set(at, "POSITION", bj_num(bd_acc_add(g, P, n, "VEC3", 5126, 34962, 1))); if (bj_get(at, "NORMAL")) bj_set(at, "NORMAL", bj_num(bd_acc_add(g, N, n, "VEC3", 5126, 34962, 0))); bj_set(at, "JOINTS_0", bj_num(bd_acc_add(g, jd, n, "VEC4", 5123, 34962, 0))); bj_set(at, "WEIGHTS_0", bj_num(bd_acc_add(g, wd, n, "VEC4", 5126, 34962, 0))); bd_free(P); bd_free(N); bd_free(jd); bd_free(wd); }
+    bj_set(g->root, "nodes", bj_new(BJ_ARR)); BdJ *scs = bj_new(BJ_ARR); bj_push(scs, bj_new(BJ_OBJ)); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
+    BdJ *rn = bj_new(BJ_OBJ), *x = bj_new(BJ_OBJ), *bo = bj_new(BJ_OBJ); bj_set(bo, "species", bj_str("human")); bj_set(bo, "sex", bj_str("male")); bj_set(bo, "age", bj_num(30)); bj_set(bo, "height", bj_num(round(T.H * 1e4) / 1e4)); bj_set(x, "body", bo); bj_set(rn, "name", bj_str("rig")); bj_set(rn, "extras", x);
+    const int rig = bd_node_add(g, rn, -1); int *id = BD_NEW(int, nb); double *ib = BD_NEW(double, 16 * nb); BdJ *jo = bj_new(BJ_ARR); BdM *world = BD_NEW(BdM, nb);
+    for (int i = 0; i < nb; i++) {      /* o eixo de cada osso gira com ele */
+        RfM old; memcpy(old.m, B[i].m.m, sizeof old.m); old.m[3] = old.m[7] = old.m[11] = 0; RfM r = rf_mul(&mp[i].rot, &old); r.m[3] = NA[i].x; r.m[7] = NA[i].y; r.m[11] = NA[i].z; memcpy(world[i].m, r.m, sizeof r.m);
+        BdM l = world[i], inv; if (B[i].parent >= 0) { bm_inv(&world[B[i].parent], &inv); l = bm_mul(&inv, &world[i]); } const BdQ qr = bm_quat(&l); const double Tl[3] = {l.m[3], l.m[7], l.m[11]}, Q[4] = {qr.x, qr.y, qr.z, qr.w}; BdJ *n = bj_new(BJ_OBJ), *e = bj_new(BJ_OBJ); bj_set(e, "role", bj_str(B[i].role)); bj_set(n, "name", bj_str(B[i].name)); bj_set(n, "translation", bj_darr(Tl, 3)); bj_set(n, "rotation", bj_darr(Q, 4)); bj_set(n, "extras", e);
+        id[i] = bd_node_add(g, n, B[i].parent >= 0 ? id[B[i].parent] : rig); bj_push(jo, bj_num(id[i])); bm_inv(&world[i], &inv); for (int c = 0; c < 4; c++) for (int kk = 0; kk < 4; kk++) ib[16 * i + 4 * c + kk] = kk < 3 ? inv.m[4 * kk + c] : c == 3;
+    }
+    BdJ *sk = bj_new(BJ_OBJ), *sks = bj_new(BJ_ARR); bj_set(sk, "name", bj_str("rig")); bj_set(sk, "inverseBindMatrices", bj_num(bd_acc_add(g, ib, nb, "MAT4", 5126, 0, 0))); bj_set(sk, "joints", jo); bj_push(sks, sk); bj_set(g->root, "skins", sks);
+    const BdJ *meshes = bj_get(g->root, "meshes"); BdJ *last = NULL; for (int i = 0; i < M->np; i++) { if (M->part[i].mesh == last) continue; last = M->part[i].mesh; int mi = 0; while (mi < meshes->nv && meshes->v[mi] != last) mi++; BdJ *n = bj_new(BJ_OBJ); bj_set(n, "name", bj_str("body")); bj_set(n, "mesh", bj_num(mi)); bj_set(n, "skin", bj_num(0)); bd_node_add(g, n, rig); }
+    bd_glb_save(g, out);
+    snprintf(note, cap, "%d bones on a piece %.2f m tall, %d triangles; each finger has its own bones", nb, T.H, M->nt);
+    return 1;
+    #undef RF_Y
+    #undef RF_BODY
+}
+static int body_rig_main(int argc, char **argv) {
+    if (argc < 2) { fprintf(stderr, "usage: katana body rig <piece.glb> <out.glb>   puts our skeleton on a standing figure without one (docs/body/models.md)\n"); return 2; }
+    StAsk a; StGot g; memset(&a, 0, sizeof a); memset(&g, 0, sizeof g); a.id = "rig"; a.spec = "{}"; a.out = argv[1]; a.seed = 1; char note[300] = "";
+    bd_begin(&a); if (setjmp(g_bd.jb)) { bd_end(&g, 0); fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 1; }
+    rf_rig(argv[0], argv[1], note, sizeof note); bd_end(&g, 1); printf("saved %s\n%s\n", argv[1], note); return 0;
+}

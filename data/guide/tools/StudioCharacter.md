@@ -6,6 +6,7 @@ group: people
 ---
 When: a person for a game, a picture or FiveM.
 Not: how a person moves and fights comes after, with StudioMotion.
+Not: tech armor, orc, demon, robot or monster: StudioMake with rig=true (recipe figure).
 Not: a person file of the user is StudioModel with kind person, or `model` here.
 > StudioCharacter {"description": "a smiling 45-year-old man with short black hair, in a green plaid shirt and jeans", "out": "people/joao"}
 > StudioCharacter {"description": "mulher alta de cabelo ruivo, camiseta branca e jeans", "out": "people/ana", "fivem": true, "kind": "both"}

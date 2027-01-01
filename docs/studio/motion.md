@@ -59,6 +59,8 @@ These groups enter only when the request, the style or `moves` names them, so th
 | `football` | run with the ball, dribble, step over, pass, shots, header, chest, juggling, tackle, throw-in, keeper, celebration | the ball, in the movements that touch it; `event` is the moment of the touch |
 | `sport` | basketball, volleyball, tennis, punching bag, skipping rope | volleyball, basketball, punching bag, skipping rope, racket; not the tennis ball |
 | `dance` | party, samba, hip hop, funk, slow | |
+| `hands` | open and close the hands | |
+| `flight` | take off, hover, fly lying flat, fly with a fist ahead, landing | |
 
 ### Things
 
