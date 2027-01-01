@@ -10,7 +10,9 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 Special characters (armor, orc, demon, robot) are made by `katana studio make-object` with TRELLIS.2 and then get our skeleton (`katana body rig`, `src/body/rig_fit.c`), finger bones and movements,
 including flight (`data/motion/extra/flight.json`) and opening and closing the hands (`hands.json`). The playbook is `data/guide/recipes/figure.md`.
 Tried on one armor piece. Not tried: a full `make-object` run with the new rig step, the agent in chat, and the figure inside a Godot or Unreal game.
-Open: rougher skin and faces than the person generator (the loss happens in our finish step, not only in the network), weak metal and lights, no skeleton on the distance copies.
+Figures are generated in the 1024 mode (the 512 grid gave coarse faces); a separate head was tried and dropped by the owner. The finish treats figures as solid (hair marked transparent broke it),
+keeps only agreeing normals (flipped faces drew stripes) and does not shade "slits" from the photo.
+Open: plastic looking skin, eyes, weak metal and lights, no skeleton on the distance copies.
 
 ## Update (2026-12-30, a medieval game that can be played)
 

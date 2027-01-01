@@ -80,7 +80,7 @@ static void ob_see3d(ObJob *j, const char *l) {
 static int ob_solid(ObJob *j) {
     char pre[1400], glb[1400], cut[1400], sd[24]; snprintf(pre, sizeof pre, "%s", ob_path(j, "heavy")); snprintf(glb, sizeof glb, "%s.glb", pre); snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); if (ob_have(glb)) { ob_say(j, "3D: kept from the last time"); return 1; }
     ob_say(j, "3D: this is the long part, 20 to 30 minutes on a small card; if it stops, the same request goes on from here"); j->t0 = ob_now(); j->said = 0; snprintf(sd, sizeof sd, "%ld", j->o.seed);
-    const char *const a[] = {"trellis", "generate", cut, pre, "--mode", "512", "--seed", sd, "--resume", "--no-obj", NULL}; const int rc = ob_run(j, "3d.log", ob_see3d, a);
+    const char *const a[] = {"trellis", "generate", cut, pre, "--mode", j->o.rig ? "1024" : "512", "--seed", sd, "--resume", "--no-obj", NULL}; const int rc = ob_run(j, "3d.log", ob_see3d, a);
     if (rc || !ob_have(glb)) { printf("error: the 3D shape was not made (exit code %d)\n", rc); ob_tail(j, "3d.log", 5); printf("next: the same request again: it goes on from the last finished part\n"); return 0; } ob_say(j, "3D: ready in %.0f min", (ob_now() - j->t0) / 60); return 1;
 }
 /* ---- acabamento ---- */
@@ -155,7 +155,7 @@ static int ob_plan(ObJob *j) {
     if (j->size > 60) return ob_bad("give the size in metres", "%.0f m is too big for an object", j->size);
     sh_name(o->name && o->name[0] ? o->name : a->name, j->name, 20); if (a->way == 'v') return 1;
     uint64_t ph = 0; if (o->photo) { size_t n; char *p = stu_slurp(o->photo, &n); if (p) ph = stu_hash(p, n); free(p); }
-    snprintf(j->key, sizeof j->key, "1 way=%c seed=%ld photo=%016llx body=%06x%d grip=%06x%d metal=%d worn=%d tape=%d rig=%d\n%s\n", a->way && a->way != 'V' ? a->way : 'i', o->seed, (unsigned long long)ph, a->col, a->has_col, a->grip, a->has_grip, a->metal, a->worn, a->tape, o->rig, a->way && a->way != 'V' ? "" : a->en);
+    snprintf(j->key, sizeof j->key, "1 way=%c seed=%ld photo=%016llx body=%06x%d grip=%06x%d metal=%d worn=%d tape=%d rig=%d%s\n%s\n", a->way && a->way != 'V' ? a->way : 'i', o->seed, (unsigned long long)ph, a->col, a->has_col, a->grip, a->has_grip, a->metal, a->worn, a->tape, o->rig, o->rig ? " fine" : "", a->way && a->way != 'V' ? "" : a->en);
     /* sem pasta pedida, outro pedido com o mesmo nome fica como esta, e este ganha _2 */
     if (o->out && o->out[0]) { snprintf(j->dir, sizeof j->dir, "%s", o->out); return 1; }
     snprintf(b, sizeof b, "%s", j->name); for (int k = 1; k < 100; k++) { if (k > 1) { char t[8]; const int l = snprintf(t, sizeof t, "_%d", k); snprintf(j->name, sizeof j->name, "%.*s%s", 20 - l, b, t); } snprintf(j->dir, sizeof j->dir, "objects/%s", j->name); size_t n; char *was = stu_slurp(ob_path(j, "request.txt"), &n); const int free_ = !was, mine = was && !strcmp(was, j->key); free(was); if (mine || (free_ && access(j->dir, F_OK))) return 1; }
