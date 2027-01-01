@@ -68,14 +68,14 @@ static RfBoneMap rf_hand_map(RfHand a, RfHand b, BdV wa, BdV wb, double k) {
 static int rf_under(const HuBone *B, int i, int root) { while (i >= 0 && i != root) i = B[i].parent; return i == root; }
 static unsigned rf_cell(int x, int y, int z, unsigned mask) { return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u) & mask; }
 
-static int rf_rig(const char *in, const char *out, char *note, size_t cap) {
+static int rf_rig(const char *in, const char *out, int woman, char *note, size_t cap) {
     char err[400]; if (!hb_need(err, sizeof err)) bd_fail("connect to the internet once: the body files are downloaded", "%s", err);
     /* a peca */
     RfMesh *M = BD_NEW(RfMesh, 1); M->g = bd_glb_load(in);
     { const BdJ *sc = bj_at(bj_get(M->g->root, "scenes"), bj_i(M->g->root, "scene", 0)), *ns = bj_get(sc, "nodes"); const RfM I = rf_id(); for (int i = 0; ns && i < ns->nv; i++) rf_walk(M, (int)ns->v[i]->n, &I); }
     if (!M->nt) bd_fail("give a .glb with a mesh", "the piece has no triangles");
     /* o corpo doador */
-    HwAsk *q = xalloc(1, sizeof *q); hw_put(q, "sex", "male", 2); hw_put(q, "age", "30", 2); hw_put(q, "build", "athletic", 2); hw_put(q, "muscle", "average", 2); hw_fill(q, 7); HuMan *h = BD_NEW(HuMan, 1); hu_make(h, q, 7); HuBone *B = BD_NEW(HuBone, HU_NB); const int nb = hu_rig(h, B); int *J; double *W; hu_weights(h, B, nb, &J, &W);
+    HwAsk *q = xalloc(1, sizeof *q); hw_put(q, "sex", woman ? "female" : "male", 2); hw_put(q, "age", "30", 2); hw_put(q, "build", "athletic", 2); hw_put(q, "muscle", "average", 2); hw_fill(q, 7); HuMan *h = BD_NEW(HuMan, 1); hu_make(h, q, 7); HuBone *B = BD_NEW(HuBone, HU_NB); const int nb = hu_rig(h, B); int *J; double *W; hu_weights(h, B, nb, &J, &W);
     const int nd = 13380 < h->base->n ? 13380 : h->base->n; const RfBody D = rf_measure(h->p, nd), T = rf_measure(M->p, M->nv); const double k = T.H / D.H;
     #define RF_Y(y) ((y) < D.crotch ? T.floor + ((y) - D.floor) * (T.crotch - T.floor) / (D.crotch - D.floor) : T.crotch + ((y) - D.crotch) * (T.top - T.crotch) / (D.top - D.crotch))
     #define RF_BODY(P) bv(T.cx + ((P).x - D.cx) * k, RF_Y((P).y), T.cz + ((P).z - D.cz) * k)
@@ -131,6 +131,13 @@ static int rf_rig(const char *in, const char *out, char *note, size_t cap) {
       for (int it = 0; it < 8; it++) { memset(sum, 0, sizeof(float) * (size_t)nu * (size_t)nb); memset(deg, 0, sizeof(int) * (size_t)nu); for (int t = 0; t < M->nt; t++) for (int e = 0; e < 3; e++) { const int a = weld[M->tri[3 * t + e]], c = weld[M->tri[3 * t + (e + 1) % 3]]; if (a == c) continue; for (int i = 0; i < nb; i++) { sum[(size_t)a * nb + i] += acc[(size_t)c * nb + i]; sum[(size_t)c * nb + i] += acc[(size_t)a * nb + i]; } deg[a]++; deg[c]++; }
           for (int u = 0; u < nu; u++) if (deg[u] && (!finger[u] || !it)) for (int i = 0; i < nb; i++) acc[(size_t)u * nb + i] = .5f * acc[(size_t)u * nb + i] + .5f * sum[(size_t)u * nb + i] / (float)deg[u]; }
       bd_free(sum); bd_free(deg); }
+    /* antebraco e mao so puxam o que esta neles: a mao parada fica junto da saia e da tunica, e sem isto elas iriam junto */
+    for (int u = 0; u < nu; u++) { float *a = acc + (size_t)u * nb; int cut = 0;
+        for (int s = 0; s < 2; s++) { const int fa = rf_bone(B, nb, "forearm", s), ha = rf_bone(B, nb, "hand", s); if (fa < 0 || ha < 0) continue; double w = 0; for (int i = 0; i < nb; i++) if (a[i] > 0 && rf_under(B, i, fa)) w += a[i]; if (w <= 0) continue;
+            const BdV tip = bv_mad(NA[ha], bv_norm(bv_sub(T.hand[s], NA[ha])), .12 * T.H), P[3] = {NA[fa], NA[ha], tip}; double best = 1e9, in = 0;
+            for (int q3 = 0; q3 < 2; q3++) { const BdV d = bv_sub(P[q3 + 1], P[q3]); const double t = bd_clamp(bv_dot(bv_sub(up[u], P[q3]), d) / fmax(bv_dot(d, d), 1e-9), 0, 1); const BdV c = bv_mad(P[q3], d, t); const double r = bv_dist(up[u], c); if (r < best) { best = r; in = (c.x - up[u].x) * (s ? -1 : 1); } }
+            if (best > .055 * T.H || (in > .024 * T.H && best > .03 * T.H)) { for (int i = 0; i < nb; i++) if (rf_under(B, i, fa)) a[i] = 0; cut = 1; } }
+        if (cut) { double all = 0; for (int i = 0; i < nb; i++) all += a[i]; if (all > .05) { for (int i = 0; i < nb; i++) a[i] /= (float)all; } else { const int pv = rf_bone(B, nb, "pelvis", -1), sp = rf_bone(B, nb, "spine_2", -1); memset(a, 0, sizeof(float) * (size_t)nb); const double t = bd_smooth(NA[pv].y, NA[sp].y, up[u].y); a[pv] = (float)(1 - t); a[sp] += (float)t; } } }
     if (head_b >= 0) { const double y0 = NA[head_b].y + .012 * T.H; for (int u = 0; u < nu; u++) { const double t = bd_smooth(y0 - .02 * T.H, y0 + .01 * T.H, up[u].y); if (t <= 0 || fabs(up[u].x - T.cx) > .14 * T.H) continue; float *a = acc + (size_t)u * nb; for (int i = 0; i < nb; i++) a[i] *= (float)(1 - t); a[head_b] += (float)t; } }
     /* grava: atributos novos em cada parte, ossos e a pele */
     BdGlb *g = M->g;
@@ -138,7 +145,7 @@ static int rf_rig(const char *in, const char *out, char *note, size_t cap) {
         for (int v = 0; v < n; v++) { const BdV p = M->p[f + v], nn = M->n[f + v]; P[3 * v] = p.x; P[3 * v + 1] = p.y; P[3 * v + 2] = p.z; N[3 * v] = nn.x; N[3 * v + 1] = nn.y; N[3 * v + 2] = nn.z; memset(a, 0, sizeof a); for (int i = 0; i < nb; i++) a[i] = acc[(size_t)weld[f + v] * nb + i]; int j4[4]; double w4[4]; hu_four(a, nb, j4, w4); for (int e = 0; e < 4; e++) { jd[4 * v + e] = j4[e]; wd[4 * v + e] = w4[e]; } }
         BdJ *at = bj_get(M->part[q2].prim, "attributes"); bj_set(at, "POSITION", bj_num(bd_acc_add(g, P, n, "VEC3", 5126, 34962, 1))); if (bj_get(at, "NORMAL")) bj_set(at, "NORMAL", bj_num(bd_acc_add(g, N, n, "VEC3", 5126, 34962, 0))); bj_set(at, "JOINTS_0", bj_num(bd_acc_add(g, jd, n, "VEC4", 5123, 34962, 0))); bj_set(at, "WEIGHTS_0", bj_num(bd_acc_add(g, wd, n, "VEC4", 5126, 34962, 0))); bd_free(P); bd_free(N); bd_free(jd); bd_free(wd); }
     bj_set(g->root, "nodes", bj_new(BJ_ARR)); BdJ *scs = bj_new(BJ_ARR); bj_push(scs, bj_new(BJ_OBJ)); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
-    BdJ *rn = bj_new(BJ_OBJ), *x = bj_new(BJ_OBJ), *bo = bj_new(BJ_OBJ); bj_set(bo, "species", bj_str("human")); bj_set(bo, "sex", bj_str("male")); bj_set(bo, "age", bj_num(30)); bj_set(bo, "height", bj_num(round(T.H * 1e4) / 1e4)); bj_set(x, "body", bo); bj_set(rn, "name", bj_str("rig")); bj_set(rn, "extras", x);
+    BdJ *rn = bj_new(BJ_OBJ), *x = bj_new(BJ_OBJ), *bo = bj_new(BJ_OBJ); bj_set(bo, "species", bj_str("human")); bj_set(bo, "sex", bj_str(woman ? "female" : "male")); bj_set(bo, "age", bj_num(30)); bj_set(bo, "height", bj_num(round(T.H * 1e4) / 1e4)); bj_set(x, "body", bo); bj_set(rn, "name", bj_str("rig")); bj_set(rn, "extras", x);
     const int rig = bd_node_add(g, rn, -1); int *id = BD_NEW(int, nb); double *ib = BD_NEW(double, 16 * nb); BdJ *jo = bj_new(BJ_ARR); BdM *world = BD_NEW(BdM, nb);
     for (int i = 0; i < nb; i++) {      /* o eixo de cada osso gira com ele */
         RfM old; memcpy(old.m, B[i].m.m, sizeof old.m); old.m[3] = old.m[7] = old.m[11] = 0; RfM r = rf_mul(&mp[i].rot, &old); r.m[3] = NA[i].x; r.m[7] = NA[i].y; r.m[11] = NA[i].z; memcpy(world[i].m, r.m, sizeof r.m);
@@ -154,8 +161,8 @@ static int rf_rig(const char *in, const char *out, char *note, size_t cap) {
     #undef RF_BODY
 }
 static int body_rig_main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: katana body rig <piece.glb> <out.glb>   puts our skeleton on a standing figure without one (docs/body/models.md)\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "usage: katana body rig <piece.glb> <out.glb> [woman]   puts our skeleton on a standing figure without one (docs/body/models.md)\n"); return 2; }
     StAsk a; StGot g; memset(&a, 0, sizeof a); memset(&g, 0, sizeof g); a.id = "rig"; a.spec = "{}"; a.out = argv[1]; a.seed = 1; char note[300] = "";
     bd_begin(&a); if (setjmp(g_bd.jb)) { bd_end(&g, 0); fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 1; }
-    rf_rig(argv[0], argv[1], note, sizeof note); bd_end(&g, 1); printf("saved %s\n%s\n", argv[1], note); return 0;
+    rf_rig(argv[0], argv[1], argc > 2 && !strcmp(argv[2], "woman"), note, sizeof note); bd_end(&g, 1); printf("saved %s\n%s\n", argv[1], note); return 0;
 }

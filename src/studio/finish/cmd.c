@@ -10,7 +10,7 @@ static const char SMF_HELP[] =
 "  --mesh shell: a new closed surface around what is seen; auto uses it only when the original cannot be closed\n"
 "  --parts auto: wheels of a vehicle, or the parts the file already has; loose: every large loose piece is a part\n"
 "writes: N.glb, N_lod1.glb.., N_col.glb (collision), N.png (before and after). A vehicle also gets fivem/, the same with the bones of FiveM.\n";
-typedef struct { const char *in, *out, *name, *cls, *axis, *up, *front, *pivot, *mesh, *parts, *photo; double size; long tris; int tex, lods; } SmfOpt;
+typedef struct { int opaque; const char *in, *out, *name, *cls, *axis, *up, *front, *pivot, *mesh, *parts, *photo; double size; long tris; int tex, lods; } SmfOpt;
 typedef struct { uint8_t *p[4]; size_t n[4]; } SmfPng;      /* cor, rugosidade e metal, normal, brilho */
 static void smf_png_free(SmfPng *g) { for (int i = 0; i < 4; i++) free(g->p[i]); memset(g, 0, sizeof *g); }
 typedef struct { const SmfMaps *m; int alpha; SmfPng *g; } SmfPngJob;
@@ -105,7 +105,7 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
         const SiV p = smf_pivot(m, pk, &what); si_xform(m, (SiQ){0, 0, 0, 1}, 1, si_mul(p, -1)); si_rep(rep, 0, "pivot: %s", what); const char k = o->parts ? o->parts[0] : 'a';
         if (k == 'l') smf_split_parts(&h, 'l', name); else if (k == 'a' && m->no > 1 && m->no <= 32) smf_split_parts(&h, 'n', name); else { smf_part_add(&h, name, "chassis", si_v(0, 0, 0)); for (int t = 0; t < m->nt; t++) m->T[t].obj = 0; }
     }
-    smf_open(&h); smf_groups(&h); smf_look(&h); if (!m->nt) { si_fail("export the model again", "nothing can be seen"); goto end; }
+    smf_open(&h); smf_groups(&h); smf_look(&h); if (o->opaque) { for (int t = 0; t < m->nt; t++) h.code[t] &= ~3; h.two[SMF_SOLID] = 1; } if (!m->nt) { si_fail("export the model again", "nothing can be seen"); goto end; }
     SiV lo, hi; si_box(m, &lo, &hi); const SiV sz = si_sub(hi, lo); const double D = si_len(sz); si_rep(rep, 0, "class %s: %.3f wide, %.3f high, %.3f long, in metres", C->n, sz.x, sz.y, sz.z);
     if (h.hidden) si_rep(rep, 0, "%ld triangles inside, which nobody sees, were dropped", h.hidden); if (h.turned) si_rep(rep, 0, "%ld triangles were inside out and were turned", h.turned);
 
@@ -172,7 +172,7 @@ static int smf_main(int argc, char **argv) {
         const char *a = argv[i]; if (a[0] != '-') { if (o.in) { fprintf(stderr, "error: too many arguments: %s\n", a); return 2; } o.in = a; continue; } if (i + 1 >= argc) { fprintf(stderr, "error: %s needs a value\n", a); return 2; } const char *v = argv[++i]; size_t k = 0; while (k < sizeof K / sizeof *K && strcmp(a, K[k].k)) k++;
         if (k < sizeof K / sizeof *K) { if (K[k].in && !smf_word(K[k].in, v)) { fprintf(stderr, "error: %s takes one of: %s\n", a, K[k].in); return 2; } *K[k].s = v; continue; }
         char *e; const double x = strtod(v, &e); if (*e || !si_fin(x) || x < 0) { fprintf(stderr, "error: %s needs a number, not \"%s\"\n", a, v); return 2; }
-        if (!strcmp(a, "--size")) o.size = x; else if (!strcmp(a, "--tris")) o.tris = (long)si_clamp(x, x > 0 ? 50 : 0, 2000000); else if (!strcmp(a, "--texture")) o.tex = (int)si_clamp(x, 0, 8192); else if (!strcmp(a, "--lods")) o.lods = (int)si_clamp(x, 0, 4); else { fprintf(stderr, "error: %s is not an option\n%s", a, SMF_HELP); return 2; }
+        if (!strcmp(a, "--opaque")) { o.opaque = x != 0; } else if (!strcmp(a, "--size")) o.size = x; else if (!strcmp(a, "--tris")) o.tris = (long)si_clamp(x, x > 0 ? 50 : 0, 2000000); else if (!strcmp(a, "--texture")) o.tex = (int)si_clamp(x, 0, 8192); else if (!strcmp(a, "--lods")) o.lods = (int)si_clamp(x, 0, 4); else { fprintf(stderr, "error: %s is not an option\n%s", a, SMF_HELP); return 2; }
     }
     if (!o.in || !o.out) { fprintf(stderr, "error: say the model and the folder\nnext: katana studio finish chair.glb -o parts --class chair\n"); return 2; }
     SiRep r = {{0}, 0}; char next[1500] = ""; const int ok = smf_run(&o, &r, next, sizeof next); if (r.o.n) printf("%.*s", (int)r.o.n, (char *)r.o.p); cy_free(&r.o); if (!ok) return si_errout(); printf("studio finish: %s\nnext: %s\n", r.bad ? "DONE, WITH DEFECTS (above)" : "ok", next); return 0;
