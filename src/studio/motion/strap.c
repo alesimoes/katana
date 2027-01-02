@@ -1,9 +1,9 @@
 /* ---------- studio/motion/strap.c: a alca da aljava: uma tira da rede, dobrada em volta do tronco (docs/studio/motion.md, Quiver) ----------
  * A peca e uma tira de couro reta, com fivela, feita pela rede como a aljava (gear/quiver_strap.glb, em pe). O caminho sai do corpo: da boca do tubo, por
- * cima do ombro direito, atravessa o peito, passa pela cintura esquerda e volta ao tubo pelas costas. Ele e a envoltoria convexa do corte do tronco (a tira
+ * cima do ombro direito, atravessa o peito, passa pela cintura esquerda e volta ao tubo pelas costas. Sao dois cortes do tronco, e em cada um a envoltoria convexa (a tira
  * esticada, que nao entra em nada), medida em cinco planos para a tira assentar na largura toda. Cada fileira da tira anda com a pele de baixo; onde algum
  * movimento empurra a roupa contra ela, ela ja sai afastada. Sem fivela no meio, ou sem tronco para dar a volta, a aljava fica sem alca e isso e dito. */
-enum { MQS_ANG = 720, MQS_ROWS = 420, MQS_RAIL = 5 };
+enum { MQS_ANG = 360, MQS_ROWS = 420, MQS_RAIL = 5 };
 typedef struct { SiV c, t, b, n; double lift; int j[4]; double w[4]; } MqsRow;
 typedef struct { int on, n; MqsRow r[MQS_ROWS]; double ds, width, left; char worst[24]; } MvStrap;      /* left: quanto a roupa ainda passa da face de dentro */
 typedef struct { double x, y; } Mqs2;
@@ -18,30 +18,40 @@ static int mqs_hull(Mqs2 *p, int n, Mqs2 *o) {
 static double mqs_reach(const Mqs2 *h, int n, Mqs2 c, double a) {
     const double dx = cos(a), dy = sin(a); double best = 0; for (int i = 0; i < n; i++) { const Mqs2 p = h[i], q = h[(i + 1) % n]; const double ex = q.x - p.x, ey = q.y - p.y, d = dx * ey - dy * ex; if (fabs(d) < 1e-12) continue; const double t = ((p.x - c.x) * ey - (p.y - c.y) * ex) / d, u = ((p.x - c.x) * dy - (p.y - c.y) * dx) / d; if (t > 0 && u >= -1e-9 && u <= 1 + 1e-9) best = si_max(best, t); } return best;
 }
+/* um trecho do caminho: o corte do tronco pelo plano em pe que passa por O e to, da direcao de a ate a de b. over: por cima do ombro, e so ate a linha de b
+ * (abaixo dela o saiote abre e levaria a tira para o quadril) */
+static int mqs_arc(const SiModel *m, const char *body, SiV O, SiV to, SiV a, SiV b, int over, double h, SiV *C, SiV *B) {
+    const SiV e2 = si_v(0, 0, 1); SiV e1 = si_sub(to, O); e1.z = 0; e1 = si_unit(e1); const SiV N = si_cross(e1, e2); const double lim = si_dot(si_sub(b, O), e1); Mqs2 *pt[MQS_RAIL], *hl[MQS_RAIL]; int np[MQS_RAIL] = {0}, nh[MQS_RAIL], ok = 1; const size_t cap = 3 * (size_t)m->nt + 8;
+    for (int q = 0; q < MQS_RAIL; q++) { pt[q] = xalloc(cap, sizeof **pt); hl[q] = xalloc(2 * cap, sizeof **hl); }
+    for (int t = 0; t < m->nt; t++) { const int *v = m->T[t].v; if (!body[v[0]] || !body[v[1]] || !body[v[2]]) continue; SiV p[3]; double d[3]; for (int e = 0; e < 3; e++) { p[e] = si_sub(si_f3(m->V[v[e]].p), O); d[e] = si_dot(p[e], N); }
+        for (int q = 0; q < MQS_RAIL; q++) { const double at = h * (q - 2) / 2; for (int e = 0; e < 3; e++) { const int f = (e + 1) % 3; const double x = d[e] - at, y = d[f] - at; if ((x > 0) == (y > 0)) continue; const SiV z = si_mix(p[e], p[f], x / (x - y)); const Mqs2 o = {si_dot(z, e1), z.z}; if (!over || o.x <= lim) pt[q][np[q]++] = o; } } }
+    const SiV w[2] = {si_sub(a, O), si_sub(b, O)}; for (int q = 0; q < MQS_RAIL; q++) { ok &= np[q] >= 12; for (int e = 0; e < 2; e++) pt[q][np[q]++] = (Mqs2){si_dot(w[e], e1), w[e].z}; nh[q] = mqs_hull(pt[q], np[q], hl[q]); ok &= nh[q] > 5; }
+    if (ok) {
+        double lx = 1e9, hx = -1e9, ly = 1e9, hy = -1e9; for (int i = 0; i < nh[2]; i++) { lx = si_min(lx, hl[2][i].x); hx = si_max(hx, hl[2][i].x); ly = si_min(ly, hl[2][i].y); hy = si_max(hy, hl[2][i].y); } const Mqs2 c = {(lx + hx) / 2, (ly + hy) / 2}; double an[2]; for (int e = 0; e < 2; e++) an[e] = atan2(w[e].z - c.y, si_dot(w[e], e1) - c.x);
+        double go = remainder(an[1] - an[0], 2 * SI_PI); if (over && sin(an[0] + go / 2) < 0) go += go > 0 ? -2 * SI_PI : 2 * SI_PI;      /* pela frente */
+        for (int i = 0; i <= MQS_ANG; i++) { const double g = an[0] + go * i / MQS_ANG; double R[MQS_RAIL]; for (int q = 0; q < MQS_RAIL; q++) R[q] = mqs_reach(hl[q], nh[q], c, g); const double mid = si_max(si_max(R[1], R[3]), si_max(R[2], (R[0] + R[4]) / 2)), slope = si_clamp((R[4] - R[0]) / (2 * h), -.8, .8);
+            const SiV out = si_add(si_mul(e1, cos(g)), si_mul(e2, sin(g))); C[i] = si_add(O, si_add(si_add(si_mul(e1, c.x), si_mul(e2, c.y)), si_mul(out, mid))); B[i] = si_unit(si_add(N, si_mul(out, slope))); } }
+    for (int q = 0; q < MQS_RAIL; q++) { free(pt[q]); free(hl[q]); } return ok;
+}
 /* o caminho e os pesos; 0: nao da a volta */
 static int mqs_path(MvStrap *s, const MvQuiver *u, const SiModel *m, const MvRig *r) {
-    const double k = si_clamp(r->H / 1.75, .4, 1.5), h = .021 * k; s->width = 2 * h; char *part = xalloc((size_t)m->nb, 1), *body = xalloc((size_t)m->nv + 1, 1); mqv_parts(m, r, part); for (int i = 0; i < m->nv; i++) body[i] = part[mqv_main(&m->V[i])] == 0; free(part);
-    const SiV gy = si_v(0, r->gy, 0), ch = si_add(r->J[u->bone], gy), sh = si_add(r->J[r->map[SH_RUA]], gy), hp = si_add(r->J[r->map[SH_HIPS]], gy); const double side = sh.x < ch.x ? -1 : 1, ax = ch.x + .5 * (sh.x - ch.x), yw = hp.y + .30 * (sh.y - hp.y);
-    const SiV U = si_add(u->o, si_qrot(u->q, si_v(0, u->y1 - .05 * k, 0))), D = si_add(u->o, si_qrot(u->q, si_v(0, si_max(u->y0 + .03 * k, u->y1 - .30 * k), 0))); SiV A = si_v(0, -1e9, 0), W = si_v(-side * -1e9, 0, 0);
+    const double k = si_clamp(r->H / 1.75, .4, 1.5), h = .021 * k; s->width = 2 * h; char *part = xalloc((size_t)m->nb, 1), *body = xalloc((size_t)m->nv + 1, 1); mqv_parts(m, r, part); for (int i = 0; i < r->nn; i++) part[r->neck[i]] = 1;      /* o pescoco fica de fora: a tira passa ao lado dele */
+    for (int i = 0; i < m->nv; i++) body[i] = part[mqv_main(&m->V[i])] == 0; free(part);
+    const SiV gy = si_v(0, r->gy, 0), ch = si_add(r->J[u->bone], gy), sh = si_add(r->J[r->map[SH_RUA]], gy), hp = si_add(r->J[r->map[SH_HIPS]], gy); const double side = sh.x < ch.x ? -1 : 1, ax = ch.x + .58 * (sh.x - ch.x), yw = hp.y + .42 * (sh.y - hp.y);
+    const SiV U = si_add(u->o, si_qrot(u->q, si_v(0, u->y1 - .05 * k, -.85 * u->rad))), D = si_add(u->o, si_qrot(u->q, si_v(0, u->y0 + .02 * k, -.85 * u->rad))); SiV A = si_v(0, -1e9, 0), W = si_v(side * 1e9, 0, 0);      /* as pontas, na parede do tubo que olha para as costas; A: alto do ombro; W: cintura do outro lado */
     for (int i = 0; i < m->nv; i++) { if (!body[i]) continue; const SiV p = si_f3(m->V[i].p); if (fabs(p.x - ax) < .015 * k && p.y > A.y) A = p; if (fabs(p.y - yw) < .02 * k && -side * p.x > -side * W.x) W = p; }
-    int ok = A.y > sh.y - .1 * k && fabs(W.x) < 1e8; if (!ok) { free(body); return 0; }
-    W.z = .5 * (W.z + A.z); SiV N = si_unit(si_cross(si_sub(W, A), si_sub(D, A))); const SiV e1 = si_unit(si_sub(W, A)), e2 = si_cross(N, e1);
-    Mqs2 *pt[MQS_RAIL], *hl[MQS_RAIL]; int np[MQS_RAIL] = {0}, nh[MQS_RAIL]; const size_t cap = 2 * (size_t)m->nt + 8; for (int q = 0; q < MQS_RAIL; q++) { pt[q] = xalloc(cap, sizeof **pt); hl[q] = xalloc(2 * cap, sizeof **hl); }
-    for (int t = 0; t < m->nt; t++) { const int *v = m->T[t].v; if (!body[v[0]] || !body[v[1]] || !body[v[2]]) continue; SiV p[3]; double d[3]; for (int e = 0; e < 3; e++) { p[e] = si_sub(si_f3(m->V[v[e]].p), A); d[e] = si_dot(p[e], N); }
-        for (int q = 0; q < MQS_RAIL; q++) { const double at = h * (q - 2) / 2; for (int e = 0; e < 3; e++) { const int f = (e + 1) % 3; const double a = d[e] - at, b = d[f] - at; if ((a > 0) == (b > 0) || np[q] >= (int)cap - 4) continue; const SiV x = si_mix(p[e], p[f], a / (a - b)); pt[q][np[q]++] = (Mqs2){si_dot(x, e1), si_dot(x, e2)}; } } }
-    const SiV ud[2] = {si_sub(U, A), si_sub(D, A)}; double turn[2] = {0, 0}; Mqs2 c = {0, 0};
-    for (int q = 0; q < MQS_RAIL; q++) { if (np[q] < 12) ok = 0; for (int e = 0; e < 2; e++) pt[q][np[q]++] = (Mqs2){si_dot(ud[e], e1), si_dot(ud[e], e2)}; nh[q] = mqs_hull(pt[q], np[q], hl[q]); if (nh[q] < 6) ok = 0; }
+    int ok = A.y > sh.y - .1 * k && fabs(W.x) < 1e8; if (ok) W.z = (W.z + A.z) / 2; enum { MQS_ALL = 2 * MQS_ANG + 1 }; static SiV P[MQS_ALL + 1], B[MQS_ALL + 1];
+    ok = ok && mqs_arc(m, body, A, W, U, W, 1, h, P, B) && mqs_arc(m, body, W, D, W, D, 0, h, P + MQS_ANG + 1, B + MQS_ANG + 1);
     if (ok) {
-        double lx = 1e9, hx = -1e9, ly = 1e9, hy = -1e9; for (int i = 0; i < nh[2]; i++) { lx = si_min(lx, hl[2][i].x); hx = si_max(hx, hl[2][i].x); ly = si_min(ly, hl[2][i].y); hy = si_max(hy, hl[2][i].y); } c = (Mqs2){(lx + hx) / 2, (ly + hy) / 2};
-        for (int e = 0; e < 2; e++) turn[e] = atan2(si_dot(ud[e], e2) - c.y, si_dot(ud[e], e1) - c.x); double go = turn[1] - turn[0]; while (go < 0) go += 2 * SI_PI; if (go < SI_PI) go -= 2 * SI_PI;      /* do alto do tubo ate o pe dele pelo lado comprido: a frente */
-        static SiV P[MQS_ANG + 1], B[MQS_ANG + 1]; double len = 0;
-        for (int i = 0; i <= MQS_ANG; i++) { const double a = turn[0] + go * i / MQS_ANG; double R[MQS_RAIL]; for (int q = 0; q < MQS_RAIL; q++) R[q] = mqs_reach(hl[q], nh[q], c, a); const double mid = si_max(si_max(R[1], R[3]), si_max(R[2], (R[0] + R[4]) / 2)), slope = si_clamp((R[4] - R[0]) / (2 * h), -.8, .8);
-            const SiV out = si_add(si_mul(e1, cos(a)), si_mul(e2, sin(a))); P[i] = si_add(A, si_add(si_add(si_mul(e1, c.x), si_mul(e2, c.y)), si_mul(out, mid))); B[i] = si_unit(si_add(N, si_mul(out, slope))); }
-        for (int i = 1; i <= MQS_ANG; i++) len += si_len(si_sub(P[i], P[i - 1])); s->ds = si_max(.008 * k, len / (MQS_ROWS - 1)); s->n = (int)(len / s->ds) + 1; double at = 0; int z = 0;
-        for (int i = 0; i < s->n; i++) { const double want = len * i / (s->n - 1); while (z < MQS_ANG - 1 && at + si_len(si_sub(P[z + 1], P[z])) < want) { at += si_len(si_sub(P[z + 1], P[z])); z++; } const double f = si_clamp((want - at) / si_max(si_len(si_sub(P[z + 1], P[z])), 1e-9), 0, 1); s->r[i].c = si_mix(P[z], P[z + 1], f); s->r[i].b = si_mix(B[z], B[z + 1], f); } s->ds = len / (s->n - 1);
-        for (int it = 0; it < 10; it++) { SiV lc = s->r[0].c, lb = s->r[0].b; for (int i = 1; i + 1 < s->n; i++) { const SiV oc = s->r[i].c, ob = s->r[i].b; if (it < 3) s->r[i].c = si_add(si_mul(oc, .5), si_mul(si_add(lc, s->r[i + 1].c), .25)); s->r[i].b = si_add(si_mul(ob, .5), si_mul(si_add(lb, s->r[i + 1].b), .25)); lc = oc; lb = ob; } }
-        const SiV mid = si_add(A, si_add(si_mul(e1, c.x), si_mul(e2, c.y)));
-        for (int i = 0; i < s->n; i++) { MqsRow *o = &s->r[i]; o->t = si_unit(si_sub(s->r[i + 1 < s->n ? i + 1 : i].c, s->r[i ? i - 1 : 0].c)); SiV b = si_unit(si_sub(o->b, si_mul(o->t, si_dot(o->b, o->t)))), n = si_cross(b, o->t); if (si_dot(n, si_sub(o->c, mid)) < 0) { n = si_mul(n, -1); b = si_mul(b, -1); } o->b = b; o->n = n; o->lift = .002 * k; }
+        const SiV turn = P[MQS_ANG]; if (si_dot(B[MQS_ANG], B[MQS_ANG + 1]) < 0) for (int i = MQS_ANG + 1; i <= MQS_ALL; i++) B[i] = si_mul(B[i], -1); double len = 0;
+        for (int i = 1; i <= MQS_ALL; i++) len += si_len(si_sub(P[i], P[i - 1])); s->ds = si_max(.008 * k, len / (MQS_ROWS - 1)); s->n = (int)(len / s->ds) + 1; double at = 0; int z = 0;
+        for (int i = 0; i < s->n; i++) { const double want = len * i / (s->n - 1); while (z < MQS_ALL - 1 && at + si_len(si_sub(P[z + 1], P[z])) < want) { at += si_len(si_sub(P[z + 1], P[z])); z++; } const double f = si_clamp((want - at) / si_max(si_len(si_sub(P[z + 1], P[z])), 1e-9), 0, 1); s->r[i].c = si_mix(P[z], P[z + 1], f); s->r[i].b = si_mix(B[z], B[z + 1], f); } s->ds = len / (s->n - 1);
+        /* as pontas chegam ao tubo, que nao esta bem no plano do corte */
+        const SiV du = si_sub(U, s->r[0].c), dd = si_sub(D, s->r[s->n - 1].c); int jn = 0; double near = 1e9; for (int i = 0; i < s->n; i++) { const double a = si_clamp(1 - i * s->ds / (.2 * k), 0, 1), b = si_clamp(1 - (s->n - 1 - i) * s->ds / (.2 * k), 0, 1); s->r[i].c = si_add(s->r[i].c, si_add(si_mul(du, a * a * (3 - 2 * a)), si_mul(dd, b * b * (3 - 2 * b)))); const double d = si_len(si_sub(s->r[i].c, turn)); if (d < near) { near = d; jn = i; } }
+        for (int it = 0; it < 60; it++) { SiV lc = s->r[0].c, lb = s->r[0].b; for (int i = 1; i + 1 < s->n; i++) { const double e = (i - jn) * s->ds / (.07 * k), w = si_max(exp(-e * e), it < 8 ? .15 : 0); const SiV oc = s->r[i].c, ob = s->r[i].b; s->r[i].c = si_mix(oc, si_mul(si_add(lc, s->r[i + 1].c), .5), w / 2); s->r[i].b = si_mix(ob, si_mul(si_add(lb, s->r[i + 1].b), .5), .5); lc = oc; lb = ob; } }      /* na cintura os dois trechos viram um arco */
+        SiV mid = si_v(0, 0, 0); for (int i = 0; i < s->n; i++) mid = si_add(mid, si_mul(s->r[i].c, 1. / s->n));
+        for (int i = 0; i < s->n; i++) { MqsRow *o = &s->r[i]; o->t = si_unit(si_sub(s->r[i + 1 < s->n ? i + 1 : i].c, s->r[i ? i - 1 : 0].c)); const SiV b = si_unit(si_sub(o->b, si_mul(o->t, si_dot(o->b, o->t)))); o->b = b; o->n = si_cross(b, o->t); o->lift = .002 * k; }
+        { double out = 0; for (int i = 0; i < s->n; i++) out += si_dot(s->r[i].n, si_sub(s->r[i].c, mid)); if (out < 0) for (int i = 0; i < s->n; i++) { s->r[i].n = si_mul(s->r[i].n, -1); s->r[i].b = si_mul(s->r[i].b, -1); } }
         /* a pele de baixo: a media dos pesos em volta, alisada ao longo da tira; nas pontas, o osso da aljava */
         float *acc = xalloc((size_t)s->n * (size_t)m->nb, sizeof *acc), *tmp = xalloc((size_t)s->n * (size_t)m->nb, sizeof *tmp);
         for (int i = 0; i < s->n; i++) { for (double R = .03 * k; R < .5 * k; R *= 1.5) { double sum = 0; for (int v = 0; v < m->nv; v++) { if (!body[v]) continue; const SiV d = si_sub(si_f3(m->V[v].p), s->r[i].c); if (fabs(d.x) > R || fabs(d.y) > R || fabs(d.z) > R) continue; const double l = si_len(d); if (l >= R) continue; const double w = 1 - l / R; sum += w; for (int e = 0; e < 4; e++) acc[(size_t)i * m->nb + m->V[v].j[e]] += (float)(w * m->V[v].w[e]); } if (sum > 3) { for (int b = 0; b < m->nb; b++) acc[(size_t)i * m->nb + b] /= (float)sum; break; } memset(acc + (size_t)i * m->nb, 0, (size_t)m->nb * sizeof *acc); } }
@@ -49,7 +59,7 @@ static int mqs_path(MvStrap *s, const MvQuiver *u, const SiModel *m, const MvRig
         for (int i = 0; i < s->n; i++) { float *w = tmp + (size_t)i * m->nb; const double e = (i < s->n - 1 - i ? i : s->n - 1 - i) * s->ds, f = si_clamp((e - .06 * k) / (.10 * k), 0, 1); for (int b = 0; b < m->nb; b++) w[b] *= (float)f; w[u->bone] += (float)(1 - f); double sum = 0; for (int q = 0; q < 4; q++) { int top = 0; for (int b = 1; b < m->nb; b++) if (w[b] > w[top]) top = b; s->r[i].j[q] = top; s->r[i].w[q] = w[top]; sum += w[top]; w[top] = 0; } for (int q = 0; q < 4; q++) s->r[i].w[q] /= si_max(sum, 1e-9); }
         free(acc); free(tmp);
     }
-    for (int q = 0; q < MQS_RAIL; q++) { free(pt[q]); free(hl[q]); } free(body); return ok && s->n > 20;
+    free(body); return ok && s->n > 20;
 }
 static SiM mqs_blend(const SiM *S, const int *j, const double *w) { SiM o; memset(&o, 0, sizeof o); for (int e = 0; e < 4; e++) if (w[e] > 0) for (int z = 0; z < 16; z++) o.m[z] += w[e] * S[j[e]].m[z]; return o; }
 /* em seis instantes de cada movimento, quanto a roupa de baixo passa da face de dentro de cada fileira; a tira sai afastada o que cobre 97% deles */
@@ -84,7 +94,7 @@ static int mqs_add(SiModel *m, const MvStrap *s, SiModel *g, double k) {
       if (in > 1.3 * out && in > .5 * T) { for (int i = 0; i < g->nv; i++) { p[i].x = -p[i].x; p[i].z = -p[i].z; p[i].v.n[0] = -p[i].v.n[0]; p[i].v.n[2] = -p[i].v.n[2]; } back = -g2[B / 2]; } }      /* a peca veio de costas */
     /* a fivela: o trecho grosso perto do meio; o resto, ate perto da ponta, se repete espelhado */
     int f0 = B / 2, f1 = B / 2, top = B / 2; for (int i = B / 4; i < B * 3 / 4; i++) if (th[i] > th[top]) top = i; if (th[top] > 1.4 * T) { f0 = f1 = top; while (f0 > B / 5 && (th[f0 - 1] > 1.2 * T || th[f0 - 2] > 1.2 * T)) f0--; while (f1 < B * 4 / 5 && (th[f1 + 1] > 1.2 * T || th[f1 + 2] > 1.2 * T)) f1++; }
-    const double ya = H * (f0 - .5) / B, yb = H * (f1 + 1.5) / B, ye[2] = {.05 * H, .95 * H}; const double len = s->ds * (s->n - 1), s0 = len * .30;      /* a fivela fica no peito */
+    const double ya = H * (f0 - .5) / B, yb = H * (f1 + 1.5) / B, ye[2] = {.05 * H, .95 * H}; const double len = s->ds * (s->n - 1), s0 = len * .42;      /* a fivela fica no peito */
     const int mat = m->nm, img = m->ni, obj = si_oadd(m, "quiver_strap"); for (int i = 0; i < g->ni; i++) { SiImg x = g->I[i]; uint8_t *cp = xalloc(x.n, 1); memcpy(cp, x.p, x.n); si_iadd(m, cp, x.n, x.name); }
     for (int i = 0; i < g->nm; i++) { SiMat x = g->M[i]; int *tx[5] = {&x.tb, &x.tmr, &x.tn, &x.to, &x.te}; for (int e = 0; e < 5; e++) if (*tx[e] >= 0) *tx[e] += img; x.two = 1; si_madd(m, x); }
     const double y0 = (ya + yb) / 2; const int base = m->nt;
