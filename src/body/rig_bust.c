@@ -207,17 +207,17 @@ static void rf_lift(const RfMesh *B, const char *kb, RfMesh *C, const char *skin
 #define RF_SLICE(p) const int sd = (p).x > c.x; const double at = (y0 - (p).y) / dy; if (at < 0 || at >= NB - 1 || fabs((p).x - c.x) < .036 * H || (p).z < c.z - .05 * H) continue;
 #define RF_MOVE(p) bv_lerp(sh[sd][(int)at], sh[sd][(int)at + 1], at - (int)at)
     for (int it = 0; it < 6; it++) {
-        double deep[2][NB] = {{0}}; BdV out[2][NB]; memset(out, 0, sizeof out);
+        double deep[2][NB] = {{0}}; int num[2][NB] = {{0}}; BdV out[2][NB]; memset(out, 0, sizeof out);
         for (int v = 0; v < C->nv; v++) {
-            if (skin[v]) continue; const BdV p0 = bv_add(bv_mul(C->p[v], s), t); RF_SLICE(p0) const BdV p = bv_add(p0, RF_MOVE(p0)); if (p.y > cut + .012 * H) continue; const double d = rf_depth(&w, p) + .002 * H; if (d <= 0) continue;
+            if (skin[v]) continue; const BdV p0 = bv_add(bv_mul(C->p[v], s), t); RF_SLICE(p0) const BdV p = bv_add(p0, RF_MOVE(p0)); if (p.y > cut + .012 * H) continue; num[sd][(int)at]++; const double d = rf_depth(&w, p) + .002 * H; if (d <= 0) continue;
             const BdV f = bv_mul(bv_sub(p, w.o), 1 / w.h); const int X = (int)floor(f.x), Y = (int)floor(f.y), Z = (int)floor(f.z); if (X < 0 || Y < 0 || Z < 0 || X >= w.n[0] || Y >= w.n[1] || Z >= w.n[2] || !w.by[rf_vid(&w, X, Y, Z)] || d > .04 * H) continue;
             BdV n = bv(rf_depth(&w, bv_add(p, bv(-g, 0, 0))) - rf_depth(&w, bv_add(p, bv(g, 0, 0))), rf_depth(&w, bv_add(p, bv(0, -g, 0))) - rf_depth(&w, bv_add(p, bv(0, g, 0))), rf_depth(&w, bv_add(p, bv(0, 0, -g))) - rf_depth(&w, bv_add(p, bv(0, 0, g)))); if (bv_len(n) < 1e-9) continue; n = bv_norm(n); n.y = fmax(n.y, 0); n.z = fmax(n.z, 0);
-            const int k = (int)at; deep[sd][k] = fmax(deep[sd][k], d); out[sd][k] = bv_mad(out[sd][k], n, d);
+            const int k = (int)at; deep[sd][k] += d; out[sd][k] = bv_mad(out[sd][k], n, d);
         }
         for (int sd = 0; sd < 2; sd++) {
-            for (int k = 0; k < NB; k++) if (deep[sd][k] > 0 && bv_len(out[sd][k]) > 0) sh[sd][k] = bv_mad(sh[sd][k], bv_norm(out[sd][k]), .8 * deep[sd][k]);
+            for (int k = 0; k < NB; k++) if (deep[sd][k] > 0 && bv_len(out[sd][k]) > 0) sh[sd][k] = bv_mad(sh[sd][k], bv_norm(out[sd][k]), deep[sd][k] / num[sd][k]);      /* a media: o ponto mais fundo e a raiz, que fica la dentro */
             for (int r = 0; r < 3; r++) { memcpy(q, sh[sd], sizeof q); for (int k = 0; k < NB; k++) sh[sd][k] = bv_add(bv_mul(q[k], .5), bv_mul(bv_add(q[k ? k - 1 : 0], q[k < NB - 1 ? k + 1 : k]), .25)); }
-            for (int k = 0; k < NB; k++) { const double l = bv_len(sh[sd][k]), most = .04 * H * bd_clamp(k / 5.0, 0, 1); if (l > most) sh[sd][k] = bv_mul(sh[sd][k], most / l); }      /* preso a cabeca em cima */
+            for (int k = 0; k < NB; k++) { const double l = bv_len(sh[sd][k]), most = .018 * H * bd_clamp(k / 5.0, 0, 1); if (l > most) sh[sd][k] = bv_mul(sh[sd][k], most / l); }      /* preso a cabeca em cima */
         }
     }
     for (int v = 0; v < C->nv; v++) { if (skin[v]) continue; const BdV p = bv_add(bv_mul(C->p[v], s), t); RF_SLICE(p) const double side = bd_clamp((fabs(p.x - c.x) - .036 * H) / (.006 * H), 0, 1); C->p[v] = bv_mul(bv_sub(bv_add(p, bv_mul(RF_MOVE(p), side)), t), 1 / s); }
