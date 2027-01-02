@@ -496,12 +496,19 @@ static void rf_weapon(const char *in, const char *tpl, const char *out, char *no
         if (guard >= 0 && mh < 0 && guard + 3 < RF_SL) { double w[2][2] = {{0}}, m[2][2] = {{0}}; const int h = guard + 2;      /* a lamina inteira com uma escala so: o desenho dela (ponta, gumes) fica */
             for (int q = h; q < RF_SL; q++) for (int a = 0; a < 2; a++) { w[a][0] = fmax(w[a][0], st[q][2 + a]); w[a][1] = fmax(w[a][1], sm[q][2 + a]); m[a][0] += st[q][a] / (RF_SL - h); m[a][1] += sm[q][a] / (RF_SL - h); }
             for (int q = h; q < RF_SL; q++) for (int a = 0; a < 2; a++) { st[q][a] = m[a][0]; sm[q][a] = m[a][1]; k[q][a] = fmax(w[a][0] / w[a][1], a ? 0 : fmin(w[1][0] / w[1][1], .006 / w[0][1])); } }
+        /* a fatia da guarda e larga: as vizinhas herdavam a escala dela e o pe da lamina abria em leque. O miolo (lamina em cima, cabo embaixo) segue com
+         * a escala dele ate a guarda; so o que passa do miolo estica ate a largura da guarda do modelo */
+        double gm[2] = {0}, gt[2] = {0}; const int core = guard >= 2 && mh < 0 && guard + 3 < RF_SL;
+        if (core) { const int a = guard - 2, b = guard + 2; for (int q = a + 1; q < b; q++) { const double f = (q - a) / (double)(b - a); for (int e = 0; e < 2; e++) { gt[e] = fmax(gt[e], .5 * st[q][2 + e]); st[q][e] = st[a][e] * (1 - f) + st[b][e] * f; sm[q][e] = sm[a][e] * (1 - f) + sm[b][e] * f; sm[q][2 + e] = sm[a][2 + e] * (1 - f) + sm[b][2 + e] * f; k[q][e] = k[a][e] * (1 - f) + k[b][e] * f; } }
+            for (int i = 0; i < M->nv; i++) { const int q = (int)bd_clamp((q3[i].y - tlo) / tlen * RF_SL, 0, RF_SL - 1); if (q > a && q < b) { gm[0] = fmax(gm[0], fabs(q3[i].x - sm[q][0])); gm[1] = fmax(gm[1], fabs(q3[i].z - sm[q][1])); } } }
         if (mh >= 0) { double rt = 0, rm = 0, xt = 0, xm = 0; const int h = th < mh ? th : mh;      /* a cabeca inteira com uma escala so, presa no meio do cabo: o desenho dela fica */
             for (int q = h; q < RF_SL; q++) { rt = fmax(rt, st[q][1] + .5 * st[q][3] - tc[1]); rm = fmax(rm, sm[q][1] + .5 * sm[q][3] - mc[1]); xt = fmax(xt, st[q][2]); xm = fmax(xm, sm[q][2]); }
             for (int q = h; q < RF_SL; q++) { st[q][0] = tc[0]; st[q][1] = tc[1]; sm[q][0] = mc[0]; sm[q][1] = mc[1]; k[q][0] = xt / xm; k[q][1] = rt / fmax(rm, 1e-4); } }
         for (int i = 0; i < M->nv; i++) { const double u_ = bd_clamp((q3[i].y - tlo) / tlen * RF_SL - .5, 0, RF_SL - 1); const int e0 = (int)u_, e1_ = e0 + 1 < RF_SL ? e0 + 1 : e0; const double f = u_ - e0;
             const double cx = sm[e0][0] * (1 - f) + sm[e1_][0] * f, cz = sm[e0][1] * (1 - f) + sm[e1_][1] * f, dx = st[e0][0] * (1 - f) + st[e1_][0] * f, dz = st[e0][1] * (1 - f) + st[e1_][1] * f;
-            q3[i].x = dx + (q3[i].x - cx) * (k[e0][0] * (1 - f) + k[e1_][0] * f); q3[i].z = dz + (q3[i].z - cz) * (k[e0][1] * (1 - f) + k[e1_][1] * f);
+const double r[2] = {q3[i].x - cx, q3[i].z - cz}; double o[2]; const int in_ = core && e1_ > guard - 2 && e0 < guard + 2;
+            for (int e = 0; e < 2; e++) { const double ke = k[e0][e] * (1 - f) + k[e1_][e] * f, c_ = .54 * (sm[e0][2 + e] * (1 - f) + sm[e1_][2 + e] * f), w = fabs(r[e]); o[e] = r[e] * ke; if (in_ && w > c_ && gm[e] > 1.05 * c_) o[e] = copysign(ke * c_ + (w - c_) * fmax((gt[e] - ke * c_) / (gm[e] - c_), .2 * ke), r[e]); }
+            q3[i].x = dx + o[0]; q3[i].z = dz + o[1];
         } }
     BdGlb *g = M->g; BdJ *prims = bj_new(BJ_ARR);
     for (int p_ = 0; p_ < M->np; p_++) { const int f = M->part[p_].first, n = M->part[p_].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n); for (int i = 0; i < n; i++) { const BdV p = q3[f + i], nn = M->n[f + i]; P[3 * i] = p.x; P[3 * i + 1] = p.y; P[3 * i + 2] = p.z; N[3 * i] = bv_dot(nn, ex); N[3 * i + 1] = bv_dot(nn, ey); N[3 * i + 2] = bv_dot(nn, ez); }
