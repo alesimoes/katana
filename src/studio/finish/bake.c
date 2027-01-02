@@ -13,7 +13,14 @@ static void smf_tree_job(void *q, int i) { void **x = q; const SmfHigh *h = x[0]
 static SmfTree smf_tree(const SmfHigh *h) { SmfTree t = {NULL, NULL, h->np * 4 + 1}; t.b = xalloc((size_t)t.n, sizeof *t.b); t.map = xalloc((size_t)t.n, sizeof *t.map); void *x[2] = {(void *)h, &t}; smf_each(t.n, smf_tree_job, x); return t; }
 static void smf_tree_free(SmfTree *t) { for (int i = 0; i < t->n; i++) { if (t->b[i]) geo_bvh_free(t->b[i]); free(t->map[i]); } free(t->b); free(t->map); }
 
-typedef struct { const SmfHigh *h; const SmfTree *tr; const GeoMesh *l; SmfMaps *o; double cage; int ss, bands, whole; double loose; const float *ao; const SmfPhoto *photo; } SmfBake;      /* loose: a alta tem faces sem sentido certo; o raio vem de fora, desta altura, e vale o primeiro toque */
+typedef struct { const SmfHigh *h; const SmfTree *tr; const GeoMesh *l; SmfMaps *o; double cage; int ss, bands, whole; double loose; const float *ao; const SmfPhoto *photo; float steel; } SmfBake;      /* loose: a alta tem faces sem sentido certo; o raio vem de fora, desta altura, e vale o primeiro toque */
+/* o metal da rede sai com a cor da foto (o aco e um espelho: a foto mostra o que ele refletia), 0,1 de brilho onde o ferro de verdade reflete 0,55. No jogo
+ * isso multiplica o reflexo e a lamina fica preta. O ganho leva a media do metal da peca ao valor do aco e guarda o desenho; metal pintado ou oxidado de
+ * preto (media abaixo de 0,04: arma de fogo) fica como esta */
+static float smf_steel(const SmfHigh *h) {
+    const SiModel *m = &h->m; double sum = 0, n = 0; if (!m->has_c) return 1; for (int t = 0; t < m->nt; t++) { const double a = si_len(si_tn(m, t)); for (int k = 0; k < 3; k++) { const SiVx *v = &m->V[m->T[t].v[k]]; if (v->mr[0] == 65535 || v->mr[0] < 36000) continue; sum += a * (.2126 * v->c[0] + .7152 * v->c[1] + .0722 * v->c[2]) / 65535; n += a; } }
+    if (!(n > 0)) return 1; const double L = sum / n, f = si_clamp((L - .04) / .04, 0, 1), to = .52; return L >= to ? 1 : (float)(1 + f * (to * (1 - L) / (L * (1 - to)) - 1));
+}
 /* toque na alta: 1 e o triangulo do SiModel com os pesos dos cantos */
 static int smf_touch(const SmfBake *b, int code, GV3 p, GV3 n, int *tri, double w[3]) {
     int c = !b->whole && code < b->tr->n - 1 && b->tr->b[code] ? code : b->tr->n - 1; const GeoBvh *t = b->tr->b[c]; if (!t) return 0; GeoHit h, best; double bd = 1e300; memset(&best, 0, sizeof best);
@@ -51,6 +58,7 @@ static void smf_bake_band(void *q, int band) {
             const Img *im; if ((im = smf_tex(b->h, M->tb))) { smf_tap(im, tu, tv, 1, k4); for (int e = 0; e < 4; e++) c[e] *= k4[e]; } if (strstr(M->ext, "transmission") && c[3] > .99f) c[3] = .35f;
             const int own = v[0]->mr[0] != 65535 && v[1]->mr[0] != 65535 && v[2]->mr[0] != 65535; float ro = own ? mr[1] : M->rough, me = own ? mr[0] : M->metal, em[3] = {M->emis[0], M->emis[1], M->emis[2]}; if ((im = smf_tex(b->h, M->tmr))) { smf_tap(im, tu, tv, 0, k4); ro *= k4[1]; me *= k4[2]; } if ((im = smf_tex(b->h, M->te))) { smf_tap(im, tu, tv, 1, k4); for (int e = 0; e < 3; e++) em[e] *= k4[e]; }
             if (b->photo) smf_photo_tint(b->photo, P, N, me, c);
+            if (own && b->steel > 1 && me > .4f) { const float t = si_clamp((me - .4) / .3, 0, 1), L = .2126f * c[0] + .7152f * c[1] + .0722f * c[2], g = 1 + t * (b->steel / (1 + (b->steel - 1) * L) - 1); for (int e = 0; e < 3; e++) c[e] = fminf(c[e] * g, .9f); ro = fmaxf(ro, .3f * t); }
             if (b->h->solid) ro = fmaxf(ro, me > .5f ? .35f : .62f);      /* peca da rede: couro, tecido e pele saem lisos como verniz; um piso unico por material */
             const GV3 p0 = gv(v[0]->p[0], v[0]->p[1], v[0]->p[2]), e1 = gv_sub(gv(v[1]->p[0], v[1]->p[1], v[1]->p[2]), p0), e2 = gv_sub(gv(v[2]->p[0], v[2]->p[1], v[2]->p[2]), p0), F = gv_norm(gv_cross(e1, e2)); H = gv_norm(H); if (gv_len(H) < .5) H = F; if (gv_dot(H, F) < 0) H = gv_mul(H, -1); if (b->loose > 0 && gv_dot(H, N) < 0) H = gv_mul(H, -1);
             if (b->h->solid) { if (gv_dot(H, N) < 0) H = gv_mul(H, -1); const double k = si_clamp((gv_dot(H, N) - .6) / .3, 0, 1); H = gv_norm(gv_mad(N, gv_sub(H, N), k * k * (3 - 2 * k))); }      /* figura da rede: faces viradas ao acaso fariam riscos no mapa de relevo; so o que concorda com a superficie fica */
@@ -79,7 +87,7 @@ static void smf_spread(uint8_t *p, int c, const uint8_t *cov, int W) {
 }
 static SmfMaps smf_bake(const SmfHigh *h, const SmfTree *tr, const GeoMesh *l, int W, int ss, double cage, int whole, double loose, const SmfPhoto *photo) {      /* whole: toca qualquer parte e grupo */
     SmfMaps o; memset(&o, 0, sizeof o); o.W = W; const size_t n = (size_t)W * W; o.base = xalloc(n, 4); o.orm = xalloc(n, 3); o.nrm = xalloc(n, 3); o.cov = xalloc(n, 1); int em = 0; for (int t = 0; t < h->m.nt && !em; t++) { const SiMat *M = &h->m.M[h->m.T[t].mat]; em = M->emis[0] + M->emis[1] + M->emis[2] > 0; } if (em) o.emis = xalloc(n, 3);
-    smf_lut(); float *ao = smf_ao(l); SmfBake b = {h, tr, l, &o, cage, ss, W < 256 ? 8 : W / 32, whole, loose, ao, photo}; smf_each(b.bands, smf_bake_band, &b); free(ao); int lit = 0; if (o.emis) { for (size_t i = 0; i < 3 * n && !lit; i++) lit = o.emis[i] > 8; if (!lit) { free(o.emis); o.emis = NULL; } }
+    smf_lut(); float *ao = smf_ao(l); SmfBake b = {h, tr, l, &o, cage, ss, W < 256 ? 8 : W / 32, whole, loose, ao, photo, smf_steel(h)}; smf_each(b.bands, smf_bake_band, &b); free(ao); int lit = 0; if (o.emis) { for (size_t i = 0; i < 3 * n && !lit; i++) lit = o.emis[i] > 8; if (!lit) { free(o.emis); o.emis = NULL; } }
     smf_spread(o.base, 4, o.cov, W); smf_spread(o.orm, 3, o.cov, W); smf_spread(o.nrm, 3, o.cov, W); if (o.emis) smf_spread(o.emis, 3, o.cov, W); return o;
 }
 static SmfMaps smf_half(const SmfMaps *a) {      /* metade do lado: textura das copias de distancia */

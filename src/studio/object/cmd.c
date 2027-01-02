@@ -80,7 +80,9 @@ static void ob_see3d(ObJob *j, const char *l) {
 static int ob_solid(ObJob *j) {
     char pre[1400], glb[1400], cut[1400], sd[24]; snprintf(pre, sizeof pre, "%s", ob_path(j, "heavy")); snprintf(glb, sizeof glb, "%s.glb", pre); snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); if (ob_have(glb)) { ob_say(j, "3D: kept from the last time"); return 1; }
     ob_say(j, "3D: this is the long part, 20 to 30 minutes on a small card; if it stops, the same request goes on from here"); j->t0 = ob_now(); j->said = 0; snprintf(sd, sizeof sd, "%ld", j->o.seed);
-    const char *const a[] = {"trellis", "generate", cut, pre, "--mode", "512", "--seed", sd, "--resume", "--no-obj", NULL}; const int rc = ob_run(j, "3d.log", ob_see3d, a);
+    const int thin = ob_in("sword|knife|axe", j->cls);      /* a lamina e mais fina que um ponto da grade de 512: o fio sai em dentes */
+    const char *a[] = {"trellis", "generate", cut, pre, "--mode", thin ? "1024" : "512", "--seed", sd, "--resume", "--no-obj", NULL}; int rc = ob_run(j, "3d.log", ob_see3d, a);
+    if (thin && (rc || !ob_have(glb))) { ob_say(j, "3D: the fine grid did not finish; the coarse one is used"); remove(ob_path(j, "heavy.shape.bin")); remove(ob_path(j, "heavy.material.bin")); a[5] = "512"; rc = ob_run(j, "3d.log", ob_see3d, a); }
     if (rc || !ob_have(glb)) { printf("error: the 3D shape was not made (exit code %d)\n", rc); ob_tail(j, "3d.log", 5); printf("next: the same request again: it goes on from the last finished part\n"); return 0; } ob_say(j, "3D: ready in %.0f min", (ob_now() - j->t0) / 60); return 1;
 }
 /* ---- acabamento ---- */
@@ -183,8 +185,8 @@ static void ob_arms(const ObJob *j, char *o, size_t cap) {
  * e ficam em ~/.katana/motion/weapons para todos os personagens e para o jogo. Corda e haste fina (arco, flecha) continuam por codigo */
 static void ob_weapons(ObJob *j, const char *arms) {
     static const char *const W[][4] = {
-        {"espada", "sword", "0.93", "a viking sword: straight double edged steel blade, iron crossguard, brown leather wrapped grip, round iron pommel, the whole sword vertical with the point up, seen flat from the front, only the sword"},
-        {"adaga", "knife", "0.29", "one hunting dagger with a single blade: short straight steel blade pointing up, small straight iron crossguard, brown leather wrapped grip below the guard ending in a small round iron pommel knob, nothing sharp below the grip, the whole dagger vertical, seen flat from the front, only the dagger"},
+        {"espada", "sword", "0.93", "a viking sword, long and slender: a long straight double edged blade of clean bright light gray steel, four times as long as the grip, smooth straight edges and one shallow fuller, a simple straight iron crossguard, short brown leather wrapped grip, round iron pommel, the whole sword exactly vertical with the point up, seen flat from the front, only the sword"},
+        {"adaga", "knife", "0.29", "one hunting dagger with a single blade: short straight blade of clean bright light gray steel with smooth edges pointing up, small straight iron crossguard, brown leather wrapped grip below the guard ending in a small round iron pommel knob, nothing sharp below the grip, the whole dagger vertical, seen flat from the front, only the dagger"},
         {"machado", "axe", "0.75", "a viking bearded axe with a single blade: one forged iron head with the cutting edge on the right side only and a flat square back on the left, long straight ash wood handle with leather wrap, the whole axe vertical with the head up, seen flat from the side, only the axe"}};
     const char *home = getenv("HOME"); if (!home || !render_have(1)) return;
     for (size_t i = 0; i < sizeof W / sizeof *W; i++) {
@@ -197,14 +199,21 @@ static void ob_weapons(ObJob *j, const char *arms) {
     }
 }
 static const char OB_QUIVER[] = "a leather quiver for arrows: one stiff straight narrow round tube of thick dark brown leather, slightly wider at the open top, stitched seam, two darker leather bands with iron rivets, closed rounded bottom, full of a dozen wooden arrows whose feathered ends stick out a hand's width above the rim, no strap, no belt, the whole quiver vertical with the feathers up, seen flat from the front, only the quiver";
+/* a alca dela: uma tira reta com fivela, tambem da rede; studio life a dobra em volta do tronco (motion/strap.c) */
+static const char OB_STRAP[] = "one short straight flat strip of thick dark brown leather strap, perfectly straight and vertical like a ruler, the same width from top to bottom, both ends cut square, stitched along both edges, with one simple rectangular iron buckle exactly in the middle, lying flat and seen exactly from the front, five times taller than wide, no loop, no curve, no holes, only the strap";
 /* palavra inteira da lista a|b|c (aceita o plural) no pedido ou na descricao, sem "sem", "no" ou "without" logo antes */
 static int ob_asks(const ObJob *j, const char *list) {
     char f[2600], g[2600], w[2][24] = {"", ""}; snprintf(f, sizeof f, " %s %s ", j->o.text ? j->o.text : "", j->a.en); sh_fold(f, g, ""); for (const char *p = g; *p;) { while (*p && !isalpha((unsigned char)*p)) p++; size_t n = 0; while (isalpha((unsigned char)p[n])) n++; if (!n) break; char x[24]; snprintf(x, sizeof x, "%.*s", (int)(n < 23 ? n : 23), p); p += n;
         if (ob_in("a|an|any|the|uma|um|nenhuma|leather", x)) continue; snprintf(w[0], sizeof w[0], "%s", w[1]); snprintf(w[1], sizeof w[1], "%s", x); const size_t l = strlen(x); int hit = ob_in(list, x); if (!hit && l > 1 && x[l - 1] == 's') { x[l - 1] = 0; hit = ob_in(list, x); } if (hit && !ob_in("sem|no|without", w[0])) return 1; } return 0;
 }
+static void ob_strap(ObJob *j, const char *home) {
+    char lib[1400], dir[1400], made[1500]; snprintf(lib, sizeof lib, "%s/.katana/motion/gear/quiver_strap.glb", home); if (ob_have(lib) || !render_have(1)) return; snprintf(dir, sizeof dir, "%s/work/gear_strap", j->dir); snprintf(made, sizeof made, "%s/strap_lod1.glb", dir); ob_say(j, "strap of the quiver: made once by the 3D network, for every character (about 8 minutes)");
+    const char *const a[] = {"studio", "make-object", "alca", "--way", "image", "--size", "0.25", "--axis", "height", "--class", "bag", "--name", "strap", "-o", dir, "--look", OB_STRAP, NULL}; size_t n; char *t = !ob_run(j, "strap.log", NULL, a) ? stu_slurp(made, &n) : NULL;
+    if (t) mkdir_parents(lib); if (!t || !stu_save(lib, t, n)) printf("NOT DONE (tell the user): the strap of the quiver could not be made (log: %s)\n", ob_path(j, "strap.log")); free(t);
+}
 /* a aljava com flechas: uma peca a parte, feita pela rede uma vez e guardada em ~/.katana/motion/gear; studio life a prende nas costas */
 static int ob_quiver(ObJob *j, char *lib, size_t cap) {
-    const char *home = getenv("HOME"); if (!home || !ob_asks(j, "aljava|quiver|arco|bow|longbow|arrow|flecha|archer|arqueiro|arqueira")) return 0; snprintf(lib, cap, "%s/.katana/motion/gear/quiver.glb", home); if (ob_have(lib)) return 1;
+    const char *home = getenv("HOME"); if (!home || !ob_asks(j, "aljava|quiver|arco|bow|longbow|arrow|flecha|archer|arqueiro|arqueira")) return 0; snprintf(lib, cap, "%s/.katana/motion/gear/quiver.glb", home); ob_strap(j, home); if (ob_have(lib)) return 1;
     char dir[1400], made[1500]; snprintf(dir, sizeof dir, "%s/work/gear_quiver", j->dir); snprintf(made, sizeof made, "%s/quiver_lod1.glb", dir);      /* 2048 px em 74 cm ja e mais fino que os 4096 px do corpo inteiro, com um terco do peso */ ob_say(j, "quiver: made once by the 3D network, for every character (about 8 minutes)");
     const char *const a[] = {"studio", "make-object", "aljava", "--way", "image", "--size", "0.74", "--axis", "height", "--class", "bag", "--name", "quiver", "-o", dir, "--look", OB_QUIVER, NULL}; size_t n; char *t = render_have(1) && !ob_run(j, "quiver.log", NULL, a) ? stu_slurp(made, &n) : NULL;
     if (t) mkdir_parents(lib); const int ok = t && stu_save(lib, t, n); free(t); if (!ok) printf("NOT DONE (tell the user): the quiver could not be made, the figure is without it (log: %s)\n", ob_path(j, "quiver.log")); return ok;

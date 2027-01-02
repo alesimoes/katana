@@ -106,7 +106,7 @@ static int rf_face_tone(const RfMesh *M, const char *tmp, BdV head, double H, do
  * A borda da manga e achada pela cor em volta do braco (ultimo pano antes da pele, so a camada de fora) e o plano passa um pouco antes dela. Sem manga
  * (braco nu) o plano fica no punho. R: raio da peca no corte, por setor; u, v, ax: eixos do punho; c: centro; s > 0 e o lado da mao. */
 enum { RF_SEC = 32, RF_BIN = 64 };
-typedef struct { BdV c, ax, u, v, at, n; double R[RF_SEC], tone; int bare, full; } RfCuff;
+typedef struct { BdV c, ax, u, v, at, n; double R[RF_SEC], tone, w[HU_NB]; int bare, full; } RfCuff;      /* w: os pesos medios da barra */
 static int rf_sector(const RfCuff *q, BdV p, double *r) { const BdV d = bv_sub(p, q->c); const double x = bv_dot(d, q->u), y = bv_dot(d, q->v); if (r) *r = hypot(x, y); int k = (int)floor((atan2(y, x) / (2 * BD_PI) + .5) * RF_SEC); return k < 0 ? 0 : k >= RF_SEC ? RF_SEC - 1 : k; }
 static double rf_beyond(const RfCuff *q, BdV p) { return bv_dot(bv_sub(p, q->at), q->n); }
 static uint8_t *rf_colors(const RfMesh *M, const char *tmp) {      /* a cor da textura em cada ponto (r g b e se ha) */
@@ -138,7 +138,7 @@ static RfCuff rf_cuff(const RfMesh *M, const uint8_t *col, const char *arm, BdV 
     if (!q.bare) { double z[RF_SEC]; for (int i = 0; i < n; i++) z[i] = X[i][2]; qsort(z, (size_t)n, sizeof *z, rf_num_cmp); a = z[n / 2];
         for (int it = 0; it < 12; it++) { double A[3][4] = {{0}}; for (int i = 0; i < n; i++) { const double e = (X[i][2] - a - b * X[i][0] - c * X[i][1]) / (.006 * H), w = 1 / (1 + e * e), f[4] = {1, X[i][0], X[i][1], X[i][2]}; for (int r = 0; r < 3; r++) for (int k = 0; k < 4; k++) A[r][k] += w * f[r] * f[k]; } A[1][1] += 1e-5 * H * H * n; A[2][2] += 1e-5 * H * H * n;
             for (int r = 0; r < 3; r++) { for (int k = 3; k >= r; k--) A[r][k] /= A[r][r]; for (int o = 0; o < 3; o++) if (o != r) for (int k = 3; k >= r; k--) A[o][k] -= A[o][r] * A[r][k]; } a = A[0][3]; b = A[1][3]; c = A[2][3]; const double g = hypot(b, c); if (g > .7) { b *= .7 / g; c *= .7 / g; } }
-        for (int i = 0; i < n; i++) z[i] = X[i][2] - a - b * X[i][0] - c * X[i][1]; qsort(z, (size_t)n, sizeof *z, rf_num_cmp); a += fmax(z[n / 5], -.012 * H) - .0015 * H; a = bd_clamp(a, -.06 * H, .04 * H); }
+        for (int i = 0; i < n; i++) z[i] = X[i][2] - a - b * X[i][0] - c * X[i][1]; qsort(z, (size_t)n, sizeof *z, rf_num_cmp); a += fmax(z[n / 12], -.018 * H) - .003 * H; a = bd_clamp(a, -.06 * H, .04 * H); }
     q.at = bv_mad(q.c, q.ax, a); q.n = bv_norm(bv_mad(bv_mad(q.ax, q.u, -b), q.v, -c)); bd_free(far_); bd_free(is); return q;
 }
 /* um ponto do corte: entre os pontos a e b da peca, a f do caminho */
@@ -147,7 +147,8 @@ typedef struct { BdV p, n; RfCut c; } RfRim;      /* os do corte; a barra vai nu
 /* corta a peca no plano: gone recebe o que sai; os triangulos no meio do plano voltam cortados, com a barra da manga virada para dentro, numa parte nova */
 static void rf_trim(RfMesh *M, RfCuff *q, const uint8_t *col, const char *arm, char *gone, const int *weld, const float *acc, int nb, double H) {
     double out[RF_SEC]; memset(out, 0, sizeof out); BdGlb *g = M->g;
-    for (int t = 0; t < M->nt; t++) if (arm[t]) for (int e = 0; e < 3; e++) { const BdV p = M->p[M->tri[3 * t + e]], r = M->p[M->tri[3 * t + (e + 1) % 3]]; const double s = rf_beyond(q, p), z = rf_beyond(q, r); if ((s > 0) == (z > 0)) continue; double d; const int k = rf_sector(q, bv_lerp(p, r, s / (s - z)), &d); out[k] = fmax(out[k], d); }
+    for (int t = 0; t < M->nt; t++) if (arm[t]) for (int e = 0; e < 3; e++) { const BdV p = M->p[M->tri[3 * t + e]], r = M->p[M->tri[3 * t + (e + 1) % 3]]; const double s = rf_beyond(q, p), z = rf_beyond(q, r); if ((s > 0) == (z > 0)) continue; double d; const int k = rf_sector(q, bv_lerp(p, r, s / (s - z)), &d); out[k] = fmax(out[k], d); for (int i = 0; i < nb; i++) q->w[i] += acc[(size_t)weld[M->tri[3 * t + e]] * nb + i]; }
+    { double sum = 0; for (int i = 0; i < nb; i++) sum += q->w[i]; for (int i = 0; i < nb; i++) q->w[i] /= fmax(sum, 1e-12); }
     for (int k = 0; k < RF_SEC; k++) q->full += out[k] > 0; for (int it = 0; it < RF_SEC; it++) for (int k = 0; k < RF_SEC; k++) if (!(out[k] > 0)) out[k] = fmax(out[(k + 1) % RF_SEC], out[(k + RF_SEC - 1) % RF_SEC]); for (int k = 0; k < RF_SEC; k++) q->R[k] = (out[(k + RF_SEC - 1) % RF_SEC] + 2 * out[k] + out[(k + 1) % RF_SEC]) / 4;
     for (int pt = 0; pt < M->np; pt++) { const int f = M->part[pt].first, n = M->part[pt].count; RfRim *o = NULL, *lip = NULL; int no = 0, co = 0, nl = 0, cl = 0; double tint[4] = {0, 0, 0, 0};
         #define RF_ADD(o, no, co, P, N, C) do { if (no == co) { co = co ? 2 * co : 600; o = bd_realloc(o, sizeof *o * (size_t)co); } o[no++] = (RfRim){P, N, C}; } while (0)
@@ -179,7 +180,7 @@ static void rf_trim(RfMesh *M, RfCuff *q, const uint8_t *col, const char *arm, c
 static BdV rf_wrist_fit(const RfCuff *q, BdV p, double H) {
     const double s = rf_beyond(q, p); if (q->full < RF_SEC / 2 || s > .04 * H) return p; double r; const int k = rf_sector(q, p, &r); if (r < 1e-9) return p;
     const BdV d = bv_sub(p, q->c), on = bv_mad(q->c, q->ax, bv_dot(d, q->ax)); const double a = (atan2(bv_dot(d, q->v), bv_dot(d, q->u)) / (2 * BD_PI) + .5) * RF_SEC - k - .5; const double R = q->R[k] + fabs(a) * (q->R[(k + (a < 0 ? RF_SEC - 1 : 1)) % RF_SEC] - q->R[k]); double to;
-    if (q->bare) to = r + (.985 * R - r) * bd_smooth(.035 * H, 0, s); else { const double lim = fmax(.3 * R, .9 * R - .0045 * H) + fmax(0, s) * 1.2; to = fmin(r, lim); } return bv_lerp(on, p, to / r);
+    if (q->bare) to = r + (.985 * R - r) * bd_smooth(.035 * H, 0, s); else { const double lim = fmax(.3 * R, .8 * R - .0045 * H) + fmax(0, s) * 1.2;      /* R e a face de fora: a parede da manga e a folga do braco ficam de fora */ to = fmin(r, lim); } return bv_lerp(on, p, to / r);
 }
 /* tira os triangulos de mao da peca e poe as maos do doador na parte 0; devolve quantas maos trocou. NA: os ossos da mao andam com ela */
 static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *acc, const HuBone *B, int nb, const HbObj *base, const BdV *dp, const int *J, const double *W, int nd, BdV *NA, double H) {
@@ -220,7 +221,7 @@ static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *ac
             for (int k = 2; k < m; k++) { ix[ni++] = to[c[0]]; ix[ni++] = to[c[k - 1]]; ix[ni++] = to[c[k]]; } }
         if (ni) { double *P = BD_NEW(double, 3 * nv), *N = BD_NEW(double, 3 * nv), *jd = BD_NEW(double, 4 * nv), *wd = BD_NEW(double, 4 * nv); BdV *q3 = BD_NEW(BdV, nv), *nn = BD_NEW(BdV, nv);
             for (int v = 0; v < nd; v++) { const int k = to[v]; if (k < 0) continue; q3[k] = rf_wrist_fit(cf, bv_add(dp[v], move), H);
-                double a[HU_NB]; memset(a, 0, sizeof a); for (int e = 0; e < BD_K; e++) if (W[v * BD_K + e] > 0) a[J[v * BD_K + e]] += W[v * BD_K + e]; int j4[4]; double w4[4]; hu_four(a, nb, j4, w4); for (int e = 0; e < 4; e++) { jd[4 * k + e] = j4[e]; wd[4 * k + e] = w4[e]; } }
+                double a[HU_NB]; memset(a, 0, sizeof a); for (int e = 0; e < BD_K; e++) if (W[v * BD_K + e] > 0) a[J[v * BD_K + e]] += W[v * BD_K + e]; if (!cf->bare && cf->full >= RF_SEC / 2) { const double f = bd_smooth(.004 * H, .028 * H, rf_beyond(cf, bv_add(dp[v], move))); for (int i = 0; i < nb; i++) a[i] = f * a[i] + (1 - f) * cf->w[i]; }      /* dentro da manga a pele anda com ela: a mao so dobra para fora da barra */ int j4[4]; double w4[4]; hu_four(a, nb, j4, w4); for (int e = 0; e < 4; e++) { jd[4 * k + e] = j4[e]; wd[4 * k + e] = w4[e]; } }
             for (int i = 0; i < ni; i += 3) { const int a = (int)ix[i], b = (int)ix[i + 1], c = (int)ix[i + 2]; const BdV x = bv_sub(q3[b], q3[a]), y = bv_sub(q3[c], q3[a]), z = bv(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x); nn[a] = bv_add(nn[a], z); nn[b] = bv_add(nn[b], z); nn[c] = bv_add(nn[c], z); }
             for (int k = 0; k < nv; k++) { const BdV z = bv_norm(nn[k]); P[3 * k] = q3[k].x; P[3 * k + 1] = q3[k].y; P[3 * k + 2] = q3[k].z; N[3 * k] = z.x; N[3 * k + 1] = z.y; N[3 * k + 2] = z.z; }
             BdJ *mt = bj_new(BJ_OBJ), *pb = bj_new(BJ_OBJ); double lin[4] = {pow(rgb[s][0], 2.2), pow(rgb[s][1], 2.2), pow(rgb[s][2], 2.2), 1}; bj_set(mt, "name", bj_str("hand_skin")); bj_set(mt, "doubleSided", bj_bool(1)); bj_set(pb, "baseColorFactor", bj_darr(lin, 4)); bj_set(pb, "metallicFactor", bj_num(0)); bj_set(pb, "roughnessFactor", bj_num(.62)); bj_set(mt, "pbrMetallicRoughness", pb); BdJ *mats = bj_need(g->root, "materials", BJ_ARR); bj_push(mats, mt);
@@ -508,7 +509,7 @@ static void rf_weapon(const char *in, const char *tpl, const char *out, char *no
         if (bj_get(at, "TANGENT")) { int nt_ = 0; double *tg = bd_acc_read(g, bj_i(at, "TANGENT", -1), 4, &nt_); for (int i = 0; i < nt_; i++) { const BdV t = bv(tg[4 * i], tg[4 * i + 1], tg[4 * i + 2]); tg[4 * i] = bv_dot(t, ex); tg[4 * i + 1] = bv_dot(t, ey); tg[4 * i + 2] = bv_dot(t, ez); } bj_set(at, "TANGENT", bj_num(bd_acc_add(g, tg, nt_, "VEC4", 5126, 34962, 0))); bd_free(tg); }
         bj_push(prims, pr); bd_free(P); bd_free(N); }
     /* o metal da rede sai quase preto onde falta o que refletir (a lamina sumia): a arma da biblioteca e meio metal */
-    for (int i = 0;; i++) { BdJ *mt = bj_at(bj_get(g->root, "materials"), i), *pbr = mt ? bj_get(mt, "pbrMetallicRoughness") : NULL; if (!mt) break; if (pbr) bj_set(pbr, "metallicFactor", bj_num(.45)); }
+    for (int i = 0;; i++) { BdJ *mt = bj_at(bj_get(g->root, "materials"), i), *pbr = mt ? bj_get(mt, "pbrMetallicRoughness") : NULL; if (!mt) break; if (pbr) bj_set(pbr, "metallicFactor", bj_num(.7)); }
     const BdJ *tsc = bj_at(bj_get(T->g->root, "scenes"), 0), *tn = bj_at(bj_get(T->g->root, "nodes"), (int)bj_get(tsc, "nodes")->v[0]->n); const char *name = bj_s(tn, "name", "weapon");
     BdJ *ms = bj_new(BJ_ARR), *me = bj_new(BJ_OBJ), *ns = bj_new(BJ_ARR), *a = bj_new(BJ_OBJ), *b = bj_new(BJ_OBJ), *kids = bj_new(BJ_ARR), *scs = bj_new(BJ_ARR), *sc = bj_new(BJ_OBJ), *rn = bj_new(BJ_ARR);
     bj_set(me, "name", bj_str(name)); bj_set(me, "primitives", prims); bj_push(ms, me); bj_set(g->root, "meshes", ms); bj_set(a, "name", bj_str(name)); if (bj_get(tn, "extras")) bj_set(a, "extras", bj_get(tn, "extras")); bj_push(kids, bj_num(1)); bj_set(a, "children", kids); bj_set(b, "name", bj_str(name)); bj_set(b, "mesh", bj_num(0)); bj_push(ns, a); bj_push(ns, b); bj_set(g->root, "nodes", ns); bj_push(rn, bj_num(0)); bj_set(sc, "nodes", rn); bj_push(scs, sc); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
