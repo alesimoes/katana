@@ -40,8 +40,6 @@ static const char *models_dir(void) { return getenv("KATANA_MODELS") ? getenv("K
 #include "vision/png.c"
 #include "vision/webp.c"
 #include "vision/jpeg.c"
-static void pool_for(void (*f)(void *, int, int), void *x, int n, int step) { (void)step; f(x, 0, n); }      /* sem as threads do motor */
-#include "vision/resize.c"
 static const uint8_t *map_file(const char *p, int64_t *n) { FILE *f = fopen(p, "rb"); if (!f) return NULL; fseek(f, 0, SEEK_END); *n = ftell(f); rewind(f); uint8_t *b = xalloc((size_t)*n, 1); const size_t g = fread(b, 1, (size_t)*n, f); fclose(f); return g == (size_t)*n ? b : NULL; }
 #include "vision/rgba.c"
 #include "compute/cybase.c"

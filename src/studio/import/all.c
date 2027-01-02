@@ -20,7 +20,6 @@
 #include "studio/import/style.c"
 #include "studio/import/check.c"
 #include "studio/import/export.c"
-#include "studio/import/lods.c"
 #include "studio/import/cmd.c"
 #ifdef __clang__
 #pragma float_control(pop)

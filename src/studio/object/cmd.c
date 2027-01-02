@@ -211,7 +211,7 @@ static int ob_quiver(ObJob *j, char *lib, size_t cap) {
 }
 /* as copias para distancia saem da figura pronta (cabeca nova, maos, esqueleto), por cima das que o acabamento fez da malha inteira sem nada disso */
 static void ob_copies(ObJob *j, const char *from) {
-    char base[1400]; snprintf(base, sizeof base, "%s/%s", j->dir, j->name); const char *const a[] = {"studio", "life", "lods", from, base, NULL}; ob_say(j, "copies for distance, from the finished figure");
+    char base[1400]; snprintf(base, sizeof base, "%s/%s", j->dir, j->name); const char *const a[] = {"studio", "finish", "lods", from, base, NULL}; ob_say(j, "copies for distance, from the finished figure");
     if (!ob_run(j, "lods.log", NULL, a)) { ob_show(j, "lods.log", "level of detail", 3); return; }
     for (int l = 1; l < 6; l++) { char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); remove(p); } printf("NOT DONE (tell the user): the copies for distance could not be made from the finished figure\n"); ob_tail(j, "lods.log", 3);      /* copia com a cabeca antiga e pior que nenhuma */
 }

@@ -65,6 +65,35 @@ static float sr_height(const SrKind *k, const SrFace *f, const float *p, float u
     default: return 0;
     }
 }
+/* ---- imagens ---- */
+static int sr_open(const SiImg *i, Img *o) { char e[200]; memset(o, 0, sizeof *o); im_want_alpha = 1; const int ok = img_decode(i->p, i->n, o, 0, e, sizeof e); im_want_alpha = 0; return ok; }
+static void sr_shut(Img *i) { free(i->rgb); free(i->alpha); memset(i, 0, sizeof *i); }
+static void sr_be(uint8_t *o, uint32_t v) { o[0] = (uint8_t)(v >> 24); o[1] = (uint8_t)(v >> 16); o[2] = (uint8_t)(v >> 8); o[3] = (uint8_t)v; }
+static void sr_chunk(CyBuf *o, const char *t, const uint8_t *d, size_t n) { uint8_t h[4]; sr_be(h, (uint32_t)n); cy_add(o, h, 4); const size_t a = o->n; cy_add(o, t, 4); if (n) cy_add(o, d, n); sr_be(h, cy_crc32(0, o->p + a, n + 4, 0xEDB88320u)); cy_add(o, h, 4); }
+static void sr_png(CyBuf *o, const Img *im) {      /* RGB ou RGBA; por linha, o filtro de menor soma (nenhum, esquerda, cima, media, Paeth) */
+    const int c = im->alpha ? 4 : 3, W = im->w, H = im->h; const size_t rb = (size_t)W * c; uint8_t *cur = xalloc(rb + 4, 1), *up = xalloc(rb + 4, 1), *t = xalloc(rb * 5, 1); CyBuf raw = {0};
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) { const size_t i = (size_t)y * W + x; memcpy(cur + 4 * 0 + (size_t)x * c, im->rgb + 3 * i, 3); if (c == 4) cur[(size_t)x * 4 + 3] = im->alpha[i]; }
+        long s[5] = {0}; for (size_t i = 0; i < rb; i++) { const int a = i >= (size_t)c ? cur[i - c] : 0, b = up[i], d = i >= (size_t)c ? up[i - c] : 0, q = a + b - d, pa = abs(q - a), pb = abs(q - b), pc = abs(q - d), v[5] = {0, a, b, (a + b) / 2, pa <= pb && pa <= pc ? a : pb <= pc ? b : d}; for (int f = 0; f < 5; f++) { const uint8_t r = (uint8_t)(cur[i] - v[f]); t[f * rb + i] = r; s[f] += r < 128 ? r : 256 - r; } }
+        int f = 0; for (int k = 1; k < 5; k++) if (s[k] < s[f]) f = k; cy_put(&raw, (uint8_t)f); cy_add(&raw, t + (size_t)f * rb, rb); uint8_t *z = up; up = cur; cur = z;
+    }
+    CyBuf z = {0}; cy_compress(&z, raw.p, raw.n, CYZ_ZLIB); uint8_t h[13]; sr_be(h, (uint32_t)W); sr_be(h + 4, (uint32_t)H); h[8] = 8; h[9] = c == 4 ? 6 : 2; h[10] = h[11] = h[12] = 0;
+    cy_add(o, "\x89PNG\r\n\x1a\n", 8); sr_chunk(o, "IHDR", h, 13); sr_chunk(o, "IDAT", z.p, z.n); sr_chunk(o, "IEND", NULL, 0); cy_free(&z); cy_free(&raw); free(cur); free(up); free(t);
+}
+static int sr_fit(Img *im, int W, int H) {      /* outro tamanho, com a transparencia junto */
+    if (im->w == W && im->h == H) return 1;
+    if (im->alpha) { Img a = {im->w, im->h, xalloc((size_t)im->w * im->h, 3), NULL, 0, 0}; for (size_t i = 0; i < (size_t)im->w * im->h; i++) memset(a.rgb + 3 * i, im->alpha[i], 3); if (!vr_resize(&a, W, H)) { free(a.rgb); return 0; } free(im->alpha); im->alpha = xalloc((size_t)W * H, 1); for (size_t i = 0; i < (size_t)W * H; i++) im->alpha[i] = a.rgb[3 * i]; free(a.rgb); }
+    return vr_resize(im, W, H);
+}
+/* imagens menores para as copias de distancia; I: copia propria do vetor, com os pixels novos */
+static SiImg *sr_small(const SiModel *m, int side) {
+    SiImg *I = xalloc((size_t)m->ni + 1, sizeof *I);
+    for (int i = 0; i < m->ni; i++) {
+        I[i] = m->I[i]; Img im; int big; if (sr_open(&m->I[i], &im) && (big = im.w > im.h ? im.w : im.h) > side) { const int w = im.w * side / big, h = im.h * side / big; CyBuf b = {0}; if (sr_fit(&im, w > 0 ? w : 1, h > 0 ? h : 1)) { sr_png(&b, &im); I[i].p = b.p; I[i].n = b.n; snprintf(I[i].mime, sizeof I[i].mime, "image/png"); sr_shut(&im); continue; } }
+        sr_shut(&im); I[i].p = xalloc(m->I[i].n + 1, 1); memcpy(I[i].p, m->I[i].p, m->I[i].n);
+    }
+    return I;
+}
 /* ---- assar ---- */
 typedef struct { const SiModel *m; const SrKind *k; int mat, S, y0, y1; float *h, *su, *sv, *tone; const SrFace *face; float mu, lines; } SrJob;      /* tone: cor, brilho e fresta por texel (so na pele) */
 static void *sr_bake_run(void *q) {

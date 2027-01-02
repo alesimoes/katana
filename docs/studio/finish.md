@@ -37,6 +37,7 @@ Lines that start with `DEFECT` say what did not work. Look at the picture before
 - The front of a class without a clear shape (chair, statue, sneaker) is a guess from the direction of the file; `--front` fixes it.
 - Only wheels are cut out of a fused mesh. Doors, a magazine or a trigger stay fused unless the file has them as nodes; `--parts loose` separates large loose pieces.
 - The farthest copies are rough up close: use them only at a distance.
+- `katana studio finish lods person-live.glb folder/name` makes `name_lod1.glb` to `_lod3.glb` of a figure that already has its skeleton (40%, 12% and 4% of the triangles). They come from the finished figure: same head, hands and bones in the same order, no animations, because the skeleton of the whole file moves them. The mesh is reduced without its UV, gets a new one, and color, relief and roughness are baked from the figure, one set of pictures for the head and one for the body (`src/studio/finish/far.c`); a head made of layers (face, hair over it, neck skin below) loses what nobody sees from outside, and from the second copy on becomes one surface. `studio make-object` runs it for every person; the generated games do not swap the copies by themselves yet.
 - Lights and reflections painted into the source texture stay in the color map.
 - A person or an animal loses the skeleton here: use `StudioModel`.
 - Baking is on the CPU, 4 threads; a 4096 texture takes the most time.

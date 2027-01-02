@@ -222,7 +222,15 @@ Measured on 2026-12-30 with a woman in a long dress, a cape and long hair, at 60
 | at the end, seconds after the last wind and turn | 8 cm | 6 cm | 7 cm |
 | Deepest point inside a capsule, whole trace | 6 mm | 0 | 11 mm |
 
-@@BRAID@@
+Measured on 2027-01-02 with a woman with two braids, a fur collar and shoulder pads, all 175 animations played at 60 frames a second (`node tools/movetest/sway.mjs person-live.glb clips`), how far the braid goes into the clothes beyond what it does in the rest pose:
+
+| | Baked swing | Real time, capsules | Real time, clothes |
+|---|---|---|---|
+| Points of the braid more than 5 mm inside the clothes | 1.3% | 47% | 0.55% |
+| Deepest, in any movement | 80 mm | 113 mm | 72 mm (`flying_kick`, for an instant) |
+| Deepest inside the neck and head capsules | 38 mm | 108 mm | 19 mm |
+
+On the trace of that person C++ and Godot stay within 0.5 mm of the JavaScript, and one person costs 1.7 ms a frame in Godot, 1.3 in JavaScript and 0.08 in C++.
 
 The C++ stays within 0.01 mm of the JavaScript, and Godot, in 32 bits, within 1 mm. One person costs about 2.3 ms a frame in Godot, 1.7 in JavaScript and 0.06 in C++ on this laptop, with the processor hot, which is why `people` is 4.
 The capsules are the body, not the clothes: hair without `life.sway` can still pass through a cape that lifts, and a cape through a skirt. Seen in the Godot frames: a lock at the front showed through the dress over the chest after a turn and a fall. In the Unreal project only the rules were compiled and compared; the engine never ran them.

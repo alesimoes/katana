@@ -355,7 +355,6 @@ static int mvl_usage(int rc) {
         "katana studio life check <person.glb> [moves] [-v]   every movement in numbers: floor, joints, hands on the handle\n"
         "katana studio life weapon <name> -o f.glb  a weapon ready for the hand\n"
         "katana studio life thing [name] -o f.glb  a motorcycle, bicycle, ball, bag, bench... with one bone per moving part and the places of hands, feet and seat\n"
-        "katana studio life lods <person-live.glb> <folder/name>   name_lod1.glb to _lod3.glb: fewer triangles, same head, hands and skeleton, no animations\n"
         "katana studio life library [file.glb ...]  installs animations you have (UAL1.glb, Mixamo in .glb); without a file, shows what is there\n"); return rc;
 }
 static int mvl_listing(const char *txt) {      /* os movimentos; so os que as palavras citam, se houver */
@@ -385,13 +384,8 @@ static void mvl_hair(const char *from, const char *out) {      /* outro motor na
     char gr[1200]; snprintf(gr, sizeof gr, "%.1180s", from); char *d = strrchr(gr, '.'); if (!d || strcmp(d, ".glb")) return; snprintf(d, 8, ".kgroom"); if (access(gr, R_OK)) return;
     const char *const a[] = {"studio", "draw", "--glb", from, "--groom", gr, "--bake", out, NULL}; char *o = NULL; printf(mvl_run(a, &o) ? "hair: in the file, from %s\n" : "NOT DONE (tell the user): the hair of %s did not go into the file\n", gr); free(o);
 }
-/* as copias para distancia saem da pessoa pronta: as que o acabamento fez antes nao tinham a cabeca nova, as maos nem o esqueleto */
-static int mvl_lods(const char *file, const char *base) {
-    StJ *x = mvl_root(file); if (x) { sj_del(x, "motion"); sj_del(x, "life"); } StB b = {0}; if (x) sj_write(&b, x, -1); sj_free(x); SiRep r = {{0}, 0}; const int n = si_lods(file, base, 3, b.p, &r); free(b.p); if (r.o.p) printf("%s", (char *)r.o.p); cy_free(&r.o); if (n < 0) return mvl_say(); printf("studio life lods: ok, %d\n", n); return 0;
-}
 static int mvl_main(int argc, char **argv) {
     if (!argc || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) return mvl_usage(argc ? 0 : 2); if (!strcmp(argv[0], "list")) return mvl_listing(argc > 1 ? argv[1] : NULL); if (!strcmp(argv[0], "check")) return mvl_check(argc - 1, argv + 1); if (!strcmp(argv[0], "library")) return mvl_library(argc - 1, argv + 1); if (!strcmp(argv[0], "game")) return argc == 4 ? mvl_game(argv[1], argv[2], argv[3]) : mvl_usage(2); if (!strcmp(argv[0], "data")) return argc == 4 ? mvl_bag(argv[1], argv[2], argv[3]) : mvl_usage(2); if (!strcmp(argv[0], "scripts")) return argc == 2 ? mvl_scripts(argv[1]) : mvl_usage(2);
-    if (!strcmp(argv[0], "lods")) return argc == 3 ? mvl_lods(argv[1], argv[2]) : mvl_usage(2);
     if (!strcmp(argv[0], "weapon")) { static MvLife l; memset(&l, 0, sizeof l); l.r.L = 0.86; l.r.A = 0.51; if (argc < 2) return mvl_usage(2); if (!mvl_data(&l, NULL)) return mvl_say(); int rc = 0; mvl_arms(&l, argv[1]); if (!l.na) { si_fail("katana studio life list", "there is no weapon \"%.60s\"", argv[1]); return mvl_say(); } const char *o = argc > 3 && !strcmp(argv[2], "-o") ? argv[3] : NULL; for (int i = 0; i < l.na; i++) for (int e = 0; e < 2; e++) { const char *nm = e ? l.arm[i]->ammo : l.arm[i]->name; if (!*nm) continue; const char *p = mvl_weapon(nm, e ? NULL : l.arm[i]); if (!p) { rc = mvl_say(); continue; } if (o && !i && !e) { size_t n; char *t = stu_slurp(p, &n); if (!t || !stu_save(o, t, n)) rc = 1; else p = o; free(t); } printf("%s: %s\n", nm, p); } mvl_tidy(&l, 1); return rc; }
     if (!strcmp(argv[0], "thing")) { if (argc < 2) { for (int i = 0; i < GR_N; i++) printf("%s%s", i ? ", " : "", GR_KINDS[i].name); printf("\n"); return 0; } const GrKind *g = gr_kind(argv[1]); if (!g) { si_fail("katana studio life thing", "there is no thing \"%.60s\"", argv[1]); return mvl_say(); } const char *p = mvl_thing(g); if (!p) return mvl_say(); if (argc > 3 && !strcmp(argv[2], "-o") && mvl_copy(p, argv[3])) p = argv[3]; printf("%s: %s\n", g->name, p); return 0; }
     StJ *q = NULL; char out[1200] = "", er[200]; if (argv[0][0] == '@') { size_t n; char *t = stu_slurp(argv[0] + 1, &n); if (t) q = sj_parse(t, n, er, sizeof er); free(t); if (!q || q->t != SJ_OBJ) { printf("error: %s is not a request in JSON\n", argv[0] + 1); return 1; } } else { q = sj_new(SJ_OBJ); sj_set(q, "file", sj_str(argv[0])); }
