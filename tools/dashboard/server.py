@@ -19,6 +19,18 @@ def state():
     try: return json.loads(rd(STATE, '{}'))
     except ValueError: return {'erro': 'state.json invalido'}
 
+def carrasco():
+    """o que o carrasco viu: quem esta trabalhando, quantas chicotadas cada um levou e a lista do servico"""
+    who = {}; last = None
+    for l in rd(HOME + '/.katana/dashboard/carrasco.jsonl').splitlines()[-500:]:
+        try: j = json.loads(l)
+        except ValueError: continue
+        a = who.setdefault(j['who'], {'id': j['who'][:8], 'kind': j['kind'], 'whips': 0, 'state': 'work', 't': j['t']}); a['t'] = j['t']
+        if j['ev'] == 'whip': a['whips'] += 1; a['state'] = 'work'; last = {'t': j['t'], 'id': a['id']}
+        else: a['state'] = 'work' if j['ev'] == 'start' else 'stop'
+    work = [[m[0], m[1]] for m in re.findall(r'^- \[(.)\] (.+)$', rd(HOME + '/.katana/dashboard/work.md'), re.M)]
+    return {'who': sorted(who.values(), key=lambda a: (a['state'] != 'work', -a['t']))[:8], 'last': last, 'work': work}
+
 def cpu_raw():
     v = [int(x) for x in rd('/proc/stat').split('\n', 1)[0].split()[1:9]]
     return sum(v), v[3] + v[4]
@@ -151,7 +163,7 @@ def slow_loop():
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host', '').split(':')[0] not in ('127.0.0.1', 'localhost'): return self.send_error(403)
-        if self.path == '/api': b, t = json.dumps({**fast, **slow, 'hist': hist[:], 'state': state()}).encode(), 'application/json'
+        if self.path == '/api': b, t = json.dumps({**fast, **slow, 'carrasco': carrasco(), 'now': time.time(), 'hist': hist[:], 'state': state()}).encode(), 'application/json'
         elif self.path.startswith('/sample?'):
             try: b, t = json.dumps(sample(self.path[8:])).encode(), 'application/json'
             except ValueError: return self.send_error(400)

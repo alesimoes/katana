@@ -333,6 +333,14 @@ static BdV *rf_samples(const RfMesh *M, double step, int *out) {
     *out = n; return o;
 }
 static int rf_wide_half(double prof[RF_BINS][2]) { int at = 0; for (int k = 1; k < RF_BINS; k++) if (prof[k][1] - prof[k][0] > prof[at][1] - prof[at][0]) at = k; return at >= RF_BINS / 2; }      /* a parte mais larga esta na metade de cima? */
+/* a silhueta em RF_SL fatias ao longo de Y: meio e largura em X e em Z (pontos da superficie); fatia vazia copia a vizinha */
+#define RF_SL 48
+static void rf_slices(const BdV *p, int n, double lo, double len, double o[RF_SL][4]) {
+    double mn[RF_SL][2], mx[RF_SL][2]; for (int k = 0; k < RF_SL; k++) for (int a = 0; a < 2; a++) { mn[k][a] = 1e9; mx[k][a] = -1e9; }
+    for (int i = 0; i < n; i++) { const int k = (int)bd_clamp((p[i].y - lo) / len * RF_SL, 0, RF_SL - 1); mn[k][0] = fmin(mn[k][0], p[i].x); mx[k][0] = fmax(mx[k][0], p[i].x); mn[k][1] = fmin(mn[k][1], p[i].z); mx[k][1] = fmax(mx[k][1], p[i].z); }
+    for (int k = 0; k < RF_SL; k++) { int f = k; for (int d = 1; mx[f][0] < mn[f][0] && d < RF_SL; d++) { if (k - d >= 0 && mx[k - d][0] >= mn[k - d][0]) f = k - d; else if (k + d < RF_SL && mx[k + d][0] >= mn[k + d][0]) f = k + d; }
+        for (int a = 0; a < 2; a++) { o[k][a] = .5 * (mn[f][a] + mx[f][a]); o[k][2 + a] = fmax(mx[f][a] - mn[f][a], 1e-4); } }
+}
 static void rf_weapon(const char *in, const char *tpl, const char *out, char *note, size_t cap) {
     RfMesh *M = rf_open(in), *T = rf_open(tpl); BdV c, e1, e2; rf_axes(M, &c, &e1, &e2); const BdV e3 = bv(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
     double ex0 = 0; for (int i = 0; i < T->nv; i++) ex0 = fmax(ex0, fabs(T->p[i].y)); const double step = fmax(ex0, .05) * .012; int nts = 0, nms = 0; BdV *ts = rf_samples(T, step, &nts), *ms_ = rf_samples(M, step, &nms);
@@ -343,8 +351,17 @@ static void rf_weapon(const char *in, const char *tpl, const char *out, char *no
     const BdV ey = bv_mul(e1, su), ez = bv_mul(e2, sv), ex = bv_mul(e3, su * sv); double mlo = 1e9, mhi = -1e9; for (int i = 0; i < M->nv; i++) { const double y = bv_dot(bv_sub(M->p[i], c), ey); mlo = fmin(mlo, y); mhi = fmax(mhi, y); } const double k = tlen / fmax(mhi - mlo, 1e-9);
     BdV *q3 = BD_NEW(BdV, M->nv); for (int i = 0; i < M->nv; i++) { const BdV d = bv_sub(M->p[i], c); q3[i] = bv(k * bv_dot(d, ex), tlo + k * (bv_dot(d, ey) - mlo), k * bv_dot(d, ez)); }
     { double gx = 0, gz = 0, hx = 0, hz = 0; int n = 0, m = 0; for (int i = 0; i < M->nv; i++) if (fabs(q3[i].y) < .035 * tlen) { gx += q3[i].x; gz += q3[i].z; n++; } for (int i = 0; i < T->nv; i++) if (fabs(T->p[i].y) < .035 * tlen) { hx += T->p[i].x; hz += T->p[i].z; m++; } if (n) { const double dx = (m ? hx / m : 0) - gx / n, dz = (m ? hz / m : 0) - gz / n; for (int i = 0; i < M->nv; i++) { q3[i].x += dx; q3[i].z += dz; } } }
-    { int a = 0, b = 0; for (int i = 1; i < T->nv; i++) if (fabs(T->p[i].z) > fabs(T->p[a].z)) a = i; for (int i = 1; i < M->nv; i++) if (fabs(q3[i].z) > fabs(q3[b].z)) b = i;      /* guarda com guarda: o cabo gerado pode ser mais comprido */
-        if (T->p[a].y < tlo + .4 * tlen && q3[b].y < tlo + .6 * tlen) { const double dy = T->p[a].y - q3[b].y; for (int i = 0; i < M->nv; i++) q3[i].y += dy; } }
+    /* a mao fecha no cabo do modelo de referencia: a peca da rede toma as medidas dele. Primeiro a guarda vai para a altura da guarda (o cabo gerado
+     * pode ser o dobro do comprimento), depois cada fatia toma o meio e a largura da mesma fatia da referencia; a textura fica */
+    { int a = 0, b = 0; for (int i = 1; i < T->nv; i++) if (fabs(T->p[i].z) > fabs(T->p[a].z)) a = i; for (int i = 1; i < M->nv; i++) if (fabs(q3[i].z) > fabs(q3[b].z)) b = i;
+        const double gt = T->p[a].y, gm = q3[b].y, hi = tlo + tlen;
+        if (gt < tlo + .4 * tlen && gm < tlo + .6 * tlen && gm > tlo + .02 * tlen && gt > tlo + .02 * tlen) for (int i = 0; i < M->nv; i++) q3[i].y = q3[i].y <= gm ? tlo + (q3[i].y - tlo) * (gt - tlo) / (gm - tlo) : gt + (q3[i].y - gm) * (hi - gt) / (hi - gm); }
+    { RfMesh Q = *M; Q.p = q3; int nq = 0; BdV *qs = rf_samples(&Q, step, &nq); double st[RF_SL][4], sm[RF_SL][4], k[RF_SL][2]; rf_slices(ts, nts, tlo, tlen, st); rf_slices(qs, nq, tlo, tlen, sm); bd_free(qs);
+        for (int q = 0; q < RF_SL; q++) { k[q][1] = st[q][3] / sm[q][3]; k[q][0] = fmax(st[q][2] / sm[q][2], fmin(k[q][1], .006 / sm[q][2])); }      /* lamina fina demais sumia de frente: nao menos de 6 mm */
+        for (int i = 0; i < M->nv; i++) { const double u_ = bd_clamp((q3[i].y - tlo) / tlen * RF_SL - .5, 0, RF_SL - 1); const int e0 = (int)u_, e1_ = e0 + 1 < RF_SL ? e0 + 1 : e0; const double f = u_ - e0;
+            const double cx = sm[e0][0] * (1 - f) + sm[e1_][0] * f, cz = sm[e0][1] * (1 - f) + sm[e1_][1] * f, dx = st[e0][0] * (1 - f) + st[e1_][0] * f, dz = st[e0][1] * (1 - f) + st[e1_][1] * f;
+            q3[i].x = dx + (q3[i].x - cx) * (k[e0][0] * (1 - f) + k[e1_][0] * f); q3[i].z = dz + (q3[i].z - cz) * (k[e0][1] * (1 - f) + k[e1_][1] * f);
+        } }
     BdGlb *g = M->g; BdJ *prims = bj_new(BJ_ARR);
     for (int p_ = 0; p_ < M->np; p_++) { const int f = M->part[p_].first, n = M->part[p_].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n); for (int i = 0; i < n; i++) { const BdV p = q3[f + i], nn = M->n[f + i]; P[3 * i] = p.x; P[3 * i + 1] = p.y; P[3 * i + 2] = p.z; N[3 * i] = bv_dot(nn, ex); N[3 * i + 1] = bv_dot(nn, ey); N[3 * i + 2] = bv_dot(nn, ez); }
         BdJ *pr = M->part[p_].prim, *at = bj_get(pr, "attributes"); bj_set(at, "POSITION", bj_num(bd_acc_add(g, P, n, "VEC3", 5126, 34962, 1))); bj_set(at, "NORMAL", bj_num(bd_acc_add(g, N, n, "VEC3", 5126, 34962, 0)));
