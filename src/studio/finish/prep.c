@@ -172,17 +172,27 @@ static void smf_snap(GeoMesh *m, const GeoBvh *b, double cell, double span) {
     for (int it = 0; it < 6; it++) { memset(bad, 0, (size_t)m->nv); int any = 0; for (int t = 0; t < m->nt; t++) { const GV3 n = geo_tn(m, t); if (gv_dot(n, n0[t]) < 0) { any = 1; for (int k = 0; k < 3; k++) bad[m->t[t][k]] = 1; } } if (!any) break; for (int v = 0; v < m->nv; v++) if (bad[v]) m->p[v] = gv_lerp(m->p[v], p0[v], it == 5 ? 1 : .35); }
     free(p0); free(n0); free(bad); free(s.to);
 }
+/* figura: o fechamento tambem enche os cantos fundos (asa do nariz, labios, olhos, raiz do cabelo) com um patamar de borda serrilhada. Aqui a casca desce
+ * aos poucos ate a superficie de verdade; no furo de verdade ela para na beira e continua tampando. Quem ainda esta longe se alisa com os vizinhos */
+typedef struct { GeoMesh *m; const GeoBvh *b; GV3 *to; uint8_t *far_; double cell, reach; } SmfSink;
+static void smf_sink_job(void *q, int i) { SmfSink *s = q; const int a = (int)((long)s->m->nv * i / 64), b = (int)((long)s->m->nv * (i + 1) / 64); for (int v = a; v < b; v++) { GeoHit h; const GV3 p = s->m->p[v]; const double d = geo_nearest(s->b, p, s->reach, &h); s->to[v] = p; s->far_[v] = d > .5 * s->cell; if (d > .12 * s->cell) s->to[v] = gv_lerp(p, gv_mad(h.p, gv_sub(p, h.p), .12 * s->cell / d), .5); } }
+static void smf_sink(GeoMesh *m, const GeoBvh *b, double cell, double R) {
+    SmfSink s = {m, b, GEO_NEW(GV3, m->nv), GEO_NEW(uint8_t, m->nv), cell, 2 * R + 3 * cell}; GV3 *sum = GEO_NEW(GV3, m->nv); int *n = GEO_NEW(int, m->nv);
+    for (int it = 0; it < 10; it++) { smf_each(64, smf_sink_job, &s); memcpy(m->p, s.to, sizeof(GV3) * (size_t)m->nv); memset(sum, 0, sizeof(GV3) * (size_t)m->nv); memset(n, 0, sizeof(int) * (size_t)m->nv);
+        for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) { const int a = m->t[t][k], c = m->t[t][(k + 1) % 3]; sum[a] = gv_add(sum[a], m->p[c]); n[a]++; } for (int v = 0; v < m->nv; v++) if (s.far_[v] && n[v]) m->p[v] = gv_lerp(m->p[v], gv_mul(sum[v], 1. / n[v]), .5); }
+    free(sum); free(n); free(s.to); free(s.far_);
+}
 /* uma malha fechada nova por parte, com a forma do que se ve; o transparente fica como esta. 0 = nao deu (m nao muda) */
 static long smf_genus(const GeoMesh *m) { const GeoCheck c = geo_check(m, 0); return c.components - c.euler / 2; }      /* alcas de uma malha fechada */
-static int smf_shell(GeoMesh **pm, int np, int res, int snap, long want, double *shut) {      /* want: triangulos que o objeto vai ter; shut: maior abertura fechada, ou 0; res: celulas no lado maior; snap 0: fica a folga, para as copias de longe */
+static int smf_shell(GeoMesh **pm, int np, int res, int snap, long want, double *shut, int figure) {      /* want: triangulos que o objeto vai ter; shut: maior abertura fechada, ou 0; res: celulas no lado maior; snap 0: fica a folga, para as copias de longe */
     GeoMesh *m = *pm, *out = geo_new(); uint8_t *keep = GEO_NEW(uint8_t, m->nt); int bad = 0;
     for (int p = 0; p <= np && !bad; p++) {
         int n = 0; for (int t = 0; t < m->nt; t++) { const int solid = (m->mat[t] & 3) == SMF_SOLID; keep[t] = p == np ? !solid : solid && m->mat[t] / 4 == p; n += keep[t]; } if (!n) continue;
         GeoMesh *a = geo_copy(m); geo_keep(a, keep); geo_compact(a); if (p == np) { geo_append(out, a, NULL); geo_free(a); continue; }
-        GV3 lo, hi; geo_bounds(a, &lo, &hi); const double own = fmax(hi.x - lo.x, fmax(hi.y - lo.y, hi.z - lo.z)) / res, cell = fmax(own, geo_diag(m) / (2.5 * res)); GeoBvh *b = geo_bvh(a); GeoMesh *v = b ? smf_wrap(a, b, cell, .7 * cell, 0) : NULL; double span = 0;
+        GV3 lo, hi; geo_bounds(a, &lo, &hi); const double own = fmax(hi.x - lo.x, fmax(hi.y - lo.y, hi.z - lo.z)) / res, cell = fmax(own, geo_diag(m) / (2.5 * res)); GeoBvh *b = geo_bvh(a); GeoMesh *v = b ? smf_wrap(a, b, cell, .7 * cell, 0) : NULL; double span = 0, ball = 0;
         /* cada furo custa dezenas de triangulos e a reducao nao o desfaz: com furo demais para o orcamento, as pernas pagam pela palhinha. Fecha os miudos */
-        for (int i = 0; v && want > 0 && i < 4 && smf_genus(v) > 6 + want / 400; i++) { const double R = fmax((1.5 + i) * cell, (double[]){.006, .010, .015, .022}[i] * geo_diag(a)); GeoMesh *c = smf_wrap(a, b, cell, R, .7 * cell); if (!c) break; geo_free(v); v = c; span = 1.5 * cell; if (shut) *shut = fmax(*shut, 2 * R); }
-        if (v) { if (snap) smf_snap(v, b, cell, span); for (int t = 0; t < v->nt; t++) v->mat[t] = 4 * p; smf_crumbs(v, 8 * cell, 1); geo_append(out, v, NULL); geo_free(v); } else bad = 1;
+        for (int i = 0; v && want > 0 && i < 4 && smf_genus(v) > 6 + want / (figure ? 200 : 400); i++) { const double R = fmax((1.5 + i) * cell, (double[]){.006, .010, .015, .022}[i] * geo_diag(a)); GeoMesh *c = smf_wrap(a, b, cell, R, .7 * cell); if (!c) break; geo_free(v); v = c; span = 1.5 * cell; ball = R; if (shut) *shut = fmax(*shut, 2 * R); }
+        if (v) { if (snap && figure && ball > 0) { smf_sink(v, b, cell, ball); span = .5 * cell; } if (snap) smf_snap(v, b, cell, span); for (int t = 0; t < v->nt; t++) v->mat[t] = 4 * p; smf_crumbs(v, 8 * cell, 1); geo_append(out, v, NULL); geo_free(v); } else bad = 1;
         geo_bvh_free(b); geo_free(a);
     }
     free(keep); if (bad || !out->nt) { geo_free(out); return 0; } geo_free(m); *pm = out; return 1;
