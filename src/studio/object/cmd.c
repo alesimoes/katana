@@ -207,8 +207,8 @@ static int ob_asks(const ObJob *j, const char *list) {
         if (ob_in("a|an|any|the|uma|um|nenhuma|leather", x)) continue; snprintf(w[0], sizeof w[0], "%s", w[1]); snprintf(w[1], sizeof w[1], "%s", x); const size_t l = strlen(x); int hit = ob_in(list, x); if (!hit && l > 1 && x[l - 1] == 's') { x[l - 1] = 0; hit = ob_in(list, x); } if (hit && !ob_in("sem|no|without", w[0])) return 1; } return 0;
 }
 static void ob_strap(ObJob *j, const char *home) {
-    char lib[1400], dir[1400], made[1500]; snprintf(lib, sizeof lib, "%s/.katana/motion/gear/quiver_strap.glb", home); if (ob_have(lib) || !render_have(1)) return; snprintf(dir, sizeof dir, "%s/work/gear_strap", j->dir); snprintf(made, sizeof made, "%s/strap_lod1.glb", dir); ob_say(j, "strap of the quiver: made once by the 3D network, for every character (about 8 minutes)");
-    const char *const a[] = {"studio", "make-object", "alca", "--way", "image", "--size", "0.25", "--axis", "height", "--class", "bag", "--name", "strap", "-o", dir, "--look", OB_STRAP, NULL}; size_t n; char *t = !ob_run(j, "strap.log", NULL, a) ? stu_slurp(made, &n) : NULL;
+    char lib[1400], dir[1400], made[1500]; snprintf(lib, sizeof lib, "%s/.katana/motion/gear/quiver_strap.glb", home); if (ob_have(lib) || !render_have(1)) return; snprintf(dir, sizeof dir, "%s/work/gear_strap", j->dir); snprintf(made, sizeof made, "%s/strap.glb", dir); ob_say(j, "strap of the quiver: made once by the 3D network, for every character (about 8 minutes)");
+    const char *const a[] = {"studio", "make-object", "alca", "--way", "image", "--size", "0.25", "--axis", "height", "--class", "strap", "--name", "strap", "-o", dir, "--look", OB_STRAP, NULL}; size_t n; char *t = !ob_run(j, "strap.log", NULL, a) ? stu_slurp(made, &n) : NULL;
     if (t) mkdir_parents(lib); if (!t || !stu_save(lib, t, n)) printf("NOT DONE (tell the user): the strap of the quiver could not be made (log: %s)\n", ob_path(j, "strap.log")); free(t);
 }
 /* a aljava com flechas: uma peca a parte, feita pela rede uma vez e guardada em ~/.katana/motion/gear; studio life a prende nas costas */

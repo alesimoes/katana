@@ -19,6 +19,7 @@ static const SmfClass SMF_CLS[] = {
     {"helmet", "capacete", 'h', .27, 0, 0, 0, 0, 'b', 1, 4, 32000, 4096, 1.4},
     {"hat", "cap|chapeu|bone", 'm', .30, 0, 0, 0, 0, 'b', 1, 3, 48000, 4096, .2},
     {"bag", "backpack|mochila|bolsa", 'h', .45, 0, 0, 0, 0, 'b', 1, 3, 36000, 4096, 2},
+    {"strap", "", 'h', .25, 0, 0, 0, 0, 'b', 1, 1, 2500, 1024, .2},      /* repetida varias vezes em volta do corpo: leve */
     {"bottle", "garrafa", 'h', .28, 0, 0, 0, 0, 'b', 1, 2, 16000, 2048, .8},
     {"mug", "cup|caneca|copo", 'h', .10, 0, 0, 0, 0, 'b', 1, 3, 12000, 2048, .3},
     {"phone", "celular|telefone", 'm', .155, 0, 0, 0, 0, 'c', 0, 1, 12000, 2048, .2},
