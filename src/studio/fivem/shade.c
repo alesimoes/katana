@@ -142,10 +142,11 @@ static void fh_metal(const FvSrc *g, int mat, const FhVox *x, FvTex *t, const Fv
     free(a);
 }
 /* as texturas de cada material: a imagem dele ou uma cor lisa. O brilho do jogo (r = forca, g = concentracao) sai da rugosidade e do metal */
-static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *sign, FvUse *u, FvTexs *tx, FvSay *s) {
+static void fh_uses(const FvSrc *g, const char *part, int vehicle, const char *sign, FvUse *u, FvTexs *tx, FvSay *s) {
     char er[200]; int alpha_paint = 0, metal = 0; FhVox vox = {{0}, {0}, NULL};
     for (int i = 0; i < g->nm; i++) {
-        const FvMat *m = &g->m[i]; FvUse *o = &u[i]; memset(o, 0, sizeof *o); int used = 0; for (int p = 0; p < g->np; p++) used |= g->p[p].mat == i;
+        const FvMat *m = &g->m[i]; FvUse *o = &u[i]; memset(o, 0, sizeof *o); const char *name = !strncmp(m->name, "far", 3) && isdigit((unsigned char)m->name[3]) && m->name[4] == '_' ? "far" : part;      /* as copias para longe de uma pessoa tem uma imagem para varias pecas: um nome so, e ela vai uma vez */
+        int used = 0; for (int p = 0; p < g->np; p++) used |= g->p[p].mat == i;
         o->s = fh_find(m->sh); if (!o->s) { const char *alt = vehicle ? "vehicle_generic" : "normal_spec"; if (used) fv_say(s, 1, "material %s asks for the shader %s, which is not in the table: %s was used", m->name, m->sh, alt); o->s = fh_find(alt); }
         static const struct { const char *l; int v; } L[] = {{"PRIMARY", 1}, {"SECONDARY", 2}, {"PEARLESCENT", 3}, {"WHEEL", 4}, {"INTERIOR", 6}, {"DASHBOARD", 7}}; o->mdc[0] = o->mdc[1] = o->mdc[2] = 1; const char *md = strstr(o->s->par, "matDiffuseColor="); if (md && md[16] == '2') { o->mdc[0] = 2; o->mdc[1] = o->mdc[2] = 5; }      /* 2,n,n = cor n do carro; 5 = nenhuma */
         for (size_t k = 0; k < sizeof L / sizeof *L; k++) if (!strcmp(L[k].l, m->layer)) { o->mdc[0] = 2; o->mdc[1] = o->mdc[2] = (float)L[k].v; }
@@ -181,5 +182,5 @@ static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *s
             if (!done) { const int a = (int)(255 * fminf(1, (1 - m->rough) * (.6f + .4f * m->metal) + .05f)), b = (int)(255 * fmaxf(0, 1 - m->rough)); snprintf(o->spec, sizeof o->spec, "%.20s_spec_%02x%02x", name, a, b); ft_flat(tx, o->spec, a, b, 0, 255, 1); }
         }
     }
-    if (metal) fv_say(s, 0, "metal: %d materials of %s with what steel reflects painted in, because the game draws a person without metal", metal, name); free(vox.v);
+    if (metal) fv_say(s, 0, "metal: %d materials of %s with what steel reflects painted in, because the game draws a person without metal", metal, part); free(vox.v);
 }

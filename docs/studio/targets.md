@@ -24,6 +24,7 @@ katana studio project build my-game '{"target":"all"}'
 | `data/<place>.ground` | collision and walkable grid (format in [director.md](director.md)) |
 | `data/credits.txt` | credits of maps and photos |
 | `assets/<id>.glb`, `assets/weapons/<name>.glb` | the models; people carry skeleton and animations |
+| `assets/<id>_lod1.glb` ... | the lighter copies for when it is far; `lods` in `game.json` says how many |
 
 Units are metres, seconds and degrees, +Y up, a person faces -Z. In `<project>/godot`, `web` and `unreal` the large models are hard links where the disk allows it, so three targets do not take three times the space.
 
@@ -46,6 +47,18 @@ Keys and pad are the same in all ([motion.md](motion.md)). A rule changed in one
 
 Cape, long skirt and long hair swing in real time in the three, with weight, wind of the weather and collision with the body; `sway.gd`, `sway.js` and `KSway.h` are the same rule, held together by `tools/movetest/sway.*` ([motion.md](motion.md)).
 In Unreal, `UKatanaBody` changes the bones after the animation of the frame. The cloth of the engine itself needs assets painted in its editor, which an import script cannot make.
+
+### Copies for distance
+
+Every target draws a lighter copy of a person, horse, car or object when it is far. The distances are in `data/rules.json`, `far`: `at` has the end of each level counted in sizes of the thing (its longest side), so a person of 1.8 m changes at 12, 29 and 76 m and a car of 5 m at 33, 80 and 210 m; `back` is how much closer it must come before the finer one returns, so that it does not flicker on the border. `"on": false` keeps the full models.
+`build` makes the copies of each person from the file with the movements (`studio finish lods`, again only when that file changes), so bones and hair are the same and only the mesh changes: animation, weapons and swinging hair go on. Vehicles and objects use the `_lodN.glb` beside their model; places have none.
+
+| | Who does it | How |
+|---|---|---|
+| Godot | `scripts/far.gd`, also in `studio life scripts` and `studio life game` | the copy's meshes hang on the same `Skeleton3D`; a rigid piece takes the mesh of the piece with the same name |
+| Web | `js/far.js` | a copy is downloaded the first time it is needed and uses the same bones |
+| Unreal | `Rules/KFar.h`, `KatanaWorld.cpp` | the import script brings the copies as models of their own; on people they follow the pose of the body (`SetLeaderPoseComponent`) |
+| FiveM | the game itself | `studio fivem` writes the levels inside the file ([fivem.md](fivem.md)) |
 
 ### Web
 

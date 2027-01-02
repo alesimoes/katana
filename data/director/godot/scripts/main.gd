@@ -9,6 +9,7 @@ const Ground := preload("res://scripts/ground.gd")
 const Player := preload("res://scripts/player.gd")
 const Npc := preload("res://scripts/npc.gd")
 const Sway := preload("res://scripts/sway.gd")
+const Far := preload("res://scripts/far.gd")      # as copias leves, de longe
 const Car := preload("res://scripts/car.gd")
 const Horse := preload("res://scripts/horse.gd")
 const Hud := preload("res://scripts/hud.gd")
@@ -391,7 +392,9 @@ func _add_loot(item: String, at: Vector3, from_step: bool) -> void:
 	if show_models:
 		var path := "res://assets/%s.glb" % item
 		if game.items[item].model and ResourceLoader.exists(path):
-			node.add_child(load(path).instantiate())
+			var thing: Node3D = load(path).instantiate()
+			node.add_child(thing)
+			Far.attach(thing)
 		var blade: String = player.life.facts.get("carry", {}).get(item, "") if player.life else ""      # arma sem modelo proprio: a mesma que vai para a mao
 		var hilt := "res://assets/weapons/%s.glb" % blade
 		var drawn: bool = game.items[item].model or (blade != "" and ResourceLoader.exists(hilt))

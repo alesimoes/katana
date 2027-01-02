@@ -17,6 +17,7 @@
 #include "KatanaExtra.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Rules/KFar.h"
 #include "Rules/KSway.h"
 
 // ---- dos eixos do jogo (metros, Y para cima, frente -Z) para os do motor (centimetros, Z para cima): a importacao de glTF troca Y com Z ----
@@ -103,6 +104,8 @@ struct FKatanaPerson
 	std::map<std::string, std::pair<UStaticMeshComponent*, UStaticMeshComponent*>> Arms;      // arma e a flecha dela
 	std::map<std::string, UKatanaBody*> Gear;      // moto, bola, corda...: tem as mesmas animacoes da pessoa
 	std::string Moving;
+	std::vector<USkeletalMeshComponent*> Copies;      // as malhas de longe: seguem a pose de Body, cada uma aparece na distancia dela
+	kg::Far Far;
 };
 
 struct FKatanaPlay : kg::Screen
@@ -119,6 +122,8 @@ struct FKatanaPlay : kg::Screen
 	double NoteTime = 0, CardTime = 0, Rest = 0;
 	bool Menu = true, HasSave = false;
 	kg::Json Sway;      // rules.json, "sway"
+	kg::Json FarRules;      // rules.json, "far"
+	std::map<std::string, std::pair<std::vector<UStaticMesh*>, kg::Far>> Levels;      // de um carro ou objeto: o modelo inteiro e as copias de longe
 	std::string Weather = "clear";
 	int Swaying = 0;      // quantas pessoas balancam neste quadro
 
@@ -135,6 +140,19 @@ struct FKatanaPlay : kg::Screen
 
 	UStaticMesh* Mesh(const std::string& Id) { return Cast<UStaticMesh>(World->Load(Text(Assets[Id]["mesh"].s))); }
 	UStaticMesh* Shape(const TCHAR* Name) { return Cast<UStaticMesh>(World->Load(FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"), Name, Name))); }
+	double Away(const FVector& P) const { return FVector::Dist(World->Camera->GetComponentLocation(), P) / 100.0; }
+	UStaticMesh* MeshAt(const std::string& Id, const std::string& Who, const FVector& P)      // a malha de Id para a distancia em que Who esta
+	{
+		auto I = Levels.find(Who);
+		if (I == Levels.end())
+		{
+			I = Levels.emplace(Who, std::make_pair(std::vector<UStaticMesh*>{Mesh(Id)}, kg::Far())).first;
+			std::vector<UStaticMesh*>& L = I->second.first;
+			while (L[0] && Assets[Id + "_lod" + std::to_string(L.size())]["mesh"].s.size()) { UStaticMesh* C = Mesh(Id + "_lod" + std::to_string(L.size())); if (!C) break; L.push_back(C); }
+			if (L[0]) I->second.second.setup(FarRules, L[0]->GetBounds().BoxExtent.GetMax() / 50.0, L.size() - 1);
+		}
+		return I->second.first[static_cast<size_t>(I->second.second.look(Away(P)))];
+	}
 	static void Drop(UActorComponent* C) { if (C) C->DestroyComponent(); }
 	void Forget(FKatanaPerson& P);
 	void Dress(const kg::Mover& M, FKatanaPerson& P);
@@ -148,6 +166,7 @@ void FKatanaPlay::Forget(FKatanaPerson& P)
 {
 	for (auto& A : P.Arms) { Drop(A.second.first); Drop(A.second.second); }
 	for (auto& G : P.Gear) Drop(G.second);
+	for (USkeletalMeshComponent* C : P.Copies) Drop(C);
 	Drop(P.Body);
 	Drop(P.Plain);
 }
@@ -183,6 +202,20 @@ void FKatanaPlay::Dress(const kg::Mover& M, FKatanaPerson& P)
 	const kg::Json& A = Assets[M.look];
 	if (USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(A["skeletal"].s)))) { P.Body = World->NewSkeletal(S); P.Body->SetAnimationMode(EAnimationMode::AnimationSingleNode); P.Body->SetupSway(FString(UTF8_TO_TCHAR(ReadData(FPaths::ProjectContentDir() / TEXT("Katana/data/rules.json")).c_str())), FString(UTF8_TO_TCHAR(ReadData(FPaths::ProjectContentDir() / TEXT("Katana/data/motion") / Text(M.look + ".json")).c_str()))); }
 	else { P.Plain = World->NewStatic(Shape(TEXT("Cylinder"))); P.Plain->SetWorldScale3D(FVector(0.56, 0.56, M.tall)); }
+	if (P.Body)
+	{
+		for (int N = 1; Assets[M.look + "_lod" + std::to_string(N)]["skeletal"].s.size(); N++)
+		{
+			USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(Assets[M.look + "_lod" + std::to_string(N)]["skeletal"].s)));
+			if (!S) break;
+			USkeletalMeshComponent* C = World->NewSkeletal(S);
+			C->SetLeaderPoseComponent(P.Body);
+			C->SetVisibility(false);
+			P.Copies.push_back(C);
+		}
+		if (!P.Copies.empty()) P.Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;      // escondido, continua a mover as copias
+		P.Far.setup(FarRules, P.Body->GetSkeletalMeshAsset()->GetBounds().BoxExtent.GetMax() / 50.0, P.Copies.size());
+	}
 	if (!M.life || !P.Body) return;
 	for (const auto& W : M.life->data->arms)
 	{
@@ -230,8 +263,10 @@ void FKatanaPlay::Show(const kg::Mover& M, FKatanaPerson& P)
 	const bool bRiding = M.isPlayer && Game.player->car;
 	if (P.Plain) { P.Plain->SetVisibility(!bRiding); P.Plain->SetWorldLocationAndRotation(Where(M.pos + kg::V3(0, M.down ? 0.28 : M.tall / 2, 0)), M.down ? Facing(M.yaw, kg::KPi / 2) : Facing(M.yaw)); return; }
 	if (!P.Body) return;
-	P.Body->SetVisibility(!bRiding);
+	const int Level = P.Far.look(Away(Where(M.pos + kg::V3(0, M.tall / 2, 0))));
+	P.Body->SetVisibility(!bRiding && Level == 0);
 	P.Body->SetWorldLocationAndRotation(Where(M.pos), Facing(M.yaw + kg::KPi));
+	for (size_t I = 0; I < P.Copies.size(); I++) { P.Copies[I]->SetVisibility(!bRiding && Level == static_cast<int>(I) + 1); P.Copies[I]->SetWorldLocationAndRotation(Where(M.pos), Facing(M.yaw + kg::KPi)); }
 	kg::Pose Q;
 	const double Speed = std::hypot(M.vel.x, M.vel.z);
 	if (M.life) Q = M.life->pose();
@@ -277,14 +312,15 @@ void FKatanaPlay::Update()
 		UStaticMeshComponent*& V = Cars[C.first];
 		const kg::Car& K = *C.second;
 		const kg::V3 Size = K.info.high - K.info.low;
-		UStaticMesh* M = Mesh(C.first);
+		UStaticMesh* M = MeshAt(C.first, C.first, Where(K.pos));
+		if (V && M && V->GetStaticMesh() != M) V->SetStaticMesh(M);
 		if (!V) { V = World->NewStatic(M ? M : Shape(TEXT("Cube"))); if (!M) V->SetWorldScale3D(FVector(Size.x, Size.z, Size.y)); }
 		V->SetWorldLocationAndRotation(Where(K.pos + kg::V3(0, M ? 0 : K.info.low.y + Size.y / 2, 0)), Facing(K.yaw, K.pitch, K.roll));
 	}
 	while (Items.size() > Game.loot.size()) { Drop(Items.back()); Items.pop_back(); }
 	for (size_t I = 0; I < Game.loot.size(); I++)
 	{
-		UStaticMesh* M = Mesh(Game.loot[I].item);
+		UStaticMesh* M = MeshAt(Game.loot[I].item, "item " + std::to_string(I) + " " + Game.loot[I].item, Where(Game.loot[I].pos));
 		UStaticMesh* Want = M ? M : Shape(TEXT("Sphere"));
 		if (I >= Items.size()) Items.push_back(World->NewStatic(Want));
 		else if (Items[I]->GetStaticMesh() != Want) Items[I]->SetStaticMesh(Want);
@@ -401,6 +437,7 @@ void AKatanaWorld::BeginPlay()
 	Play->Game.ui = Play.Get();
 	Play->Assets = kg::Json::parse(ReadData(Data / TEXT("assets.json")));
 	Play->Sway = kg::Json::parse(ReadData(Data / TEXT("rules.json")))["sway"];
+	Play->FarRules = kg::Json::parse(ReadData(Data / TEXT("rules.json")))["far"];
 	Play->HasSave = FPaths::FileExists(Play->SaveFile());
 	if (!Play->Game.load([Data](const std::string& P) { return ReadData(Data / Text(P)); }, FPlatformTime::Cycles()))
 	{

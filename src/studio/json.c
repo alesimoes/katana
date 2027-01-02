@@ -155,6 +155,12 @@ static void sj_write(StB *b, const StJ *j, int ind) {
 }
 
 /* ---- arquivos ---- */
+/* a copia para distancia numero k de um modelo: <modelo>_lod<k>.glb ao lado dele. O arquivo com os movimentos chama-se X_live.glb ou X-live.glb, e as
+ * copias, X_lod1.glb: o nome sem isso tambem vale. 1 = existe */
+static int stu_far(const char *glb, int k, char *o, size_t cap) {
+    size_t n = strlen(glb); if (n < 5 || strcmp(glb + n - 4, ".glb") || n > 4000) return 0; n -= 4; snprintf(o, cap, "%.*s_lod%d.glb", (int)n, glb, k); if (!access(o, R_OK)) return 1;
+    if (n < 6 || (strncmp(glb + n - 5, "_live", 5) && strncmp(glb + n - 5, "-live", 5))) return 0; snprintf(o, cap, "%.*s_lod%d.glb", (int)n - 5, glb, k); return !access(o, R_OK);
+}
 static char *stu_slurp(const char *path, size_t *n) {
     FILE *f = fopen(path, "rb"); if (!f) return NULL;
     StB b = {0}; char t[65536]; size_t k; sb_add(&b, "", 0);
