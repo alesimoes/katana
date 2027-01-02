@@ -42,14 +42,19 @@ static void mva_dress(SiModel *m, const MvArm *a) {
     for (int i = 0; i <= N; i++) { const double u = 2.0 * i / N - 1, s = u < 0 ? -1 : 1; SiV p[2]; for (int d = 0; d < 2; d++) p[d] = si_mix(d ? a->h.n1 : a->h.n0, mva_tip(&b, a, s, d), fabs(u)); for (int k = 0; k < K; k++) { const double an = 2 * SI_PI * k / K; const SiV n = b.bow ? si_v(cos(an), 0, sin(an)) : si_v(0, cos(an), sin(an)); SiVx x = si_vx0(); si_put3(x.p, si_add(p[0], si_mul(n, r))); si_put3(x.n, n); x.t[0] = (float)k / K; x.t[1] = 0.01f + 20.0f * i / N; for (int c = 0; c < 4; c++) x.c[c] = 65535; const int id = si_mrow(m); si_put3(m->mod + (size_t)id * 6, si_sub(p[1], p[0])); x.mid = id; si_vadd(m, &x); } }
     for (int i = 0; i < N; i++) for (int k = 0; k < K; k++) { const int p = base + i * K + k, q = base + i * K + (k + 1) % K; if (b.bow) { si_tadd(m, p, p + K, q, mt, ob); si_tadd(m, q, p + K, q + K, mt, ob); } else { si_tadd(m, p, q, p + K, mt, ob); si_tadd(m, q, q + K, p + K, mt, ob); } }
 }
-/* onde a arma descansa no corpo desta pessoa: nas costas ou no quadril. 0 = nao tem lugar */
-static int mva_worn(const MvRig *r, const MvPose *p, const MvArm *a, MvAt *o) {
-    if (fabs(a->tip[0]) + fabs(a->tip[1]) + fabs(a->tip[2]) < 0.01) return 0; const int b = r->map[!strcmp(a->bone, "chest") ? (r->map[SH_UCHEST] >= 0 ? SH_UCHEST : r->map[SH_CHEST] >= 0 ? SH_CHEST : SH_SPINE) : SH_HIPS]; const double k = r->H / 1.75; const SiV y = si_unit(si_v(a->tip[0], a->tip[1], a->tip[2])), z = mv_orth(fabs(y.z) > 0.9 ? si_v(1, 0, 0) : si_v(0, 0, 1), y);
-    o->p = si_add(p->P[b], si_qrot(p->D[b], si_v(a->at[0] * k, a->at[1] * k, a->at[2] * k))); o->q = si_qmul(p->D[b], si_qcols(si_cross(y, z), y, z)); return 1;
+/* onde a arma descansa no corpo desta pessoa: nas costas ou no quadril, a partir do osso *bone, na pose de ligacao. 0 = nao tem lugar. A que vai nas costas de cabeca para baixo
+ * (machado, besta, fuzil) tem o cabo atras do ombro da mao que a pega: e ali que a mao chega */
+static int mva_rest(const MvRig *r, const MvArm *a, int *bone, SiV *at, SiQ *q) {
+    if (fabs(a->tip[0]) + fabs(a->tip[1]) + fabs(a->tip[2]) < 0.01) return 0; const int back = !strcmp(a->bone, "chest"), b = r->map[back ? (r->map[SH_UCHEST] >= 0 ? SH_UCHEST : r->map[SH_CHEST] >= 0 ? SH_CHEST : SH_SPINE) : SH_HIPS]; const double k = r->H / 1.75; const SiV y = si_unit(si_v(a->tip[0], a->tip[1], a->tip[2])), z = mv_orth(fabs(y.z) > 0.9 ? si_v(1, 0, 0) : si_v(0, 0, 1), y);
+    *bone = b; *q = si_qcols(si_cross(y, z), y, z); *at = si_v(a->at[0] * k, a->at[1] * k, a->at[2] * k); if (back && a->tip[1] < 0) { const SiV s = si_sub(r->J[r->map[a->h.hand ? SH_RUA : SH_LUA]], r->J[b]); at->x = 0.70 * s.x; at->y = s.y + 0.10 * r->A; } return 1;
 }
-/* o arco nas costas ate a mao chegar nele, e da mao para as costas ao guardar. t, event: segundos; out: guardando */
+static int mva_worn(const MvRig *r, const MvPose *p, const MvArm *a, MvAt *o) { int b; SiV at; SiQ q; if (!mva_rest(r, a, &b, &at, &q)) return 0; o->p = si_add(p->P[b], si_qrot(p->D[b], at)); o->q = si_qmul(p->D[b], q); return 1; }
+/* a arma no lugar dela ate a mao chegar, e da mao para la ao guardar. t, event: segundos; out: guardando. A mao que chega ao cabo leva a arma enquanto os dedos fecham; arco e lanca,
+ * pegos por uma ponta, ainda correm ate o punho */
 static MvAt mva_bowat(const MvRig *r, const MvPose *p, const MvArm *a, double t, double event, int out) {
-    const MvAt h = mv_weapon_at(r, p, &a->h); MvAt w; if (event <= 0 || !mva_worn(r, p, a, &w)) return h; const double x = si_clamp(out ? (event - t) / 0.30 : (t - event) / 0.30, 0, 1), k = x * x * (3 - 2 * x); return (MvAt){si_mix(w.p, h.p, k), mv_slerp(w.q, h.q, k)};
+    const MvAt h = mv_weapon_at(r, p, &a->h); MvAt w; if (event <= 0 || !mva_worn(r, p, a, &w)) return h; const int grip = a->tip[1] < 0; const double x = si_clamp(((out ? event - t : t - event) + (grip ? 0.08 : 0)) / (grip ? 0.12 : 0.30), 0, 1), k = x * x * (3 - 2 * x); int b; SiV at; SiQ rq; if (!grip || !mva_rest(r, a, &b, &at, &rq) || b == r->map[SH_HIPS] || at.z > 0) return (MvAt){si_mix(w.p, h.p, k), mv_slerp(w.q, h.q, k)};
+    /* das costas: o cabo vai com a mao, mas a cabeca so acompanha depois, e por tras: sobe pelas costas e passa por cima do ombro, nunca por dentro do tronco */
+    const double y = si_clamp((out ? event - t : t - event) / 0.30, 0, 1), g = y * y * (3 - 2 * y); const SiV d = si_qrot(w.q, si_v(0, 1, 0)), back = si_qrot(p->D[b], si_unit(si_v(0, 0.35, -1))); const SiQ mid = si_qmul(si_qarc(d, back), w.q); return (MvAt){si_mix(w.p, h.p, k), mv_slerp(mv_slerp(w.q, mid, g), mv_slerp(mid, h.q, g), g)};
 }
 /* onde a municao fica na arma, com a corda puxada d: no arco, o encaixe na corda e a haste do lado de fora do cabo, por cima da mao; na besta, na canaleta */
 static MvAt mva_nocked(const MvArm *a, double d) {

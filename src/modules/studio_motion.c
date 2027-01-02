@@ -20,6 +20,7 @@
 #include "studio/motion/sheet.c"
 #include "studio/motion/swing.c"
 #include "studio/motion/check.c"
+#include "studio/motion/fit.c"
 #include "studio/motion/life.c"
 #ifdef __clang__
 #pragma float_control(pop)
