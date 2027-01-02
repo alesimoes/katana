@@ -213,6 +213,14 @@ static int smf_shell(GeoMesh **pm, int np, int res, int snap, long want, double 
     }
     free(keep); if (bad || !out->nt) { geo_free(out); return 0; } geo_free(m); *pm = out; return 1;
 }
+/* lamina da rede: o fio sai com farpas de um ou dois pontos da grade. Alisa sem encolher (um passo para dentro, outro para fora); o relevo miudo
+ * continua no mapa de normais, que vem da malha original */
+static void smf_sand(GeoMesh *m, int turns) {
+    GV3 *s = GEO_NEW(GV3, m->nv); int *n = GEO_NEW(int, m->nv);
+    for (int it = 0; it < 2 * turns; it++) { memset(s, 0, sizeof *s * (size_t)m->nv); memset(n, 0, sizeof *n * (size_t)m->nv); for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) { const int a = m->t[t][k], b = m->t[t][(k + 1) % 3]; s[a] = gv_add(s[a], m->p[b]); n[a]++; }
+        for (int v = 0; v < m->nv; v++) if (n[v]) m->p[v] = gv_lerp(m->p[v], gv_mul(s[v], 1. / n[v]), it & 1 ? -.52 : .5); }
+    free(s); free(n);
+}
 static GeoMesh *smf_work(const SmfHigh *h) {
     const SiModel *m = &h->m; GeoMesh *w = geo_new(); geo_reserve(w, m->nv, m->nt); for (int i = 0; i < m->nv; i++) geo_vert(w, gv(m->V[i].p[0], m->V[i].p[1], m->V[i].p[2])); for (int t = 0; t < m->nt; t++) geo_tri(w, m->T[t].v[0], m->T[t].v[1], m->T[t].v[2], h->code[t]); geo_compact(w); return w;
 }

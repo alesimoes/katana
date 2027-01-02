@@ -4,10 +4,10 @@ Goal (owner, 2026-12-28): katana generates a textured 3D object (GLB, ready for 
 inside the engine, in C, with no Python and no external program. The model is TRELLIS.2-4B (Microsoft, MIT), in
 `models/trellis2`.
 
-**State: objects come out in the 512 mode (a crown from a photo, a chair from a drawn picture); the 1024 cascade has not run.** Every stage up to a heavy mesh with one color per vertex is written
+**State: objects come out in the 512 mode (a crown from a photo, a chair from a drawn picture) and in the 1024 cascade (a figure; a sword in 128 s on the card, with a clean edge where the 512 mode left teeth).** Every stage up to a heavy mesh with one color per vertex is written
 (`katana trellis generate`), and each part matches an independent numpy reference on tiny random models. With the real weights,
 what has run is the image input, the image encoder, the structure flow (on the card, 22 network calls in 264 s) and, with an
-invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode; the default 1024 cascade has not run). With the structure decoder on the machine (authorized
+invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode). With the structure decoder on the machine (authorized
 2026-12-28), one real photo ran end to end in the 512 mode and the object that came out is the object of the photo, looked at in
 our own viewer (see "What ran with the real weights").
 
@@ -309,7 +309,7 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
 
 ## What is missing (in order)
 
-1. More objects and the 1024 cascade (the default mode), which has not run.
+1. More objects in the 1024 cascade (the default mode): two have run.
 2. A reference tensor of the real model (one run of the public pipeline anywhere), to compare stage by stage.
 3. Speed: at the 49152-token limit the attention, which grows with the square of the tokens, is nearly all of the 189 s per call. The
    sparse decoders are separate work.
