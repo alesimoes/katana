@@ -130,9 +130,9 @@ static int ob_edit(ObJob *j, const char *from, const char *to, const char *promp
     char sd[24]; snprintf(sd, sizeof sd, "%ld", j->o.seed); if (ob_have(to)) return 1;
     const char *const a[] = {"render", "generate", "--engine", "flux", "--init", from, "--size", "1024x1024", "--steps", "4", "--seed", sd, "--out", to, "--prompt", prompt, NULL}; return !ob_run(j, "parts.log", NULL, a) && ob_have(to);
 }
-/* a cabeca vem num busto curto: pescoco, trapezio, alto dos ombros e clavicula, que entram por dentro da roupa (body/rig_bust.c). O pedido diz onde ele
- * acaba e que dali para baixo e fundo branco: pedir "peito nu" faz o modelo desenhar nudez */
-static const char OB_BUST[] = "Keep the head, the face and the hair exactly as they are in the reference image, every strand unchanged, same framing. Remove the clothes, the armor, the straps, the weapons, the arms and the torso: replace them with plain pure white background, leaving only the head, the hair, the bare neck, the trapezius, the collarbones and the rounded tops of the shoulders, ending in a straight horizontal cut right at the collarbones, like a shop display mannequin head. Everything below the collarbones is empty white background. Flat shadowless even lighting, matte, no glare.";
+/* a cabeca vem num busto curto: pescoco, trapezio, alto dos ombros e clavicula, que entram por dentro da roupa (body/rig_bust.c). O pedido fala so
+ * da cabeca e do pescoco: o modelo ja deixa o alto dos ombros e a clavicula, e pedir ombros, busto ou colo faz ele desenhar o tronco */
+static const char OB_BUST[] = "Keep the head, the face and the hair exactly as they are in the reference image, every braid and strand unchanged, same framing. Remove the clothes, the armor, the straps, the weapons and the shoulders: replace them with plain pure white background, leaving only the head, the bare neck ending in a straight cut, and the hair. Flat shadowless even lighting, matte, no glare.";
 /* 1 se o busto acaba na clavicula. No recorte da cabeca (ob_parts) ela fica a uns 58% da altura; um tronco encheria a faixa logo abaixo de
  * ponta a ponta; barba comprida e trancas nao enchem */
 static int ob_short(const char *path) {

@@ -24,14 +24,27 @@ static char *rf_bare(const RfMesh *M, const char *tmp, double s, BdV t, BdV c, d
     double apart = 0; for (int e = 0; e < 3; e++) { for (int k = 0; k < 2; k++) d[k][e] += lo[e] * lo[e]; apart += pow(m[0][e] - m[1][e], 2) / (d[0][e] + d[1][e]); }
     if (apart < .5) { memset(o, 1, (size_t)M->nv); bd_free(ref); bd_free(f); return o; }
     BdV *up = BD_NEW(BdV, M->nv); int nu = 0, *weld = rf_weld(M->p, M->nv, 1e-6, up, &nu), *deg = BD_NEW(int, nu); float *a = BD_NEW(float, nu), *b = BD_NEW(float, nu), *own = BD_NEW(float, nu); int *cnt = BD_NEW(int, nu);
-    for (int v = 0; v < M->nv; v++) { double l[2] = {0, 0}; for (int k = 0; k < 2; k++) for (int e = 0; e < 3; e++) l[k] += pow(f[v][e] - m[k][e], 2) / d[k][e] + log(d[k][e]); own[weld[v]] += (float)bd_clamp((l[0] - l[1]) / 4, -1, 1); cnt[weld[v]]++; }
+    for (int v = 0; v < M->nv; v++) { double l[2] = {0, 0}; for (int k = 0; k < 2; k++) for (int e = 0; e < 3; e++) l[k] += pow(f[v][e] - m[k][e], 2) / d[k][e] + log(d[k][e]); double w = bd_clamp((l[0] - l[1]) / 4, -1, 1); const BdV p = bv_add(bv_mul(M->p[v], s), t);
+        if (p.y < top - .14 * H && fabs(p.x - c.x) > .034 * H && p.z > c.z - .02 * H && M->n[v].z < -.15) w = -1;      /* diante do busto e virado para tras: as costas de uma tranca, na sombra, tem cor de pele */
+        own[weld[v]] += (float)w; cnt[weld[v]]++; }
     for (int u = 0; u < nu; u++) a[u] = own[u] /= (float)cnt[u];
     for (int it = 0; it < 30; it++) {
         memset(b, 0, sizeof(float) * (size_t)nu); memset(deg, 0, sizeof(int) * (size_t)nu);
         for (int i = 0; i < M->nt; i++) for (int e = 0; e < 3; e++) { const int x = weld[M->tri[3 * i + e]], y = weld[M->tri[3 * i + (e + 1) % 3]]; b[x] += a[y]; b[y] += a[x]; deg[x]++; deg[y]++; }
         for (int u = 0; u < nu; u++) if (deg[u]) a[u] = .12f * own[u] + .88f * b[u] / (float)deg[u];
     }
-    for (int v = 0; v < M->nv; v++) o[v] = a[weld[v]] > 0;
+    /* a cor erra na sombra, a forma decide: o busto e a pele ligada ao meio do pescoco e nada desce abaixo da base dele; cabelo e o que se liga ao alto da
+     * cabeca. Ilha de pele vira cabelo; ilha de cabelo acima da base vira pele */
+    char *is = BD_NEW(char, nu), *hit = BD_NEW(char, nu); BdV *P = BD_NEW(BdV, nu); double low[256], base = -1e9; int nl = 0; for (int u = 0; u < nu; u++) { P[u] = bv_add(bv_mul(up[u], s), t); is[u] = a[u] > 0; }
+    const double chin = top - .128 * H;
+    for (int z = 0; z < 2; z++) {      /* 0: pele a partir do pescoco; 1: cabelo a partir do alto */
+        memset(hit, 0, (size_t)nu); int any = 0; for (int u = 0; u < nu; u++) if (is[u] == !z && (z ? P[u].y > top - .08 * H : P[u].y < chin && P[u].y > chin - .035 * H && fabs(P[u].x - c.x) < .025 * H)) any = hit[u] = 1;
+        for (int go = any; go;) { go = 0; for (int i = 0; i < M->nt; i++) for (int e = 0; e < 3; e++) { const int x = weld[M->tri[3 * i + e]], y = weld[M->tri[3 * i + (e + 1) % 3]]; if (hit[x] != hit[y] && is[x] == is[y] && (z || (P[x].y < chin + .01 * H && P[y].y < chin + .01 * H))) hit[x] = hit[y] = 1, go = 1; } }
+        if (!any) break;
+        if (!z) { for (int i = 0; i < 256; i++) low[i] = 1e9; for (int u = 0; u < nu; u++) if (hit[u] && fabs(P[u].x - c.x) < .03 * H) { nl++; int k = 0; for (int i = 1; i < 256; i++) if (low[i] > low[k]) k = i; if (P[u].y < low[k]) low[k] = P[u].y; } for (int i = 0; i < 12 && i < nl; i++) { int k = 0; for (int q = 1; q < 256; q++) if (low[q] < low[k]) k = q; base = low[k]; low[k] = 1e9; } base -= .012 * H; }
+        for (int u = 0; u < nu; u++) if (P[u].y < chin) { if (!z) { if (!hit[u] || P[u].y < base) is[u] = 0; } else if (!hit[u] && P[u].y >= base) is[u] = 1; }
+    }
+    for (int v = 0; v < M->nv; v++) o[v] = is[weld[v]]; bd_free(is); bd_free(hit); bd_free(P);
     bd_free(ref); bd_free(f); bd_free(up); bd_free(weld); bd_free(deg); bd_free(a); bd_free(b); bd_free(own); bd_free(cnt); return o;
 }
 /* o volume do corpo em cubos: de cada cubo, a distancia ate a superficie de fora (positiva por dentro) e se ali ha roupa (ou o pescoco antigo, que sai) */
