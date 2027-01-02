@@ -130,6 +130,14 @@ static int ob_edit(ObJob *j, const char *from, const char *to, const char *promp
     char sd[24]; snprintf(sd, sizeof sd, "%ld", j->o.seed); if (ob_have(to)) return 1;
     const char *const a[] = {"render", "generate", "--engine", "flux", "--init", from, "--size", "1024x1024", "--steps", "4", "--seed", sd, "--out", to, "--prompt", prompt, NULL}; return !ob_run(j, "parts.log", NULL, a) && ob_have(to);
 }
+/* o retrato costuma trazer os ombros: abaixo do ponto mais fino (o pescoco), onde a largura volta a crescer, apaga */
+static void ob_neck(const char *path) {
+    RgbaImg im; memset(&im, 0, sizeof im); if (!rgba_load(path, &im)) return; int y0 = -1, y1 = 0; int *wid = xalloc((size_t)im.h, sizeof *wid);
+    for (int y = 0; y < im.h; y++) { int c = 0; for (int x = 0; x < im.w; x++) c += im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127; wid[y] = c; if (c > 4) { if (y0 < 0) y0 = y; y1 = y; } }
+    if (y0 >= 0) { const int h = y1 - y0; int neck = -1; for (int y = y0 + h / 2; y < y1 - h / 20; y++) if (neck < 0 || wid[y] < wid[neck]) neck = y; int cut = -1; for (int y = neck; neck >= 0 && y <= y1 && cut < 0; y++) if (wid[y] > wid[neck] * 1.3) cut = y;
+        if (cut >= 0) { for (size_t i = (size_t)cut * (size_t)im.w; i < (size_t)im.w * (size_t)im.h; i++) im.rgba[4 * i + 3] = 0; rgba_png_write(path, im.rgba, im.w, im.h); } }
+    free(wid); free(im.rgba);
+}
 static int ob_parts(ObJob *j) {
     char full[1400], cut[1400], crop[1400], por[1400], hcut[1400], body[1400], bcut[1400], why[200] = ""; snprintf(full, sizeof full, "%s", ob_path(j, "full.png")); snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); snprintf(crop, sizeof crop, "%s", ob_path(j, "head_crop.png")); snprintf(por, sizeof por, "%s", ob_path(j, "head_portrait.png")); snprintf(hcut, sizeof hcut, "%s", ob_path(j, "head_cut.png")); snprintf(body, sizeof body, "%s", ob_path(j, "body.png")); snprintf(bcut, sizeof bcut, "%s", ob_path(j, "body_cut.png"));
     if (ob_covered(j) || !render_have(1)) return 0;
@@ -141,9 +149,10 @@ static int ob_parts(ObJob *j) {
             const double all = 1.15 * (x1 - x0 > H ? x1 - x0 : H); if (!ob_zoom(cut, full, (x0 + x1) / 2.0 - all / 2, (y0 + y1) / 2.0 - all / 2, all, 1024)) return 0;      /* a figura inteira, desenhada ou da foto */
         }
         ob_say(j, "parts: the head with all its hair, and the body without it, drawn apart (a few minutes)");
-        if (!ob_edit(j, crop, por, "Keep the head, the face and the hair exactly as they are in the reference image, every braid and strand unchanged, same framing. Remove the clothes, the armor, the straps, the weapons and the shoulders: replace them with plain pure white background, leaving only the head, the bare neck ending in a straight cut, and the hair. Flat shadowless even lighting, matte, no glare.")) return 0;
+        if (!ob_edit(j, crop, por, "Change the hairstyle to a braided updo: delete the two hanging braids completely, instead thick braids lie flat against the head like a crown and end coiled behind it, nothing falls below the ears, the whole neck is free with white background on both sides. Keep the same face and the same hair color. Remove the clothes, the armor, the straps, the weapons: only the head and the bare neck ending in a straight cut, on plain pure white. Flat shadowless even lighting, matte, no glare.")) return 0;
         if (!ob_edit(j, full, body, "The same character, same face, same hair color, same clothes and armor, standing upright, seen exactly from the front, the whole figure from head to feet, in a wide A-pose: both arms straight and stretched out to the sides and down at 45 degrees, with a wide band of background between each arm and the torso. The hair is cropped very short like a buzz cut: no braids, no ponytail, no hair on the neck, shoulders, chest or back. Remove the quiver, the arrows, all weapons and the diagonal strap across the chest. Empty open hands. Flat shadowless even lighting, matte surfaces, no glare, no highlights, no reflections. Perfectly plain pure white background.")) return 0;
         if (!ob_cut(por, hcut, 1, why, sizeof why) || !ob_cut(body, bcut, 1, why, sizeof why)) { remove(hcut); remove(bcut); return 0; }
+        ob_neck(hcut);
     }
     { FILE *f = fopen(bcut, "rb"), *g = f ? fopen(cut, "wb") : NULL; if (!g) { if (f) fclose(f); return 0; } char b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, f))) fwrite(b, 1, n, g); fclose(f); fclose(g); }      /* a figura em 3D e o corpo sem as outras pecas */
     return 1;
@@ -194,7 +203,8 @@ static int ob_opts(int argc, char **argv, ObOpt *o) {
 /* o que vai ser feito; 0: o erro ja foi escrito */
 static int ob_plan(ObJob *j) {
     ObOpt *o = &j->o; ObAsk *a = &j->a; char err[600], b[60]; if (!ob_read(o->text ? o->text : o->look ? o->look : "", o->look, a, err, sizeof err)) { printf("error: %s\n", err); return 0; }
-    if (!o->rig) o->rig = (!a->way || a->way == 'p') && (ob_figure(o->text) || ob_figure(o->look)); if (o->rig) a->way = 0;
+    if (!o->rig) o->rig = !(a->n && a->n->way && strchr(OB_CODE, a->n->way)) && (!a->way || a->way == 'p') &&      /* "espada viking" e uma espada */
+         (ob_figure(o->text) || ob_figure(o->look)); if (o->rig) a->way = 0;
     if (a->way == 'p') return ob_bad("StudioCharacter(...) (katana studio generate person)", "a person is made by another tool"); if (a->way == 'h') return ob_bad("StudioWorld(kind=\"house\", ...)", "a building or a city is made by another tool");
     o->fivem |= a->fivem; if (o->fivem && a->way && strchr("12", a->way) && !(o->way && !strcmp(o->way, "code"))) a->way = 'V'; if (o->way && strcmp(o->way, "auto")) { const char w = a->n ? a->n->way : 0; if (!strcmp(o->way, "image")) a->way = a->way == 'V' || (a->way && strchr("12", a->way)) ? 'V' : 0; else if (!strcmp(o->way, "code") && strchr(OB_CODE, w) && w) a->way = w; else return ob_bad("leave way out", "way \"%.30s\" is not possible for this object", o->way); }
     if (o->photo) { if (access(o->photo, R_OK)) return ob_bad("give the path of a PNG or JPEG", "cannot read the photo %s", o->photo); if (a->way != 'V') a->way = 0; }

@@ -86,7 +86,7 @@ static char *rf_skins(const RfMesh *M, const char *tmp) {      /* quais pontos t
 static char *rf_pinks(const RfMesh *M, const char *tmp) {
     char *o = BD_NEW(char, M->nv);
     for (int q = 0; q < M->np; q++) { const int f = M->part[q].first; const BdJ *at = bj_get(M->part[q].prim, "attributes"); RgbaImg im; int nu = 0; if (!bj_get(at, "TEXCOORD_0") || !rf_texture(M->g, M->part[q].prim, tmp, &im)) continue; double *uv = bd_acc_read(M->g, bj_i(at, "TEXCOORD_0", -1), 2, &nu);
-        for (int v = 0; v < nu && v < M->part[q].count; v++) { const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *c = im.rgba + 4 * ((size_t)y * im.w + x); o[f + v] = (char)(rf_skin(c) && c[1] < .8 * c[0]); }
+        for (int v = 0; v < nu && v < M->part[q].count; v++) { const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *c = im.rgba + 4 * ((size_t)y * im.w + x); o[f + v] = (char)(rf_skin(c) && c[1] < .8 * c[0] && c[2] > .57 * c[0]); }
         bd_free(uv); free(im.rgba); }
     return o;
 }
@@ -201,10 +201,10 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
             if (best > .055 * T.H || (in > .024 * T.H && best > .03 * T.H)) { for (int i = 0; i < nb; i++) if (rf_under(B, i, fa)) a[i] = 0; cut = 1; } }
         if (cut) { double all = 0; for (int i = 0; i < nb; i++) all += a[i]; if (all > .05) { for (int i = 0; i < nb; i++) a[i] /= (float)all; } else { const int pv = rf_bone(B, nb, "pelvis", -1), sp = rf_bone(B, nb, "spine_2", -1); memset(a, 0, sizeof(float) * (size_t)nb); const double t = bd_smooth(NA[pv].y, NA[sp].y, up[u].y); a[pv] = (float)(1 - t); a[sp] += (float)t; } } }
     if (head_b >= 0) { const double y0 = NA[head_b].y + .012 * T.H; for (int u = 0; u < nu; u++) { const double t = bd_smooth(y0 - .02 * T.H, y0 + .01 * T.H, up[u].y); if (t <= 0 || fabs(up[u].x - T.cx) > .14 * T.H) continue; float *a = acc + (size_t)u * nb; for (int i = 0; i < nb; i++) a[i] *= (float)(1 - t); a[head_b] += (float)t; } }
-    /* a cabeca gerada a parte anda inteira com o osso da cabeca (rosto, orelhas e cabelo nao se separam); o que desce dela passa para o pescoco e o peito */
-    { const int neck = rf_bone(B, nb, "neck", -1), chest = rf_bone(B, nb, "spine_3", -1) >= 0 ? rf_bone(B, nb, "spine_3", -1) : rf_bone(B, nb, "spine_2", -1);
-      if (head_b >= 0 && neck >= 0 && chest >= 0) for (int q2 = 0; q2 < M->np; q2++) { const char *pc = bj_s(bj_get(M->part[q2].prim, "extras"), "piece", ""); if (strcmp(pc, "head")) continue;
-          for (int v = M->part[q2].first; v < M->part[q2].first + M->part[q2].count; v++) { const double y = M->p[v].y, up_ = bd_smooth(NA[neck].y, NA[head_b].y, y), down = bd_smooth(NA[neck].y - .09 * T.H, NA[neck].y, y); float *a = acc + (size_t)weld[v] * nb; memset(a, 0, sizeof(float) * (size_t)nb); a[head_b] = (float)up_; a[neck] += (float)((1 - up_) * down); a[chest] += (float)((1 - up_) * (1 - down)); } } }
+    /* a cabeca gerada a parte e um bloco so, com o osso da cabeca (rosto, orelhas e cabelo nao se separam nem borram); so a base do pescoco acompanha o pescoco */
+    { const int neck = rf_bone(B, nb, "neck", -1);
+      if (head_b >= 0 && neck >= 0) for (int q2 = 0; q2 < M->np; q2++) { if (strcmp(bj_s(bj_get(M->part[q2].prim, "extras"), "piece", ""), "head")) continue;
+          for (int v = M->part[q2].first; v < M->part[q2].first + M->part[q2].count; v++) { const BdV p = M->p[v]; const double w = hypot(p.x - T.cx, p.z - NA[neck].z) < .04 * T.H ? bd_smooth(NA[neck].y - .02 * T.H, NA[neck].y + .02 * T.H, p.y) : 1; float *a = acc + (size_t)weld[v] * nb; memset(a, 0, sizeof(float) * (size_t)nb); a[head_b] = (float)w; a[neck] += (float)(1 - w); } } }
     /* grava: atributos novos em cada parte, ossos e a pele */
     BdGlb *g = M->g;
     for (int q2 = 0; q2 < M->np; q2++) { const int f = M->part[q2].first, n = M->part[q2].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n), *jd = BD_NEW(double, 4 * n), *wd = BD_NEW(double, 4 * n); double a[HU_NB];
@@ -299,6 +299,43 @@ static void rf_head(const char *body, const char *head, const char *out, char *n
     BdJ *ms = bj_new(BJ_ARR), *me = bj_new(BJ_OBJ), *no = bj_new(BJ_OBJ), *ns = bj_new(BJ_ARR), *scs = bj_new(BJ_ARR), *sc = bj_new(BJ_OBJ), *rn = bj_new(BJ_ARR);
     bj_set(me, "name", bj_str("body")); bj_set(me, "primitives", prims); bj_push(ms, me); bj_set(g->root, "meshes", ms); bj_set(no, "name", bj_str("body")); bj_set(no, "mesh", bj_num(0)); bj_push(ns, no); bj_set(g->root, "nodes", ns); bj_push(rn, bj_num(0)); bj_set(sc, "nodes", rn); bj_push(scs, sc); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
     bd_glb_save(g, out); snprintf(note, cap, "head fitted: scale %.3f, %.1f mm from the old one, %d triangles of the old head removed", s, 1000 * best, gone);
+}
+/* ---------- a arma da rede entra na biblioteca: girada, dimensionada e posta como a arma feita por codigo (pegada na origem, ponta +Y, fio +Z) ---------- */
+static void rf_axes(const RfMesh *M, BdV *c, BdV *e1, BdV *e2) {      /* eixos principais pela area */
+    BdV m = bv(0, 0, 0); double A = 0; for (int t = 0; t < M->nt; t++) { const BdV a = M->p[M->tri[3 * t]], x = bv_sub(M->p[M->tri[3 * t + 1]], a), y = bv_sub(M->p[M->tri[3 * t + 2]], a); const double w = bv_len(bv(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x)); m = bv_mad(m, bv_add(a, bv_mul(bv_add(x, y), 1. / 3)), w); A += w; } *c = bv_mul(m, 1 / fmax(A, 1e-12));
+    double C[3][3] = {{0}}; for (int t = 0; t < M->nt; t++) { const BdV a = M->p[M->tri[3 * t]], x = bv_sub(M->p[M->tri[3 * t + 1]], a), y = bv_sub(M->p[M->tri[3 * t + 2]], a); const double w = bv_len(bv(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x)); const BdV d = bv_sub(bv_add(a, bv_mul(bv_add(x, y), 1. / 3)), *c); const double r[3] = {d.x, d.y, d.z}; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) C[i][j] += w * r[i] * r[j]; }
+    BdV e[2]; for (int k = 0; k < 2; k++) { double v[3] = {1, .7, .4}; for (int it = 0; it < 200; it++) { double n[3] = {0, 0, 0}; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) n[i] += C[i][j] * v[j]; if (k) { const double d = n[0] * e[0].x + n[1] * e[0].y + n[2] * e[0].z; n[0] -= d * e[0].x; n[1] -= d * e[0].y; n[2] -= d * e[0].z; } const double l = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]); if (l < 1e-30) break; for (int i = 0; i < 3; i++) v[i] = n[i] / l; } e[k] = bv(v[0], v[1], v[2]); }
+    *e1 = e[0]; *e2 = e[1];
+}
+enum { RF_BINS = 24 };
+static void rf_profile(const double *y, const double *z, int n, double *lo, double *len, double prof[RF_BINS][2]) {      /* ao longo do eixo maior: de onde a onde vai o menor */
+    double a = 1e9, b = -1e9; for (int i = 0; i < n; i++) { a = fmin(a, y[i]); b = fmax(b, y[i]); } *lo = a; *len = fmax(b - a, 1e-9); for (int k = 0; k < RF_BINS; k++) { prof[k][0] = 1e9; prof[k][1] = -1e9; }
+    for (int i = 0; i < n; i++) { const int k = (int)bd_clamp((y[i] - a) / *len * RF_BINS, 0, RF_BINS - 1); prof[k][0] = fmin(prof[k][0], z[i] / *len); prof[k][1] = fmax(prof[k][1], z[i] / *len); }
+    for (int k = 0; k < RF_BINS; k++) if (prof[k][0] > prof[k][1]) prof[k][0] = prof[k][1] = 0;
+}
+static void rf_weapon(const char *in, const char *tpl, const char *out, char *note, size_t cap) {
+    RfMesh *M = rf_open(in), *T = rf_open(tpl); BdV c, e1, e2; rf_axes(M, &c, &e1, &e2); const BdV e3 = bv(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
+    double *ty = BD_NEW(double, T->nv), *tz = BD_NEW(double, T->nv), *u = BD_NEW(double, M->nv), *v = BD_NEW(double, M->nv); for (int i = 0; i < T->nv; i++) { ty[i] = T->p[i].y; tz[i] = T->p[i].z; }
+    double tlo, tlen, tp[RF_BINS][2]; rf_profile(ty, tz, T->nv, &tlo, &tlen, tp);
+    double best = 1e18, su = 1, sv = 1; for (int q = 0; q < 4; q++) { const double a = q & 1 ? -1 : 1, b = q & 2 ? -1 : 1; for (int i = 0; i < M->nv; i++) { const BdV d = bv_sub(M->p[i], c); u[i] = a * bv_dot(d, e1); v[i] = b * bv_dot(d, e2); } double lo, len, mp_[RF_BINS][2]; rf_profile(u, v, M->nv, &lo, &len, mp_); double err = 0; for (int k = 0; k < RF_BINS; k++) err += fabs((mp_[k][1] - mp_[k][0]) - (tp[k][1] - tp[k][0])) + .5 * fabs((mp_[k][1] + mp_[k][0]) - (tp[k][1] + tp[k][0])); if (err < best) { best = err; su = a; sv = b; } }
+    const BdV ey = bv_mul(e1, su), ez = bv_mul(e2, sv), ex = bv_mul(e3, su * sv); double mlo = 1e9, mhi = -1e9; for (int i = 0; i < M->nv; i++) { const double y = bv_dot(bv_sub(M->p[i], c), ey); mlo = fmin(mlo, y); mhi = fmax(mhi, y); } const double k = tlen / fmax(mhi - mlo, 1e-9);
+    BdV *q3 = BD_NEW(BdV, M->nv); for (int i = 0; i < M->nv; i++) { const BdV d = bv_sub(M->p[i], c); q3[i] = bv(k * bv_dot(d, ex), tlo + k * (bv_dot(d, ey) - mlo), k * bv_dot(d, ez)); }
+    { double gx = 0, gz = 0, hx = 0, hz = 0; int n = 0, m = 0; for (int i = 0; i < M->nv; i++) if (fabs(q3[i].y) < .035 * tlen) { gx += q3[i].x; gz += q3[i].z; n++; } for (int i = 0; i < T->nv; i++) if (fabs(T->p[i].y) < .035 * tlen) { hx += T->p[i].x; hz += T->p[i].z; m++; } if (n) { const double dx = (m ? hx / m : 0) - gx / n, dz = (m ? hz / m : 0) - gz / n; for (int i = 0; i < M->nv; i++) { q3[i].x += dx; q3[i].z += dz; } } }
+    BdGlb *g = M->g; BdJ *prims = bj_new(BJ_ARR);
+    for (int p_ = 0; p_ < M->np; p_++) { const int f = M->part[p_].first, n = M->part[p_].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n); for (int i = 0; i < n; i++) { const BdV p = q3[f + i], nn = M->n[f + i]; P[3 * i] = p.x; P[3 * i + 1] = p.y; P[3 * i + 2] = p.z; N[3 * i] = bv_dot(nn, ex); N[3 * i + 1] = bv_dot(nn, ey); N[3 * i + 2] = bv_dot(nn, ez); }
+        BdJ *pr = M->part[p_].prim, *at = bj_get(pr, "attributes"); bj_set(at, "POSITION", bj_num(bd_acc_add(g, P, n, "VEC3", 5126, 34962, 1))); bj_set(at, "NORMAL", bj_num(bd_acc_add(g, N, n, "VEC3", 5126, 34962, 0)));
+        if (bj_get(at, "TANGENT")) { int nt_ = 0; double *tg = bd_acc_read(g, bj_i(at, "TANGENT", -1), 4, &nt_); for (int i = 0; i < nt_; i++) { const BdV t = bv(tg[4 * i], tg[4 * i + 1], tg[4 * i + 2]); tg[4 * i] = bv_dot(t, ex); tg[4 * i + 1] = bv_dot(t, ey); tg[4 * i + 2] = bv_dot(t, ez); } bj_set(at, "TANGENT", bj_num(bd_acc_add(g, tg, nt_, "VEC4", 5126, 34962, 0))); bd_free(tg); }
+        bj_push(prims, pr); bd_free(P); bd_free(N); }
+    const BdJ *tsc = bj_at(bj_get(T->g->root, "scenes"), 0), *tn = bj_at(bj_get(T->g->root, "nodes"), (int)bj_get(tsc, "nodes")->v[0]->n); const char *name = bj_s(tn, "name", "weapon");
+    BdJ *ms = bj_new(BJ_ARR), *me = bj_new(BJ_OBJ), *ns = bj_new(BJ_ARR), *a = bj_new(BJ_OBJ), *b = bj_new(BJ_OBJ), *kids = bj_new(BJ_ARR), *scs = bj_new(BJ_ARR), *sc = bj_new(BJ_OBJ), *rn = bj_new(BJ_ARR);
+    bj_set(me, "name", bj_str(name)); bj_set(me, "primitives", prims); bj_push(ms, me); bj_set(g->root, "meshes", ms); bj_set(a, "name", bj_str(name)); if (bj_get(tn, "extras")) bj_set(a, "extras", bj_get(tn, "extras")); bj_push(kids, bj_num(1)); bj_set(a, "children", kids); bj_set(b, "name", bj_str(name)); bj_set(b, "mesh", bj_num(0)); bj_push(ns, a); bj_push(ns, b); bj_set(g->root, "nodes", ns); bj_push(rn, bj_num(0)); bj_set(sc, "nodes", rn); bj_push(scs, sc); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
+    bd_glb_save(g, out); snprintf(note, cap, "%s: %.2f m long, set like the template (grip at the origin, tip +Y)", name, tlen);
+}
+static int body_weapon_main(int argc, char **argv) {
+    if (argc < 3) { fprintf(stderr, "usage: katana body weapon <made.glb> <template.glb> <out.glb>   sets a weapon from the 3D network like the library one (grip, tip, size)\n"); return 2; }
+    StAsk a; StGot g; memset(&a, 0, sizeof a); memset(&g, 0, sizeof g); a.id = "weapon"; a.spec = "{}"; a.out = argv[2]; a.seed = 1; char note[300] = "";
+    bd_begin(&a); if (setjmp(g_bd.jb)) { bd_end(&g, 0); fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 1; }
+    rf_weapon(argv[0], argv[1], argv[2], note, sizeof note); bd_end(&g, 1); printf("saved %s\n%s\n", argv[2], note); return 0;
 }
 static int body_head_main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: katana body head <body.glb> <head.glb> <out.glb>   puts a head made on its own (more detail) on a standing figure (docs/body/models.md)\n"); return 2; }
