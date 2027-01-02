@@ -21,14 +21,18 @@ movement and pictures, use `StudioCharacter` ([generate.md](../studio/generate.m
 - skin and hair are told apart by the two colors of the piece itself (middle of the face, top of the head); a braid that hangs below the bust is followed as a tube up to the chin, and the tip of a shoulder that touches it is told from it by color, measured on the loose part of the braid;
 - below the chin, skin that is outside the clothes, or less than 0.6% of the height under them, is moved inside; what cannot be moved, or stays just over the clothes at the shoulders, is cut off and counted in the note;
 - at the bottom of an open neckline the chest slopes forward until it touches the clothes from inside, so that no gap shows from above;
-- a braid that runs into the clothes is lifted over them, slice by slice, by the mean depth of each slice;
+- a braid that runs into the clothes is lifted over them, slice by slice, by the mean depth of each slice, with the lift smoothed along the braid; the holes the network left under the braids are closed with triangles of plain hair color;
 - a standing collar higher than the cut stays on the body; loose chips of the old hair and neck above the cut are left out;
 - the nape and the back of the bust, which the drawing does not show, take the color of the skin in front at the same height (their own material, `nape_skin`); bare specks surrounded by dark hair take the color of the nearest hair;
 - below the chin the hair is a separate part (`extras.piece`: `head` or `bust`), so that it swings while the skin stays with the clothes.
 
+Weights around that piece (`body rig`): away from the neck, hair and shoulder skin that the network made as one surface come apart, so the braid does not pull strips out of the shoulder; the skin of the neck passes to the face over about 2 cm; a collar that stayed on the body follows the chest, not the face; over the shoulder the change from chest to arm is spread about 3 cm along the surface, so fur and pads do not open in points when the arm goes up. Long hair gets 2 chains of 6 bones.
+
 ## A skeleton on a figure without one
 
 `katana body rig piece.glb out.glb` puts the 68 bone skeleton of the human generator on a standing figure made elsewhere (TRELLIS.2, or any static `.glb`): Y up, facing +Z, arms away from the body. A body of ours is posed to the measures of the piece (hands, elbows, crotch, knees) and each point of the piece copies its weights. Mesh, textures and materials stay. Above the neck everything follows the head; a bust copies the weights of the clothes over it, and the bare neck goes from the neck bone to the head bone by height; the hand is turned and sized to the hand of the piece, and each finger has its own bones (fingers fused in the mesh bend together).
+
+Around the armpit the nearest point of the donor is not enough: the inner edge of a wide sleeve hangs closer to the chest than to the arm, and would stay behind as a pointed web when the arm goes up. `src/body/rig_arm.c` decides there which points belong to the arm and which to the trunk, by the shorter way through the volume of the body to the core of each (air costs 3 times more), settled with the neighbors on the mesh. The change from one to the other is gradual only at the fold, over a width in meters, and lies more on the sleeve than on the trunk. On top of the shoulder the weights of the donor stay. Normals are not used: network pieces have linings and flipped faces. A single mesh still stretches at the fold when the arm is above the shoulder: there is no cloth simulation.
 
 ## People
 
