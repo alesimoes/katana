@@ -36,9 +36,12 @@ static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
 }
 #define DR_SELF(o, n) (snprintf(o, n, "%s", getenv("KATANA_BIN") ? getenv("KATANA_BIN") : "/bin/false"), 1)
 #define MVL_SELF(o, n) DR_SELF(o, n)
+static const char *models_dir(void) { return getenv("KATANA_MODELS") ? getenv("KATANA_MODELS") : "models"; }
 #include "vision/png.c"
 #include "vision/webp.c"
 #include "vision/jpeg.c"
+static const uint8_t *map_file(const char *p, int64_t *n) { FILE *f = fopen(p, "rb"); if (!f) return NULL; fseek(f, 0, SEEK_END); *n = ftell(f); rewind(f); uint8_t *b = xalloc((size_t)*n, 1); const size_t g = fread(b, 1, (size_t)*n, f); fclose(f); return g == (size_t)*n ? b : NULL; }
+#include "vision/rgba.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"
 #include "studio/all.c"
@@ -136,8 +139,8 @@ static int face_main(int c, char **v) {
 }
 static int board_main(int c, char **v) {
     static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (c < 5 || !mt_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) { fprintf(stderr, "%s\n", g_si_err); return 1; } mv_who(&l->who); SiPic all = {0};
-    for (int i = 4; i < c; i++) { const MvMove *k = mv_move(&l->b, v[i]); if (!k) { fprintf(stderr, "no movement %s\n", v[i]); continue; } MvArm *a = k->hold[0] ? mva_find(&l->arms, k->hold) : NULL; static SiModel w; int np = 0; if (a) { const char *p = raw_weapon(a->name); np = p && si_load(p, &w); if (!np) fprintf(stderr, "no model of %s: %s\n", a->name, g_si_err); } MvProp pr = {&w, a, 0, 0, 0}; MvClip g; mvl_clip(l, &m, k, a, &g);
-        SiPic s = mv_strip(&m, &l->r, &g, &pr, np, atoi(v[2]), atof(v[3]), 90, 25); all.px = realloc(all.px, (size_t)s.w * 3 * (size_t)(all.h + s.h)); memcpy(all.px + (size_t)s.w * 3 * all.h, s.px, (size_t)s.w * 3 * s.h); all.w = s.w; all.h += s.h; free(s.px); mv_clipfree(&g); if (np) si_free(&w); }
+    for (int i = 4; i < c; i++) { const MvMove *k = mv_move(&l->b, v[i]); if (!k) { fprintf(stderr, "no movement %s\n", v[i]); continue; } MvArm *a = k->hold[0] ? mva_find(&l->arms, k->hold) : NULL; static SiModel w, w2; int np = 0; if (a) { const char *p = raw_weapon(a->name); np = p && si_load(p, &w); if (!np) fprintf(stderr, "no model of %s: %s\n", a->name, g_si_err); else mva_dress(&w, a); if (np && a->ammo[0] && (p = raw_weapon(a->ammo)) && si_load(p, &w2)) np = 2; } MvProp pr[2] = {{&w, a, 0, 0, 0}, {&w2, a, 1, 0, 0}}; MvClip g; mvl_clip(l, &m, k, a, &g);
+        double y[4] = {90, 25}; int ny = 2; if (getenv("YAW")) ny = sscanf(getenv("YAW"), "%lf,%lf,%lf,%lf", y, y + 1, y + 2, y + 3); SiPic s = mv_views(&m, &l->r, &g, pr, np, atoi(v[2]), (int)(230 * atof(v[3])), (int)(260 * atof(v[3])), y, ny); all.px = realloc(all.px, (size_t)s.w * 3 * (size_t)(all.h + s.h)); memcpy(all.px + (size_t)s.w * 3 * all.h, s.px, (size_t)s.w * 3 * s.h); all.w = s.w; all.h += s.h; free(s.px); mv_clipfree(&g); if (np) si_free(&w); if (np > 1) si_free(&w2); }
     return !all.h || !si_png(v[1], all.px, all.w, all.h, 3);
 }
 /* objetos simples de cena (muro, banco, barra, bola, veiculo), so para olhar: tools/movetest/props.json. Metros de uma pessoa de 1,75 m; "keys": [t,x,y,z] e, se quiser, mais os tres giros, ligadas em linha reta

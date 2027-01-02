@@ -11,6 +11,42 @@ static ArS ar_at(const ArP *p, double v) {
     for (int k = 0; k < 4; k++) { if (!p->smooth) { o[k] = ob_mix(a[k], b[k], x); continue; } const double sl = (b[k] - a[k]) / h, da = i > 1 ? (b[k] - (&p->s[i - 2].y)[k]) / (p->len[i] - p->len[i - 2]) : sl, db = i + 1 < p->n ? ((&p->s[i + 1].y)[k] - a[k]) / (p->len[i + 1] - p->len[i - 1]) : sl; o[k] = (2 * x * x * x - 3 * x * x + 1) * a[k] + (x * x * x - 2 * x * x + x) * h * da + (3 * x * x - 2 * x * x * x) * b[k] + (x * x * x - x * x) * h * db; }
     return (ArS){o[0], o[1], si_max(o[2], 0), si_max(o[3], 0)};
 }
+/* textura dos materiais feita pela rede de imagem (a mesma fonte das armas neurais), vista plana, uma vez: ~/.katana/motion/weapons/mat/<nome>.png.
+ * Quem gera e studio/motion/life.c; aqui ela so e lida. Sem o arquivo, fica o material por codigo. A geometria continua a do codigo (o arco se curva),
+ * e o acabamento assa cor, metal, rugosidade e relevo no mesmo tipo de textura das pecas da rede */
+typedef struct { int mat; const char *name; double size; const char *prompt; } ArTile;      /* size: metros que a imagem cobre */
+#define AR_FLAT ", macro photograph seen flat from straight above, the surface fills the whole frame edge to edge, even shadowless studio light, no glare, no objects, no border, no background"
+static const ArTile AR_TILES[] = {
+    {ARM_WOOD, "wood", .16, "pale ash wood of an arrow shaft, fine straight vertical grain, lightly oiled, matte" AR_FLAT},
+    {ARM_DARKWOOD, "darkwood", .16, "dark reddish brown oiled yew wood of a longbow, straight vertical grain, small knots, worn satin finish" AR_FLAT},
+    {ARM_LEATHER, "leather", .09, "worn brown vegetable tanned leather, fine pores, creases and darker patches" AR_FLAT},
+    {ARM_IRON, "iron", .11, "dark forged iron, subtle hammer marks, scratches and slight oxidation" AR_FLAT},
+    {ARM_STEEL, "steel", .14, "polished weapon steel with fine vertical brushing and small scratches, neutral grey" AR_FLAT},
+    {ARM_BRASS, "brass", .07, "aged brass with tarnish and fine scratches" AR_FLAT},
+    {ARM_FEATHER, "feather", .045, "grey and white barred goose flight feather vane, dense parallel diagonal barbs" AR_FLAT},
+    {ARM_CORD, "cord", .02, "twisted natural linen bowstring fibres, beige, tightly packed vertical strands" AR_FLAT}};
+#define AR_NTILE ((int)(sizeof AR_TILES / sizeof *AR_TILES))
+static struct { RgbaImg im; double mean[3], lum; int got; } ar_img[AR_NTILE];
+static void ar_tile_path(int t, char *o, size_t cap) { const char *h = getenv("HOME"); snprintf(o, cap, "%s/.katana/motion/weapons/mat/%s.png", h ? h : ".", AR_TILES[t].name); }
+static double ar_lin(double x) { x /= 255; return x <= .04045 ? x / 12.92 : pow((x + .055) / 1.055, 2.4); }
+static int ar_tile(int mat) {      /* o indice da textura do material, ja lida, ou -1 */
+    const int m = mat == ARM_BLADE ? ARM_STEEL : mat; int t = 0; while (t < AR_NTILE && AR_TILES[t].mat != m) t++; if (t == AR_NTILE) return -1;
+    if (!ar_img[t].got) { char f[1200]; ar_tile_path(t, f, sizeof f); struct stat st; if (stat(f, &st) || !rgba_load(f, &ar_img[t].im)) return -1; const size_t n = (size_t)ar_img[t].im.w * ar_img[t].im.h; for (size_t i = 0; i < n; i++) for (int c = 0; c < 3; c++) ar_img[t].mean[c] += ar_lin(ar_img[t].im.rgba[4 * i + c]) / (double)n; ar_img[t].lum = si_max(.2126 * ar_img[t].mean[0] + .7152 * ar_img[t].mean[1] + .0722 * ar_img[t].mean[2], .01); ar_img[t].got = 1; }
+    return t;
+}
+static void ar_texel(int t, double u, double v, double *c) {      /* u, v em imagens; espelhada a cada volta, sem emenda; media de uma janela do tamanho do passo da malha */
+    const RgbaImg *im = &ar_img[t].im; c[0] = c[1] = c[2] = 0;
+    for (int k = 0; k < 9; k++) { double x = u + (k % 3 - 1) * .0003 / AR_TILES[t].size, y = v + (k / 3 - 1) * .0003 / AR_TILES[t].size; x = fabs(x - 2 * floor(x / 2 + .5)); y = fabs(y - 2 * floor(y / 2 + .5)); const int i = (int)si_clamp(x * (im->w - 1), 0, im->w - 1), j = (int)si_clamp((1 - y) * (im->h - 1), 0, im->h - 1); const uint8_t *q = im->rgba + 4 * ((size_t)j * im->w + i); for (int n = 0; n < 3; n++) c[n] += ar_lin(q[n]) / 9; }
+}
+static void ar_image(const ArP *w, SiV p, double a, double y, double edge, ObPt *o, double *up) {      /* troca a cor por codigo pela da imagem */
+    const int t = ar_tile(w->mat); if (t < 0 || (w->mat == ARM_PAINT)) return;
+    const double z = AR_TILES[t].size, cx = pow(cos(a), 4), cz = pow(sin(a), 4); double fx[3], fz[3], c[3]; ar_texel(t, (p.z - w->s[0].o) / z + .37, p.y / z, fx); ar_texel(t, p.x / z + .11, p.y / z, fz); for (int i = 0; i < 3; i++) c[i] = (fx[i] * cx + fz[i] * cz) / (cx + cz);
+    const double l = geo_clamp((.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) / ar_img[t].lum - 1, -.8, .8);      /* o veio: claro e escuro em volta da media */
+    if (w->mat == ARM_FEATHER && w->k->has_body) for (int i = 0; i < 3; i++) c[i] = w->k->body[i] * (1 + .5 * l);
+    if (w->mat == ARM_LEATHER) { const double pitch = 0.0125, h = (y + pitch * a / (2 * GEO_PI)) / pitch, f = h - floor(h), seam = 1 - ob_step(0.03, 0.14, si_min(f, 1 - f)); for (int i = 0; i < 3; i++) c[i] *= 1 - .6 * seam; }
+    if (w->mat == ARM_BLADE) { const double sh = ob_step(0.72, 0.86, edge); for (int i = 0; i < 3; i++) c[i] = ob_mix(c[i], .66, .5 * sh); }
+    for (int i = 0; i < 3; i++) o->col[i] = c[i]; o->rough = geo_clamp(o->rough - .10 * l, .12, .95); if (w->mat == ARM_STEEL || w->mat == ARM_BLADE || w->mat == ARM_IRON) o->metal = 1; if (w->mat != ARM_LEATHER) *up = .00012 * l; else *up += .00008 * l;
+}
 /* cor e relevo do material; p: ponto na peca, a: volta, y: ao longo. Devolve quanto a superficie sobe */
 static double ar_skin(const ArP *w, SiV p, double a, double y, double edge, ObPt *o) {
     const uint64_t s = w->seed; const double worn = w->k->worn ? 1 : 0.4; const GV3 g = gv(p.x, p.y, p.z); double up = 0, lo[3], hi[3]; const double dirt = ob_step(0, 0.5, gkd_fbm(gv(p.x * 24, p.y * 24, p.z * 24), 4, s + 5));
@@ -45,7 +81,7 @@ static void ar_surf(double u, double v, void *q, ObPt *o) {
     }
     /* secao de pe na linha, quando ela curva muito */
     SiV p = si_v(x, s.y, z + s.o), n = si_v(x, 0, z); if (w->bend) { const ArS e = ar_at(w, v + 0.004), f = ar_at(w, v - 0.004); SiV t = si_unit(si_v(0, e.y - f.y, e.o - f.o)); const SiV N = si_v(0, -t.z, t.y); p = si_add(si_v(x, s.y, s.o), si_mul(N, z)); n = si_add(si_v(x, 0, 0), si_mul(N, z)); }
-    const double up = ar_skin(w, p, a, w->mat == ARM_SHIELD ? p.y - 0.004 : p.y, edge, o); if (si_len(n) > 0.0012) p = si_add(p, si_mul(w->mat == ARM_SHIELD ? si_v(0, p.y > 0.004 ? 1 : -1, 0) : si_unit(n), up)); p = si_add(si_qrot(w->q, p), w->t); o->p[0] = p.x; o->p[1] = p.y; o->p[2] = p.z;
+    double up = ar_skin(w, p, a, w->mat == ARM_SHIELD ? p.y - 0.004 : p.y, edge, o); ar_image(w, p, a, p.y, edge, o, &up); if (si_len(n) > 0.0012) p = si_add(p, si_mul(w->mat == ARM_SHIELD ? si_v(0, p.y > 0.004 ? 1 : -1, 0) : si_unit(n), up)); p = si_add(si_qrot(w->q, p), w->t); o->p[0] = p.x; o->p[1] = p.y; o->p[2] = p.z;
 }
 #define AR_Q0 ((SiQ){0, 0, 0, 1})
 static void ar_put(SiModel *m, const ObLook *k, const ArS *s, int n, int sec, int mat, int flags, double full, SiQ q, SiV t) {      /* flags: 1 curva suave, 2 secao acompanha a linha */

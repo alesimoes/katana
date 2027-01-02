@@ -19,6 +19,8 @@ static void *xalloc(size_t n, size_t s) { void *p = calloc(n ? n : 1, s); if (!p
 #include "vision/png.c"
 #include "vision/webp.c"
 #include "vision/jpeg.c"
+static const uint8_t *map_file(const char *p, int64_t *n) { FILE *f = fopen(p, "rb"); if (!f) return NULL; fseek(f, 0, SEEK_END); *n = ftell(f); rewind(f); uint8_t *b = xalloc((size_t)*n, 1); const size_t g = fread(b, 1, (size_t)*n, f); fclose(f); return g == (size_t)*n ? b : NULL; }
+#include "vision/rgba.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"
 #include "studio/import/all.c"

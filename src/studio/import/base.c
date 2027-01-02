@@ -137,7 +137,7 @@ typedef struct { char name[64]; float base[4], metal, rough, emis[3], cut, nscal
 typedef struct { uint8_t *p; size_t n; char mime[24], name[64]; } SiImg;
 typedef struct { char name[64]; float piv[3]; } SiObj;      /* objeto = no do arquivo; a geometria fica no espaco do modelo, piv e a origem do no */
 typedef struct { char name[64]; int parent; float t[3], q[4], s[3]; } SiBone;      /* a pose de descanso E a de ligacao */
-typedef struct { int bone, path, n, step; float *tm, *val; } SiTrack;      /* path: 0 posicao, 1 giro, 2 escala */
+typedef struct { int bone, path, n, step; float *tm, *val; } SiTrack;      /* path: 0 posicao, 1 giro, 2 escala; 3 peso das formas: bone e o objeto, e val tem nmo numeros por chave */
 typedef struct { char name[48]; SiTrack *tr; int n; double dur; } SiClip;
 typedef struct {
     SiVx *V; SiT *T; SiMat *M; SiImg *I; SiObj *O; SiBone *B; SiClip *C; int nv, nt, nm, ni, no, nb, nc, cv, ct;
@@ -174,7 +174,7 @@ static void si_globals(const SiModel *m, SiM *g) { for (int i = 0; i < m->nb; i+
 static void si_pose(const SiModel *m, const SiClip *c, double t, SiM *g) {
     SiBone *b = xalloc((size_t)m->nb + 1, sizeof *b); memcpy(b, m->B, (size_t)m->nb * sizeof *b);
     for (int i = 0; c && i < c->n; i++) {
-        const SiTrack *r = &c->tr[i]; const int w = r->path == 1 ? 4 : 3; int k = 0; while (k + 1 < r->n && r->tm[k + 1] <= t) k++;
+        const SiTrack *r = &c->tr[i]; if (r->path == 3) continue; const int w = r->path == 1 ? 4 : 3; int k = 0; while (k + 1 < r->n && r->tm[k + 1] <= t) k++;
         float *o = r->path == 0 ? b[r->bone].t : r->path == 1 ? b[r->bone].q : b[r->bone].s; const float *x = r->val + k * w, *y = k + 1 < r->n ? x + w : x;
         double f = k + 1 < r->n && !r->step ? (t - r->tm[k]) / si_max(1e-9, r->tm[k + 1] - r->tm[k]) : 0; f = si_clamp(f, 0, 1); double d = 0; if (w == 4) for (int q = 0; q < 4; q++) d += (double)x[q] * y[q];
         for (int q = 0; q < w; q++) o[q] = (float)((1 - f) * x[q] + f * (d < 0 ? -y[q] : y[q]));

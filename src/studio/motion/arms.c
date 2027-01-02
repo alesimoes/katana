@@ -14,7 +14,7 @@ static int mva_read(MvArms *w, const char *txt, size_t len, int own) {      /* a
 #undef MVA_S
         if (!strstr("melee shield bow crossbow gun prop", k.kind)) { ok = si_fail("use melee, shield, bow, crossbow, gun or prop", "%s: \"kind\" is \"%s\"", k.name, k.kind); break; }
         const char *hd = si_jtxt(&j, q, "hand", k.h.hand ? "R" : "L"); k.h.hand = hd[0] == 'R'; k.h.hands = (int)si_jnum(&j, q, "hands", k.h.hands); k.h.tilt = si_jnum(&j, q, "tilt", k.h.tilt); k.h.thick = si_jnum(&j, q, "thick", k.h.thick > 0 ? k.h.thick : 0.0145); k.h.thick2 = si_jnum(&j, q, "thick2", k.h.thick2 > 0 && si_jget(&j, q, "thick") < 0 ? k.h.thick2 : k.h.thick); k.h.bar = (int)si_jnum(&j, q, "bar", k.h.bar); k.h.second = si_jnum(&j, q, "second", k.h.second); k.damage = si_jnum(&j, q, "damage", k.damage); k.length = si_jnum(&j, q, "length", k.length > 0 ? k.length : 0.6); k.rounds = (int)si_jnum(&j, q, "rounds", k.rounds); k.pellets = (int)si_jnum(&j, q, "pellets", k.pellets); k.rate = si_jnum(&j, q, "rate", k.rate); k.guard = si_jnum(&j, q, "guard", k.guard > 0 ? k.guard : 0.7);
-        k.h.level = !strcmp(k.kind, "gun"); const int st = si_jget(&j, q, "string"), at = si_jget(&j, q, "attacks"), pj = si_jget(&j, q, "projectile"), ho = si_jget(&j, q, "holster"); if (st >= 0) { SiV p[2] = {{0, 0, 0}, {0, 0, 0}}; int n = 0; for (int e = j.v[st].kid; e >= 0 && n < 2; e = j.v[e].next, n++) { double v[3] = {0}; int c = 0; for (int d = j.v[e].kid; d >= 0 && c < 3; d = j.v[d].next) v[c++] = j.v[d].n; p[n] = si_v(v[0], v[1], v[2]); } k.h.n0 = p[0]; k.h.n1 = p[1]; k.h.str = !strcmp(k.kind, "crossbow") ? 2 : 1; }
+        k.h.level = !strcmp(k.kind, "gun"); const int st = si_jget(&j, q, "string"), at = si_jget(&j, q, "attacks"), pj = si_jget(&j, q, "projectile"), ho = si_jget(&j, q, "holster"); if (st >= 0) { SiV p[2] = {{0, 0, 0}, {0, 0, 0}}; int n = 0; for (int e = j.v[st].kid; e >= 0 && n < 2; e = j.v[e].next, n++) { double v[3] = {0}; int c = 0; for (int d = j.v[e].kid; d >= 0 && c < 3; d = j.v[d].next) v[c++] = j.v[d].n; p[n] = si_v(v[0], v[1], v[2]); } k.h.n0 = p[0]; k.h.n1 = p[1]; if (si_jarr(&j, q, "rest", f, 3)) k.h.rest = si_v(f[0], f[1], f[2]); else k.h.rest = si_v(k.h.hand ? -k.h.thick - 0.004 : k.h.thick + 0.004, p[0].y, 0); k.h.str = !strcmp(k.kind, "crossbow") ? 2 : 1; }
         if (at >= 0) { k.na = 0; for (int e = j.v[at].kid; e >= 0 && k.na < 8; e = j.v[e].next) if (j.v[e].t == 's') snprintf(k.attack[k.na++], 24, "%s", j.v[e].s); }
         if (pj >= 0) { static const char *const K[] = {"speed", "gravity", "drag", "damage", "spin"}; static const double D[] = {30, 9.8, 0.01, 20, 0}; for (int i = 0; i < 5; i++) k.shot[i] = si_jnum(&j, pj, K[i], k.shot[0] > 0 ? k.shot[i] : D[i]); }
         if (ho >= 0) { mv_cp(k.bone, sizeof k.bone, &j, ho, "bone", "hips"); if (si_jarr(&j, ho, "at", f, 3)) for (int i = 0; i < 3; i++) k.at[i] = f[i]; if (si_jarr(&j, ho, "tip", f, 3)) for (int i = 0; i < 3; i++) k.tip[i] = f[i]; }
@@ -27,10 +27,10 @@ static const MvHold *mva_hold(MvArms *w, const char *n) { MvArm *a = n[0] ? mva_
 /* ponta do braco do arco em repouso e o quanto ela anda. A corda nao estica: o comprimento de meia corda e o mesmo nas duas pontas do puxao */
 typedef struct { SiV tip, back, in; double half, from; int bow; } MvBend;      /* tip: ponta do lado +; back: para onde a corda puxa; in: para o meio */
 static MvBend mva_bend(const MvArm *a) {
-    MvBend b; b.bow = a->h.str == 1; if (b.bow) { b.tip = si_v(0, AR_BOWY, a->h.n0.z); b.back = si_v(0, 0, -1); b.in = si_v(0, -1, 0); b.from = 0.10; } else { b.tip = si_v(AR_XBX, a->h.n0.y, a->h.n0.z); b.back = si_v(0, -1, 0); b.in = si_v(-1, 0, 0); b.from = 0.06; } b.half = si_len(si_sub(b.tip, a->h.n0)); return b;
+    MvBend b; b.bow = a->h.str == 1; if (b.bow) { b.tip = si_v(0, AR_BOWY, -0.1445); b.back = si_v(0, 0, -1); b.in = si_v(0, -1, 0); b.from = 0.10; } else { b.tip = si_v(AR_XBX, a->h.n0.y, a->h.n0.z); b.back = si_v(0, -1, 0); b.in = si_v(-1, 0, 0); b.from = 0.06; } b.half = si_len(si_sub(b.tip, a->h.n0)); b.tip.z = b.bow ? -0.1495 : b.tip.z; return b;
 }
 static SiV mva_tip(const MvBend *b, const MvArm *a, double s, double d) {      /* ponta (lado s) com a corda puxada d */
-    const double pull = d * si_len(si_sub(a->h.n1, a->h.n0)), bk = 0.30 * pull, g = pull - bk, in = b->half - sqrt(si_max(b->half * b->half - g * g, 0)); SiV p = si_add(si_add(b->tip, si_mul(b->back, bk)), si_mul(b->in, in)); if (s < 0) { if (b->bow) p.y = -p.y; else p.x = -p.x; } return p;
+    const double pull = d * si_len(si_sub(a->h.n1, a->h.n0)), bk = 0.30 * pull, g = pull - bk, half = b->bow ? b->tip.y - s * a->h.n0.y : b->half, in = half - sqrt(si_max(half * half - g * g, 0)); SiV p = si_add(si_add(b->tip, si_mul(b->back, bk)), si_mul(b->in, in)); if (s < 0) { if (b->bow) p.y = -p.y; else p.x = -p.x; } return p;
 }
 static SiV mva_flex(const MvBend *b, const MvArm *a, SiV p, double d) {      /* quanto um ponto do braco anda */
     const double c = b->bow ? p.y : p.x, m = b->bow ? b->tip.y : b->tip.x, f = si_max(0, (fabs(c) / m - b->from) / (1 - b->from)); if (!b->bow && p.y < a->h.n0.y - 0.035) return si_v(0, 0, 0); const SiV t = si_sub(mva_tip(b, a, c < 0 ? -1 : 1, d), mva_tip(b, a, c < 0 ? -1 : 1, 0)); return si_mul(t, f * f);
@@ -38,11 +38,28 @@ static SiV mva_flex(const MvBend *b, const MvArm *a, SiV p, double d) {      /* 
 static void mva_dress(SiModel *m, const MvArm *a) {
     if (!a->h.str) return; const MvBend b = mva_bend(a); free(m->mon); free(m->mod); m->mod = NULL; m->nmid = m->cmid = 0; m->nmo = 1; m->mon = xalloc(1, sizeof *m->mon); snprintf(m->mon[0], 48, "draw"); m->mow[0] = 0;
     for (int i = 0; i < m->nv; i++) { m->V[i].mid = 0; const SiV d = mva_flex(&b, a, si_f3(m->V[i].p), 1); if (si_len(d) < 1e-6) continue; const int r = si_mrow(m); m->V[i].mid = r; si_put3(m->mod + (size_t)r * 6, d); }
-    SiMat t = si_mat0("string"); t.base[0] = 0.62f; t.base[1] = 0.55f; t.base[2] = 0.42f; t.metal = 0; t.rough = 0.8f; const int mt = si_madd(m, t), ob = m->no > 0 ? 0 : si_oadd(m, a->name), N = 24, K = 6; const double r = b.bow ? 0.0016 : 0.0026; const int base = m->nv;
+    SiMat t = si_mat0("string"); t.base[0] = 0.62f; t.base[1] = 0.55f; t.base[2] = 0.42f; t.metal = 0; t.rough = 0.8f; { const int c = ar_tile(ARM_CORD); if (c >= 0) for (int i = 0; i < 3; i++) t.base[i] = (float)ar_img[c].mean[i]; } const int mt = si_madd(m, t), ob = m->no > 0 ? 0 : si_oadd(m, a->name), N = 24, K = 6; const double r = b.bow ? 0.0016 : 0.0026; const int base = m->nv;
     for (int i = 0; i <= N; i++) { const double u = 2.0 * i / N - 1, s = u < 0 ? -1 : 1; SiV p[2]; for (int d = 0; d < 2; d++) p[d] = si_mix(d ? a->h.n1 : a->h.n0, mva_tip(&b, a, s, d), fabs(u)); for (int k = 0; k < K; k++) { const double an = 2 * SI_PI * k / K; const SiV n = b.bow ? si_v(cos(an), 0, sin(an)) : si_v(0, cos(an), sin(an)); SiVx x = si_vx0(); si_put3(x.p, si_add(p[0], si_mul(n, r))); si_put3(x.n, n); x.t[0] = (float)k / K; x.t[1] = 0.01f + 20.0f * i / N; for (int c = 0; c < 4; c++) x.c[c] = 65535; const int id = si_mrow(m); si_put3(m->mod + (size_t)id * 6, si_sub(p[1], p[0])); x.mid = id; si_vadd(m, &x); } }
     for (int i = 0; i < N; i++) for (int k = 0; k < K; k++) { const int p = base + i * K + k, q = base + i * K + (k + 1) % K; if (b.bow) { si_tadd(m, p, p + K, q, mt, ob); si_tadd(m, q, p + K, q + K, mt, ob); } else { si_tadd(m, p, q, p + K, mt, ob); si_tadd(m, q, q + K, p + K, mt, ob); } }
 }
-/* onde a municao fica: no arco, na corda, apontando pelo lado do cabo; na besta, na canaleta */
-static MvAt mva_ammo(const MvRig *r, const MvPose *p, const MvArm *a) {
-    const MvAt w = mv_weapon_at(r, p, &a->h); const SiV n = si_mix(a->h.n0, a->h.n1, p->draw); SiV d = a->h.str == 1 ? si_unit(si_sub(si_v(0, 0.034, 0.02), n)) : si_v(0, 1, 0), z = a->h.str == 1 ? si_v(0, 1, 0) : si_v(0, 0, 1); MvAt o; z = mv_orth(z, d); o.q = si_qmul(w.q, si_qcols(si_cross(d, z), d, z)); o.p = si_add(w.p, si_qrot(w.q, a->h.str == 1 ? n : si_add(n, si_v(0, 0.004, -0.008)))); return o;
+/* onde a arma descansa no corpo desta pessoa: nas costas ou no quadril. 0 = nao tem lugar */
+static int mva_worn(const MvRig *r, const MvPose *p, const MvArm *a, MvAt *o) {
+    if (fabs(a->tip[0]) + fabs(a->tip[1]) + fabs(a->tip[2]) < 0.01) return 0; const int b = r->map[!strcmp(a->bone, "chest") ? (r->map[SH_UCHEST] >= 0 ? SH_UCHEST : r->map[SH_CHEST] >= 0 ? SH_CHEST : SH_SPINE) : SH_HIPS]; const double k = r->H / 1.75; const SiV y = si_unit(si_v(a->tip[0], a->tip[1], a->tip[2])), z = mv_orth(fabs(y.z) > 0.9 ? si_v(1, 0, 0) : si_v(0, 0, 1), y);
+    o->p = si_add(p->P[b], si_qrot(p->D[b], si_v(a->at[0] * k, a->at[1] * k, a->at[2] * k))); o->q = si_qmul(p->D[b], si_qcols(si_cross(y, z), y, z)); return 1;
 }
+/* o arco nas costas ate a mao chegar nele, e da mao para as costas ao guardar. t, event: segundos; out: guardando */
+static MvAt mva_bowat(const MvRig *r, const MvPose *p, const MvArm *a, double t, double event, int out) {
+    const MvAt h = mv_weapon_at(r, p, &a->h); MvAt w; if (event <= 0 || !mva_worn(r, p, a, &w)) return h; const double x = si_clamp(out ? (event - t) / 0.30 : (t - event) / 0.30, 0, 1), k = x * x * (3 - 2 * x); return (MvAt){si_mix(w.p, h.p, k), mv_slerp(w.q, h.q, k)};
+}
+/* onde a municao fica na arma, com a corda puxada d: no arco, o encaixe na corda e a haste do lado de fora do cabo, por cima da mao; na besta, na canaleta */
+static MvAt mva_nocked(const MvArm *a, double d) {
+    const SiV n = mv_nock(&a->h, d), y = a->h.str == 1 ? mv_shaft(&a->h, d) : si_v(0, 1, 0), z = mv_orth(a->h.str == 1 ? si_v(0, 1, 0) : si_v(0, 0, 1), y); return (MvAt){a->h.str == 1 ? n : si_add(n, si_v(0, 0.004, -0.008)), si_qcols(si_cross(y, z), y, z)};
+}
+/* a municao no mundo: presa nos dedos desde a aljava, na corda ate o disparo, e os primeiros metros do voo */
+static MvAt mva_ammo(const MvRig *r, const MvPose *p, const MvArm *a) {
+    const MvAt w = mv_weapon_at(r, p, &a->h), n = mva_nocked(a, a->h.str == 1 ? si_clamp(p->pull, 0, 1) : p->draw); MvAt o = {si_add(w.p, si_qrot(w.q, n.p)), si_qmul(w.q, n.q)}; if (a->h.str != 1) return o; const double k = si_clamp(p->string, 0, 1);
+    if (k < 1 && p->ammo <= 1.001) { const int s = !a->h.hand, hb = r->map[s ? SH_RHAND : SH_LHAND]; const SiV y = si_unit(p->aim), z = mv_orth(fabs(y.y) > 0.95 ? si_v(1, 0, 0) : si_v(0, 1, 0), y); const MvAt f = {si_add(p->P[hb], si_qrot(p->D[hb], mv_hookat(r, s))), si_qcols(si_cross(y, z), y, z)}; o.p = si_mix(f.p, o.p, k); o.q = mv_slerp(f.q, o.q, k); }
+    if (p->ammo > 1) o.p = si_add(o.p, si_mul(si_qrot(o.q, si_v(0, 1, 0)), p->ammo - 1)); return o;
+}
+/* a municao aparece? on: so quando ja esta na arma (o que o jogo precisa); senao, tambem na mao e voando */
+static int mva_seen(const MvPose *p, const MvArm *a, int on) { return a->h.str == 1 ? p->ammo > 0.5 && (!on || (p->string > 0.5 && p->ammo <= 1.001)) : p->draw > 0.95 && p->string < 0.5; }

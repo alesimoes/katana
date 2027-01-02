@@ -151,17 +151,40 @@ To use a person in another Godot game: `katana studio life game`, then a `Charac
   "hit": {"at": [0.15, 0.22], "part": "handR", "damage": 11, "level": "high", "push": 0.8, "stun": 0.3, "cancel": 0.28, "cost": 7, "next": ["low_kick"]}}]}
 ```
 
-- `keys`: `[seconds, {control: value}, "hit"]`. Controls: `hip` (from the standing hip), `pelvis`, `chest`, `head` (yaw, pitch, roll in degrees), `foot`, `turn`, `knee`, `air` (1 = the leg obeys `kick`), `kick` (yaw, elevation, extension), `ankle`, `hand` (from the shoulder), `free` (1 = the hand obeys `reach`), `reach` (from the base of the neck; a key that writes `reach` sets `free` to 1 and one that writes `hand` sets it to 0, unless the key says otherwise), `floor` and `ground` (hand on the ground), `elbow`, `palm`, `grip`, `blade` (yaw, elevation), `armed`, `two`, `draw`, `string`, `go`, `limp` (1 = loose arms), `high` (height in metres of a fixed bar or rung held by that hand), `rise` (the body goes up in the world). Those with a side end in `L` or `R`. `+` adds to the base pose. What is not named stays.
+- `keys`: `[seconds, {control: value}, "hit"]`. Controls: `hip` (from the standing hip), `pelvis`, `chest`, `head` (yaw, pitch, roll in degrees), `foot`, `turn`, `knee`, `air` (1 = the leg obeys `kick`), `kick` (yaw, elevation, extension), `ankle`, `hand` (from the shoulder), `free` (1 = the hand obeys `reach`), `reach` (from the base of the neck; a key that writes `reach` sets `free` to 1 and one that writes `hand` sets it to 0, unless the key says otherwise), `floor` and `ground` (hand on the ground), `elbow`, `palm`, `grip`, `blade` (yaw, elevation), `armed`, `two`, `draw`, `string`, `arrow`, `true`, `anchor`, `loose`, `ammo`, `tip` (see Archery below), `go`, `limp` (1 = loose arms), `high` (height in metres of a fixed bar or rung held by that hand), `rise` (the body goes up in the world). Those with a side end in `L` or `R`. `+` adds to the base pose. What is not named stays.
 - `side`: degrees that turn the whole movement (90 = to the left): the side rolls are the front roll with `side`.
 - `base` is a pose of `poses`; without `end` the movement goes back to it.
 - Other fields of a movement: `loop`, `keep` (the end does not go back), `fly` (both feet in the air, from and to), `event` (the moment of the touch or of the shot), `rest` (settles on the floor), `mirror` (the same for the other side), `set` (group that waits to be asked), `speed`.
 - `hit`: `at` (window in seconds), `part` (`handL`, `handR`, `footL`, `footR`, `weapon`), `level` (`high`, `mid`, `low`), `cancel` (from when the next one may start), `next`.
 - `styles`: `stance`, `walk`, `light`, `heavy`, `air`, `block`, `dodge` are names of movements.
-- `weapons`: `kind` (`melee`, `shield`, `bow`, `crossbow`, `gun`), `hand`, `hands`, `tilt` (of the handle in the hand), `second` (metres to the other hand), `holster` (bone, place, direction of the tip), a movement for each action, `attacks`, `projectile` (`speed`, `gravity`, `drag`, `damage`, `spin`), `ammo`, `thick` and `thick2` (radius of the handle, metres), `bar` (-1 = both hands over a bar), for guns `rounds`, `rate` (seconds between shots, 0 = one for each press) and `pellets`, `model` (a `.glb` of yours in the frame of item 6 above).
+- `weapons`: `kind` (`melee`, `shield`, `bow`, `crossbow`, `gun`), `hand`, `hands`, `tilt` (of the handle in the hand), `second` (metres to the other hand), `holster` (bone, place, direction of the tip), a movement for each action, `attacks`, `projectile` (`speed`, `gravity`, `drag`, `damage`, `spin`), `ammo`, `thick` and `thick2` (radius of the handle, metres), `string` (the nock in the frame of the weapon, at rest and at full draw), `rest` (where the arrow touches the bow), `bar` (-1 = both hands over a bar), for guns `rounds`, `rate` (seconds between shots, 0 = one for each press) and `pellets`, `model` (a `.glb` of yours in the frame of item 6 above).
 
 **Firearms** use the states of the crossbow with rounds in the magazine: `kind: "gun"`. The person keeps aiming after a shot, reloads when it is empty and goes on shooting while the button is held if `rate` is given. There is no muzzle flash and no shell. The shapes (`src/studio/object/guns.c`) are generic, of no brand. `tools/movetest/fight.gd` checks each gun in a game without a screen: it hits, spends its rounds, stops when the trigger is let go and reloads. Nobody has played with one yet.
 
-**Models of weapons** are made by code (`src/studio/object/shape.c`, `arms.c`) and finished once in `~/.katana/motion/weapons/`; delete that folder to have them made again. The same shapes answer `StudioMake("espada")` ([make-object.md](make-object.md)).
+**Archery.** The bow obeys the arrow, not the forearm. Controls:
+
+- `true` (1 = the bow obeys `arrow`), `arrow` (yaw and elevation of the arrow in the world, lean of the upper limb towards the hand of the string, degrees).
+- `anchor` (1 = the bow hand goes where the full draw ends at the corner of the mouth), `draw` (0 = string at rest, 1 = at the mouth of this person), `string` (1 = the fingers are on the string).
+- `ammo` (0 = no arrow, 1 = arrow in the hand or on the string, above 1 = metres flown + 1), `tip` (yaw and elevation, from the chest, of an arrow that is only in the fingers), `loose` (1 = the string left the fingers).
+
+What a shot must satisfy, measured at full draw by `life check`:
+
+| What | Limit |
+|---|---|
+| fingers to the string, whenever `string` is 1 | 12 mm |
+| nock to the corner of the mouth | 20 mm |
+| lean of the bow | 15 degrees |
+| arrow against where the face looks | 6 degrees |
+| bend of the elbow of the bow arm | 25 degrees |
+| forearm that draws against the arrow | 20 degrees |
+| line of the shoulders against the arrow | 30 degrees |
+| draw, of the length of the bow | at least 85% |
+
+The gestures follow the usual teaching of archery: side to the target, arrow from the quiver on the back, nock, raise, draw with the back to the corner of the mouth, aim, open the fingers, and the bow arm stays on the target while the other hand goes back past the ear.
+
+`<out>_held.glb` shows the same: the string moves by the morph target `draw` of the bow, the arrow has its own bone (`prop_arrow`, child of the bow) and disappears when it is not in use.
+
+**Models of weapons** are made by code (`src/studio/object/shape.c`, `arms.c`) and finished once in `~/.katana/motion/weapons/`; delete that folder to have them made again. Bow, crossbow, arrow and bolt take the textures of wood, horn, leather and cord from the image network (`mat/`), when it is installed, and are remade when the string points change. The same shapes answer `StudioMake("espada")` ([make-object.md](make-object.md)).
 
 ## Skeleton: what a person must bring
 
@@ -256,7 +279,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - `movetest volume person.glb [moves]`: thickness of the arm (root of the area of the section) in the middle of the upper arm, at the elbow, in the forearm and at the wrist, in every third frame, against the rest pose, and how far the tip of the elbow leaves the plane in which it bends. `MT_PLAIN=1` measures the same body without the helper bones.
 - `MT_PROPS=tools/movetest/props.json movetest touch person.glb [moves]`: how deep the skin of the hands goes into the object of the scene, into the other hand and into the head. The limit is 6 mm (`MT_TOUCH`). Without `MT_PROPS` the objects are not measured.
 - `movetest scene person.glb`: the path of the body and its joints, one line of JSON per movement. `tools/movetest/props.json` has simple objects (wall, ball, net, motorcycle, chair) for the movements that need one; `MT_PROPS=<that file> movetest views person.glb out.png 9 170 vault wave@0.2-1.0 ..` draws them with the body from the side, the front and three quarters, without perspective. The objects are only for looking: they do not go into the `.glb` of the person.
-- `movetest face person.glb bow_aim@0.5 bow_release@0.1 ..`: the hand of the string against the face, in text: where each knuckle is from the chin, where the arrow points, and how many points of the hand and forearm are inside the head or the neck. While the string is drawn the bow turns in the wrist until the arrow points forward, so the string ends beside the jaw.
+- `movetest face person.glb bow_aim@0.5 bow_release@0.1 ..`: the hand of the string against the face, in text: where each knuckle is from the chin, where the arrow points, and how many points of the hand and forearm are inside the head or the neck.
 - `movetest look person.glb out.png moves...` draws any movements, eight frames each, from the side and three quarters, with the weapon in the hand. Look at it after changing a movement: the numbers do not see a bent knee in someone who only stands.
 - `tools/movetest/walk.gd`: presses the keys in a built game and measures the bones in the world: time on the floor of each foot, sliding and pace; with a folder and a screen it takes pictures.
 - `tools/movetest/rolls.gd`: an empty floor, in text: a roll to the left goes as far as one to the right (2.6 m), also on a ramp, and walking up a ramp or a step keeps its pace. Somebody standing in the way stops the roll; `falls.gd` therefore takes the other people out before it measures.

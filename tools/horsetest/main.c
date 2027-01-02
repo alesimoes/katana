@@ -37,9 +37,12 @@ static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
 }
 #define DR_SELF(o, n) (snprintf(o, n, "%s", getenv("KATANA_BIN") ? getenv("KATANA_BIN") : "/bin/false"), 1)
 #define MVL_SELF(o, n) DR_SELF(o, n)
+static const char *models_dir(void) { return "models"; }
 #include "vision/png.c"
 #include "vision/webp.c"
 #include "vision/jpeg.c"
+static const uint8_t *map_file(const char *p, int64_t *n) { FILE *f = fopen(p, "rb"); if (!f) return NULL; fseek(f, 0, SEEK_END); *n = ftell(f); rewind(f); uint8_t *b = xalloc((size_t)*n, 1); const size_t g = fread(b, 1, (size_t)*n, f); fclose(f); return g == (size_t)*n ? b : NULL; }
+#include "vision/rgba.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"
 #include "studio/all.c"
@@ -58,6 +61,7 @@ static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
 #include "studio/motion/sheet.c"
 #include "studio/motion/swing.c"
 #include "studio/motion/check.c"
+#include "studio/motion/twist.c"
 #include "studio/motion/life.c"
 #include "studio/horse/all.c"
 #include "studio/horse/order.c"
