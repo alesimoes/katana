@@ -9,7 +9,7 @@ static double rf_chin(const RfMesh *M, double s, BdV t, double cx, double top, d
 /* a pele da peca da cabeca (1) contra o cabelo (0). As duas cores saem da propria peca: o meio do rosto e o alto da cabeca; careca: tudo e pele.
  * Cada ponto escolhe a mais provavel e a malha alisa a escolha, para sombra e mecha fina nao virarem ilha */
 typedef float RfTone[3];
-typedef struct { RfTone *f; double skin[3], hair[3]; int two; float *in; } RfTones;      /* in: o ponto mais claro de dentro de cada triangulo */      /* a cor de cada ponto, a do rosto e a do cabelo; two: as duas se separam */
+typedef struct { RfTone *f; double skin[3], hair[3]; int two; } RfTones;      /* a cor de cada ponto, a do rosto e a do cabelo; two: as duas se separam */
 /* a forma separa o que a cor nao separa (cabelo louro e pele, ponta do ombro e tranca): abaixo da base do busto so ha tranca, e dali o tubo dela e
  * seguido fatia a fatia ate o queixo. Dentro do tubo e cabelo, fora dele e pele. Lado sem tranca, ou com cabelo solto e largo, fica com a cor */
 static void rf_tube(const BdV *P, int nu, BdV c, double chin, double base, double H, char *is) {
@@ -29,7 +29,6 @@ static void rf_tube(const BdV *P, int nu, BdV c, double chin, double base, doubl
     }
 }
 static char *rf_bare(const RfMesh *M, const char *tmp, double s, BdV t, BdV c, double top, double H, int dressed, RfTones *tones) {      /* dressed: a peca e o corpo vestido, onde so interessa a pele ligada ao pescoco */
-    float *in = BD_NEW(float, M->nt); for (int i = 0; i < M->nt; i++) in[i] = -9;
     RfTone *f = BD_NEW(RfTone, M->nv); char *o = BD_NEW(char, M->nv);
     for (int q = 0; q < M->np; q++) {      /* de cada ponto: verde e azul sobre o vermelho, e a claridade */
         const int f0 = M->part[q].first; const BdJ *at = bj_get(M->part[q].prim, "attributes"); RgbaImg im; int nu = 0; if (!bj_get(at, "TEXCOORD_0") || !rf_texture(M->g, M->part[q].prim, tmp, &im)) continue;
@@ -38,18 +37,19 @@ static char *rf_bare(const RfMesh *M, const char *tmp, double s, BdV t, BdV c, d
             const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *k = im.rgba + 4 * ((size_t)y * im.w + x); const double r = k[0] + 4;
             f[f0 + v][0] = (float)((k[1] + 4) / r); f[f0 + v][1] = (float)((k[2] + 4) / r); f[f0 + v][2] = (float)log((.3 * k[0] + .6 * k[1] + .1 * k[2] + 4) / 255);
         }
-        for (int i = 0; i < M->nt; i++) {
-            const int *a = M->tri + 3 * i; if (a[0] < f0 || a[0] >= f0 + M->part[q].count || a[0] - f0 >= nu || a[1] - f0 >= nu || a[2] - f0 >= nu) continue;
-            for (int e = 0; e < 10; e++) { const int A = e % 4, B_ = e / 4 * 2 % 5; const double wa = (A + .5) / 5, wb = (1 - wa) * (B_ + .5) / 5, wc = 1 - wa - wb; double w[2]; for (int z = 0; z < 2; z++) w[z] = bd_clamp(uv[2 * (a[0] - f0) + z] * wa + uv[2 * (a[1] - f0) + z] * wb + uv[2 * (a[2] - f0) + z] * wc, 0, .9999); const uint8_t *k = im.rgba + 4 * ((size_t)(int)(w[1] * im.h) * im.w + (int)(w[0] * im.w)); in[i] = fmaxf(in[i], (float)log((.3 * k[0] + .6 * k[1] + .1 * k[2] + 4) / 255)); }
-        }
         bd_free(uv); free(im.rgba);
+    }
+    if (dressed) {      /* pelo tem fio claro da cor da pele: aqui vale a cor media em volta, e nao a de um ponto */
+        BdV *up = BD_NEW(BdV, M->nv); int nu = 0, *weld = rf_weld(M->p, M->nv, 1e-6, up, &nu); float (*a)[4] = (float (*)[4])BD_NEW(float, 4 * (size_t)nu), (*b)[4] = (float (*)[4])BD_NEW(float, 4 * (size_t)nu); for (int v = 0; v < M->nv; v++) { float *x = a[weld[v]]; for (int e = 0; e < 3; e++) x[e] += f[v][e]; x[3]++; } for (int u = 0; u < nu; u++) for (int e = 0; e < 3; e++) a[u][e] /= a[u][3];
+        for (int it = 0; it < 6; it++) { memset(b, 0, sizeof(float) * 4 * (size_t)nu); for (int i = 0; i < M->nt; i++) for (int e = 0; e < 3; e++) { const int x = weld[M->tri[3 * i + e]], y = weld[M->tri[3 * i + (e + 1) % 3]]; for (int k = 0; k < 3; k++) { b[x][k] += a[y][k]; b[y][k] += a[x][k]; } b[x][3]++; b[y][3]++; } for (int u = 0; u < nu; u++) if (b[u][3] > 0) for (int k = 0; k < 3; k++) a[u][k] = .4f * a[u][k] + .6f * b[u][k] / b[u][3]; }
+        for (int v = 0; v < M->nv; v++) memcpy(f[v], a[weld[v]], sizeof f[v]); bd_free(up); bd_free(weld); bd_free(a); bd_free(b);
     }
     static const double lo[3] = {.035, .045, .35}; double m[2][3] = {{0}}, d[2][3] = {{0}}; int n[2] = {0, 0}; char *ref = BD_NEW(char, M->nv);      /* 1: amostra de cabelo; 2: de pele */
     for (int v = 0; v < M->nv; v++) {
         const BdV p = bv_add(bv_mul(M->p[v], s), t); if (p.y > top - .012 * H) ref[v] = 1; else if (fabs(p.x - c.x) < .025 * H && p.y > top - .105 * H && p.y < top - .06 * H && p.z > c.z + .02 * H) ref[v] = 2; else continue;
         const int k = ref[v] - 1; n[k]++; for (int e = 0; e < 3; e++) m[k][e] += f[v][e];
     }
-    memset(tones, 0, sizeof *tones); tones->f = f; tones->in = in; if (n[0] < 20 || n[1] < 20) { memset(o, !dressed, (size_t)M->nv); bd_free(ref); return o; }
+    memset(tones, 0, sizeof *tones); tones->f = f; if (n[0] < 20 || n[1] < 20) { memset(o, !dressed, (size_t)M->nv); bd_free(ref); return o; }
     for (int k = 0; k < 2; k++) for (int e = 0; e < 3; e++) m[k][e] /= n[k]; memcpy(tones->skin, m[1], sizeof m[1]); memcpy(tones->hair, m[0], sizeof m[0]);
     for (int v = 0; v < M->nv; v++) if (ref[v]) for (int e = 0; e < 3; e++) d[ref[v] - 1][e] += pow(f[v][e] - m[ref[v] - 1][e], 2) / n[ref[v] - 1];
     double apart = 0; for (int e = 0; e < 3; e++) { for (int k = 0; k < 2; k++) d[k][e] += lo[e] * lo[e]; apart += pow(m[0][e] - m[1][e], 2) / (d[0][e] + d[1][e]); }
@@ -104,51 +104,6 @@ static char *rf_bare(const RfMesh *M, const char *tmp, double s, BdV t, BdV c, d
     for (int v = 0; v < M->nv; v++) o[v] = is[weld[v]]; bd_free(is); bd_free(hit); bd_free(P);
     bd_free(ref); bd_free(up); bd_free(weld); bd_free(deg); bd_free(a); bd_free(b); bd_free(own); bd_free(cnt); return o;
 }
-/* o que o desenho nao mostra (nuca, costas do busto) sai da rede sem cor de pele. from: para cada triangulo desses, o ponto de pele boa da frente, na mesma
- * altura, que lhe da a cor; -1 nos outros */
-static int *rf_nape(const RfMesh *M, const char *skin, const RfTones *tn, double s, BdV t, BdV c, double top, double H) {
-    const double chin = top - .128 * H; int *from = BD_NEW(int, M->nt), *good = BD_NEW(int, 3000), ng = 0, all = 0; char *ok = BD_NEW(char, M->nv), *bad = BD_NEW(char, M->nv); for (int i = 0; i < M->nt; i++) from[i] = -1;
-    for (int v = 0; v < M->nv; v++) {
-        if (skin[v] != 1) continue; const BdV p = bv_add(bv_mul(M->p[v], s), t); const double off = fmax(fabs(tn->f[v][0] - tn->skin[0]) / .10, fabs(tn->f[v][1] - tn->skin[1]) / .13), dark = tn->f[v][2] - tn->skin[2];
-        if (p.y < chin && M->n[v].z > .25 && off < .8 && dark > -.35 && dark < .3) { ok[v] = 1; all++; }
-        else if ((p.y < chin && p.z < c.z + .02 * H) || (p.y < chin + .05 * H && p.z < c.z - .01 * H && fabs(p.x - c.x) < .045 * H)) bad[v] = off > 1 || dark < -.8 || dark > .35 || M->n[v].z < -.1;
-    }
-    int back = 0, pale = 0; for (int v = 0; v < M->nv; v++) { const BdV p = bv_add(bv_mul(M->p[v], s), t); if (skin[v] != 1 || M->n[v].z > -.1 || p.z > c.z - .01 * H || fabs(p.x - c.x) > .045 * H || p.y > chin + .05 * H || p.y < chin - .07 * H) continue; back++; pale += tn->f[v][0] > tn->skin[0] + .1 && tn->f[v][1] > tn->skin[1] + .13 && tn->f[v][2] > tn->skin[2] - .4; }
-    if (all < 60 || pale < back / 6) { bd_free(ok); bd_free(bad); bd_free(good); return from; }      /* a nuca que saiu com cor fica como esta */
-    for (int v = 0, k = 0; v < M->nv && ng < 3000; v++) if (ok[v] && k++ % (all / 3000 + 1) == 0) good[ng++] = v;
-    for (int i = 0; i < M->nt; i++) { const int *q = M->tri + 3 * i; if (skin[q[0]] != 1 || skin[q[1]] != 1 || skin[q[2]] != 1 || bad[q[0]] + bad[q[1]] + bad[q[2]] < 1) continue;
-        const BdV m = bv_add(bv_mul(bv_mul(bv_add(M->p[q[0]], bv_add(M->p[q[1]], M->p[q[2]])), 1. / 3), s), t); double best = 1e18; for (int k = 0; k < ng; k++) { const BdV g = bv_add(bv_mul(M->p[good[k]], s), t); const double a = g.y - m.y, b = fabs(g.x - c.x) - fabs(m.x - c.x), d = a * a + .5 * b * b; if (d < best) { best = d; from[i] = good[k]; } } }
-    bd_free(ok); bd_free(bad); bd_free(good); return from;
-}
-/* falha no cabelo do alto e de tras da cabeca, onde a rede deixou ver a pele: toma a cor do fio mais perto. So com cabelo bem diferente da pele e falha pequena (careca fica careca) */
-static void rf_crown(const RfMesh *M, const RfTones *tn, double s, BdV t, BdV c, double top, double H, int *from) {
-#define RF_OFF(v, r) fmax(fabs(tn->f[v][0] - (r)[0]) / .10, fabs(tn->f[v][1] - (r)[1]) / .12)
-    const double far_ = fmax(fabs(tn->hair[0] - tn->skin[0]) / .10, fabs(tn->hair[1] - tn->skin[1]) / .12); if (!tn->two || (far_ < 2 && tn->hair[2] - tn->skin[2] > -1)) return;
-    char *k = BD_NEW(char, M->nv); int *good = BD_NEW(int, M->nv), *bad = BD_NEW(int, M->nv), ng = 0, nb = 0; const double lim = tn->hair[2] + .35 * (tn->skin[2] - tn->hair[2]), near_ = .011 * H / s;
-    for (int v = 0; v < M->nv; v++) { const BdV p = bv_add(bv_mul(M->p[v], s), t); if (p.y < top - .085 * H || p.z > c.z + .04 * H - (top - p.y) * .6) continue; if (tn->f[v][2] > lim) bad[nb++] = v; else good[ng++] = v; }
-#undef RF_OFF
-    if (ng > 200) {
-        for (int i = 0; i < nb; i++) k[bad[i]] = 1;
-        for (int i = 0; i < ng; i++) k[good[i]] = 2;
-        for (int i = 0; i < M->nt; i++) {      /* a falha cercada de cabelo; no alto, de qualquer tamanho */
-            const int *q = M->tri + 3 * i; if (from[i] >= 0 || !k[q[0]] || !k[q[1]] || !k[q[2]] || (tn->in[i] <= lim && k[q[0]] + k[q[1]] + k[q[2]] == 6)) continue;
-            const BdV p = M->p[q[0]]; int h = 0, o = 0; double best = 1e18; for (int j = 0; j < nb; j++) o += bv_dist(M->p[bad[j]], p) < near_; for (int j = 0; j < ng; j++) { const double a = bv_dist(M->p[good[j]], p); h += a < near_; if (a < best && tn->f[good[j]][2] < tn->hair[2] + .2) { best = a; from[i] = good[j]; } }
-            if (h <= o && !(nb < ng && top - (p.y * s + t.y) < .045 * H && p.z * s + t.z < c.z + .015 * H - (top - p.y * s - t.y) * .3)) from[i] = -1;
-        }
-    }
-    bd_free(bad);
-    bd_free(k); bd_free(good);
-}
-/* esses triangulos numa parte so deles, cada um com a cor do seu ponto (um material sem relevo: a textura ali e um ponto so) */
-static void rf_flat(BdGlb *g, BdGlb *src, const RfMesh *M, int q, const int *from, const char *pick, double s, BdV t, int mat, const char *piece, BdJ *prims) {
-    const int f = M->part[q].first, n = M->part[q].count; const BdJ *at = bj_get(M->part[q].prim, "attributes"); int nu = 0, nt = 0; double *uv = bj_get(at, "TEXCOORD_0") ? bd_acc_read(src, bj_i(at, "TEXCOORD_0", -1), 2, &nu) : NULL; if (!uv) return;
-#define RF_IN(i) (pick[i] && from[i] >= f && from[i] < f + n && M->tri[3 * (i)] >= f && M->tri[3 * (i)] < f + n)
-    for (int i = 0; i < M->nt; i++) nt += RF_IN(i); if (!nt) { bd_free(uv); return; } double *P = BD_NEW(double, 9 * nt), *N = BD_NEW(double, 9 * nt), *U = BD_NEW(double, 6 * nt), *ix = BD_NEW(double, 3 * nt); int k = 0;
-    for (int i = 0; i < M->nt; i++) { if (!RF_IN(i)) continue; for (int e = 0; e < 3; e++, k++) { const int v = M->tri[3 * i + e]; const BdV p = bv_add(bv_mul(M->p[v], s), t), m = M->n[v]; P[3 * k] = p.x; P[3 * k + 1] = p.y; P[3 * k + 2] = p.z; N[3 * k] = m.x; N[3 * k + 1] = m.y; N[3 * k + 2] = m.z; U[2 * k] = uv[2 * (from[i] - f)]; U[2 * k + 1] = uv[2 * (from[i] - f) + 1]; ix[k] = k; } }
-#undef RF_IN
-    BdJ *pr = bj_push(prims, bj_new(BJ_OBJ)), *a = bj_new(BJ_OBJ), *x = bj_new(BJ_OBJ); bj_set(a, "POSITION", bj_num(bd_acc_add(g, P, k, "VEC3", 5126, 34962, 1))); bj_set(a, "NORMAL", bj_num(bd_acc_add(g, N, k, "VEC3", 5126, 34962, 0))); bj_set(a, "TEXCOORD_0", bj_num(bd_acc_add(g, U, k, "VEC2", 5126, 34962, 0)));
-    bj_set(x, "piece", bj_str(piece)); bj_set(pr, "extras", x); bj_set(pr, "attributes", a); bj_set(pr, "indices", bj_num(bd_acc_add(g, ix, k, "SCALAR", 5125, 34963, 0))); bj_set(pr, "material", bj_num(mat)); bd_free(uv); bd_free(P); bd_free(N); bd_free(U); bd_free(ix);
-}
 /* gola em pe, mais alta que o corte: o que ali, atras e dos lados, nao tem cor de pele e roupa, e fica (o que sobrar por dentro do pescoco novo nao se ve) */
 static int rf_collar(const RfTones *tn, const int *q, BdV m, BdV c, double cut, double H) {
     if (m.y < cut || hypot(m.x - c.x, m.z - c.z) < .05 * H || m.y > cut + .026 * H || (m.z > c.z + .015 * H && fabs(m.x - c.x) < .05 * H)) return 0; int like = 0;
@@ -160,6 +115,16 @@ static int rf_loose(const RfMesh *M, char *kb, double cut) {
     for (int go = 1; go;) { go = 0; for (int i = 0; i < M->nt; i++) { if (!kb[i]) continue; const int a = weld[M->tri[3 * i]], b = weld[M->tri[3 * i + 1]], d = weld[M->tri[3 * i + 2]]; const int h = hit[a] + hit[b] + hit[d]; if (h && h < 3) hit[a] = hit[b] = hit[d] = 1, go = 1; } }
     for (int i = 0; i < M->nt; i++) if (kb[i] && !hit[weld[M->tri[3 * i]]]) kb[i] = 0, n++;
     bd_free(up); bd_free(weld); bd_free(hit); return n;
+}
+/* ilha pequena da roupa ou da pele antiga dentro do decote, sem ligacao com o resto: sai */
+static int rf_chips(const RfMesh *M, char *kb, BdV c, double top, double H) {
+    BdV *up = BD_NEW(BdV, M->nv); int nu = 0, n = 0, *weld = rf_weld(M->p, M->nv, 1e-6, up, &nu), *of = BD_NEW(int, nu), *num = BD_NEW(int, nu); char *far_ = BD_NEW(char, nu); for (int u = 0; u < nu; u++) of[u] = u;
+#define RF_ROOT(x) ({ int x_ = (x); while (of[x_] != x_) x_ = of[x_] = of[of[x_]]; x_; })
+    for (int i = 0; i < M->nt; i++) if (kb[i]) for (int e = 0; e < 2; e++) { const int a = RF_ROOT(weld[M->tri[3 * i + e]]), b = RF_ROOT(weld[M->tri[3 * i + e + 1]]); if (a != b) of[a] = b; }
+    for (int i = 0; i < M->nt; i++) if (kb[i]) { const int a = RF_ROOT(weld[M->tri[3 * i]]); const BdV p = M->p[M->tri[3 * i]]; num[a]++; if (p.y < top - .25 * H || hypot(p.x - c.x, p.z - c.z) > .11 * H) far_[a] = 1; }
+    for (int i = 0; i < M->nt; i++) if (kb[i]) { const int a = RF_ROOT(weld[M->tri[3 * i]]); if (!far_[a] && num[a] < 600) kb[i] = 0, n++; }
+#undef RF_ROOT
+    bd_free(up); bd_free(weld); bd_free(of); bd_free(num); bd_free(far_); return n;
 }
 /* o volume do corpo em cubos: de cada cubo, a distancia ate a superficie de fora (positiva por dentro) e se ali passa roupa (o pescoco antigo, que sai, nao conta) */
 typedef struct { int n[3]; double h; BdV o, in; float *d; char *cloth, *by; } RfVol;      /* by: a superficie mais perto e roupa; */      /* in: o meio do corpo na base do pescoco */
@@ -291,13 +256,13 @@ static void rf_glide(RfMesh *C, const BdV *p0, const char *skin, double sigma) {
     bd_free(up); bd_free(weld); bd_free(d); bd_free(rate);
 }
 /* a tranca encostava no ombro: tirada a pele, ela fica aberta por baixo, e pelo buraco se ve o avesso. Cada buraco pequeno fecha de ponta em ponta, pela corda mais
- * curta, com a cor do fio da borda. Devolve so os triangulos novos */
-static RfMesh rf_darn(const RfMesh *C, const char *kh, const RfTones *tn, double s, BdV t, BdV c, double cut, double H, int **from) {
+ * curta; rf_mend veste a tampa. Devolve so os triangulos novos; hole: o buraco de cada um; nh: quantos buracos */
+static RfMesh rf_darn(const RfMesh *C, const char *kh, double s, BdV t, BdV c, double cut, double H, int **hole, int *nh) {
     enum { MOST = 900 }; RfMesh F = *C; BdV *up = BD_NEW(BdV, C->nv); int nu = 0, *weld = rf_weld(C->p, C->nv, 1e-6, up, &nu), *rep = BD_NEW(int, nu), *first = BD_NEW(int, nu), *next = BD_NEW(int, 3 * C->nt + 1), *to = BD_NEW(int, 3 * C->nt + 1); char *used = BD_NEW(char, 3 * C->nt + 1); for (int u = 0; u < nu; u++) first[u] = -1; for (int v = 0; v < C->nv; v++) rep[weld[v]] = v;
 #define RF_U(i, e) weld[C->tri[3 * (i) + (e) % 3]]
     for (int i = 0; i < C->nt; i++) if (kh[i]) for (int e = 0; e < 3; e++) { const int a = RF_U(i, e), k = 3 * i + e; to[k] = RF_U(i, e + 1); next[k] = first[a]; first[a] = k; }
     for (int i = 0; i < C->nt; i++) if (kh[i]) for (int e = 0; e < 3; e++) { const int a = RF_U(i, e), b = RF_U(i, e + 1); used[3 * i + e] = a == b; for (int k = first[b]; k >= 0; k = next[k]) if (to[k] == a) used[3 * i + e] = 1; }      /* 1: ha um triangulo do outro lado */
-    int cap = 4096, n = 0, *tri = BD_NEW(int, 3 * cap), *fr = BD_NEW(int, cap), *L = BD_NEW(int, MOST + 1), *W = BD_NEW(int, MOST + 1);
+    *nh = 0; int cap = 4096, n = 0, *tri = BD_NEW(int, 3 * cap), *fr = BD_NEW(int, cap), *L = BD_NEW(int, MOST + 1), *W = BD_NEW(int, MOST + 1);
     for (int i = 0; i < C->nt; i++) if (kh[i]) for (int e = 0; e < 3; e++) { if (used[3 * i + e]) continue; int len = 0, k = 3 * i + e; L[len++] = RF_U(i, e);
         while (k >= 0 && len < MOST) { used[k] = 1; const int at = to[k]; int z = len - 1; while (z >= 0 && L[z] != at) z--;
             if (z >= 0) {      /* fechou uma volta: ela sai do caminho e vira tampa; o resto continua */
@@ -305,13 +270,13 @@ static RfMesh rf_darn(const RfMesh *C, const char *kh, const RfTones *tn, double
                 const BdV mid = bv_lerp(lo, hi, .5); if (m >= 3 && bv_dist(lo, hi) < .11 * H && mid.y < cut + .035 * H && hypot(mid.x - c.x, mid.z - c.z) > .04 * H) { memcpy(W, R, sizeof(int) * (size_t)m);
                     while (m >= 3) { int b = 0; double best = 1e18; for (int q = 0; q < m; q++) { const double l = bv_dist(up[W[q]], up[W[(q + 2) % m]]); if (l < best) { best = l; b = q; } } const int q[3] = {W[b], W[(b + 1) % m], W[(b + 2) % m]};
                         if (n == cap) { int *t2 = BD_NEW(int, 6 * cap), *f2 = BD_NEW(int, 2 * cap); memcpy(t2, tri, sizeof(int) * 3 * (size_t)cap); memcpy(f2, fr, sizeof(int) * (size_t)cap); bd_free(tri); bd_free(fr); tri = t2; fr = f2; cap *= 2; }
-                        double off = 1e18; for (int y = 0; y < 3; y++) { const int v = rep[q[y]]; tri[3 * n + 2 - y] = v; const float *f = tn->f[v]; const double d = fabs(f[0] - tn->hair[0]) / .10 + fabs(f[1] - tn->hair[1]) / .12 + .5 * fabs(f[2] - tn->hair[2]); if (d < off) { off = d; fr[n] = v; } } n++;
-                        const int x = (b + 1) % m; memmove(W + x, W + x + 1, sizeof(int) * (size_t)(m - x - 1)); m--; } }
+                        for (int y = 0; y < 3; y++) tri[3 * n + 2 - y] = rep[q[y]]; fr[n++] = *nh;
+                        const int x = (b + 1) % m; memmove(W + x, W + x + 1, sizeof(int) * (size_t)(m - x - 1)); m--; } (*nh)++; }
             } else L[len++] = at;
             for (k = first[at]; k >= 0 && used[k]; k = next[k]) { }
         } }
 #undef RF_U
-    bd_free(up); bd_free(weld); bd_free(rep); bd_free(first); bd_free(next); bd_free(to); bd_free(used); bd_free(L); bd_free(W); F.tri = tri; F.nt = n; *from = fr; return F;
+    bd_free(up); bd_free(weld); bd_free(rep); bd_free(first); bd_free(next); bd_free(to); bd_free(used); bd_free(L); bd_free(W); F.tri = tri; F.nt = n; *hole = fr; return F;
 }
 static int rf_piece(const RfMesh *M, int q, const char *name) { return !strcmp(bj_s(bj_get(M->part[q].prim, "extras"), "piece", ""), name); }
 /* media dos pesos com os vizinhos, so dentro de uma parte */

@@ -3,7 +3,7 @@
 enum { SMF_SOLID, SMF_CUT, SMF_GLASS };      /* grupo: opaco, recorte, transparente */
 #define SMF_THREADS 4
 typedef struct { char name[64], bone[32]; SiV c; double r, width; int wheel, front; } SmfPart;      /* c: origem do no */
-typedef struct { int solid;
+typedef struct { int solid, carry;      /* solid: pessoa; carry: o desenho da foto vai tambem para o lado que ela nao mostra */
     SiModel m; Img *tx; int *code; SmfPart *part; int np;      /* code: por triangulo da alta */
     SiCar car; int two[3]; long hidden, turned;
 } SmfHigh;
@@ -220,6 +220,25 @@ static void smf_sand(GeoMesh *m, int turns) {
     for (int it = 0; it < 2 * turns; it++) { memset(s, 0, sizeof *s * (size_t)m->nv); memset(n, 0, sizeof *n * (size_t)m->nv); for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) { const int a = m->t[t][k], b = m->t[t][(k + 1) % 3]; s[a] = gv_add(s[a], m->p[b]); n[a]++; }
         for (int v = 0; v < m->nv; v++) if (n[v]) m->p[v] = gv_lerp(m->p[v], gv_mul(s[v], 1. / n[v]), it & 1 ? -.52 : .5); }
     free(s); free(n);
+}
+/* lasca: saliencia pequena e sozinha (um rebite que a rede fez em farrapos). O que sobra mais de `high` acima da superficie alisada, numa mancha de ate `wide`,
+ * desce para ela; a borda de uma aba tambem sobra, mas numa mancha comprida, e fica. Devolve quantas sairam */
+static int smf_burrs(GeoMesh *m, double high, double wide) {
+    const int n = m->nv; GV3 *s = GEO_NEW(GV3, n), *q = GEO_NEW(GV3, n), *nn = GEO_NEW(GV3, n); int *d = GEO_NEW(int, n), *u = GEO_NEW(int, n), out = 0; uint8_t *on = GEO_NEW(uint8_t, n); memcpy(s, m->p, sizeof(GV3) * (size_t)n);
+#define SMF_RING(src) { memset(q, 0, sizeof(GV3) * (size_t)n); memset(d, 0, sizeof(int) * (size_t)n); for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) { const int a = m->t[t][k], b = m->t[t][(k + 1) % 3]; q[a] = gv_add(q[a], (src)[b]); q[b] = gv_add(q[b], (src)[a]); d[a]++; d[b]++; } }
+    double edge = 0; for (int t = 0; t < m->nt; t++) edge += gv_len(gv_sub(m->p[m->t[t][0]], m->p[m->t[t][1]])) / m->nt; const double far_ = .3 * wide / fmax(edge, 1e-12); const int turns = (int)si_clamp(far_ * far_ / .3, 8, 200);      /* alisa na escala da lasca, seja qual for a grade */
+    for (int it = 0; it < turns; it++) { SMF_RING(s) for (int v = 0; v < n; v++) if (d[v]) s[v] = gv_lerp(s[v], gv_mul(q[v], 1. / d[v]), .6); }
+    for (int t = 0; t < m->nt; t++) { const int *v = m->t[t]; const GV3 f = gv_cross(gv_sub(s[v[1]], s[v[0]]), gv_sub(s[v[2]], s[v[0]])); for (int k = 0; k < 3; k++) nn[v[k]] = gv_add(nn[v[k]], f); }
+    for (int v = 0; v < n; v++) { u[v] = v; on[v] = gv_dot(gv_sub(m->p[v], s[v]), gv_norm(nn[v])) > high; }
+    for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) { const int a = m->t[t][k], b = m->t[t][(k + 1) % 3]; if (on[a] && on[b]) uf_join(u, a, b); }
+    GV3 *lo = GEO_NEW(GV3, n), *hi = GEO_NEW(GV3, n); for (int v = 0; v < n; v++) lo[v] = gv(1e9, 1e9, 1e9), hi[v] = gv(-1e9, -1e9, -1e9);
+    for (int v = 0; v < n; v++) if (on[v]) { const int r = uf_find(u, v); const GV3 p = m->p[v]; lo[r] = gv(fmin(lo[r].x, p.x), fmin(lo[r].y, p.y), fmin(lo[r].z, p.z)); hi[r] = gv(fmax(hi[r].x, p.x), fmax(hi[r].y, p.y), fmax(hi[r].z, p.z)); }
+    for (int v = 0; v < n; v++) if (on[v]) { const int r = uf_find(u, v); if (gv_len(gv_sub(hi[r], lo[r])) > wide) on[v] = 0; else out += r == v; }
+    for (int g = 0; g < 4; g++) { for (int t = 0; t < m->nt; t++) { const int *v = m->t[t]; if (on[v[0]] == 1 || on[v[1]] == 1 || on[v[2]] == 1) for (int k = 0; k < 3; k++) if (!on[v[k]]) on[v[k]] = 2; } for (int v = 0; v < n; v++) on[v] = on[v] != 0; }
+    for (int v = 0; v < n; v++) if (on[v]) m->p[v] = s[v];      /* so ate a superficie alisada: relaxar mais encolhe e come a borda da gola */
+    for (int it = 0; it < 4 && out; it++) { SMF_RING(m->p) for (int v = 0; v < n; v++) if (on[v] && d[v]) m->p[v] = gv_lerp(m->p[v], gv_mul(q[v], 1. / d[v]), .5); }
+#undef SMF_RING
+    free(s); free(q); free(nn); free(d); free(u); free(on); free(lo); free(hi); return out;
 }
 static GeoMesh *smf_work(const SmfHigh *h) {
     const SiModel *m = &h->m; GeoMesh *w = geo_new(); geo_reserve(w, m->nv, m->nt); for (int i = 0; i < m->nv; i++) geo_vert(w, gv(m->V[i].p[0], m->V[i].p[1], m->V[i].p[2])); for (int t = 0; t < m->nt; t++) geo_tri(w, m->T[t].v[0], m->T[t].v[1], m->T[t].v[2], h->code[t]); geo_compact(w); return w;
