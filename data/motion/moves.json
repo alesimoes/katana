@@ -200,12 +200,12 @@
  [0.533,{"reachR":[0.021,-0.572,0.97],"blade":[7.116,-34.635],"chest":[10.0,44.0,-4.109],"pelvis":[-14,18,0],"+hip":[0,-0.16,0.12],"footL":[0.09,0,0.56],"elbowL":16.59,"elbowR":36.112}],
  [0.76,{"reachR":[-0.081,-0.533,0.652],"blade":[3.075,26.303],"chest":[-6.0,20.0,-2.297],"elbowL":27.267,"elbowR":43.847}]]},
 {"name":"heavy_swing","words":"tacada|golpe de lado|rebatida","say":"level swing around the body, like a bat","group":"attack","style":"heavy","weapon":"bat","base":"twohand","time":0.9,"hit":{"at":[0.34,0.52],"part":"weapon","damage":24,"level":"high","push":3.4,"stun":0.6,"cancel":0.66,"cost":15,"next":["heavy_chop"]},"keys":[
- [0.26,{"reachR":[-0.415,-0.246,0.203],"elbowR":5.407,"elbowL":29.603,"blade":[-177.895,37.779],"chest":[-32,4,0],"pelvis":[-50,2,0],"+hip":[-0.03,-0.03,-0.08],"footL":[0.09,0.03,0.4]}],
- [0.34,{"footL":[0.09,0,0.54],"elbowL":31.014,"elbowR":0.722}],
- [0.42,{"reachR":[-0.082,-0.113,1.031],"blade":[-34.323,-1.357],"elbowR":9.915,"elbowL":21.31,"chest":[16,8,0],"pelvis":[12,6,0],"turnR":[-6,48,0],"+hip":[0.02,-0.05,0.11],"footL":[0.09,0,0.54]},"hit"],
- [0.52,{"reachR":[0.66,0.005,0.582],"blade":[133.8,26.197],"chest":[42,6,0],"pelvis":[26,4,0],"turnR":[0,52,0],"elbowL":5.69,"elbowR":15.753}],
- [0.62,{"reachR":[0.357,0.09,0.13],"blade":[182.229,41.708],"chest":[46,2,0],"footL":[0.09,0,0.54],"elbowL":23.481,"elbowR":12.315}],
- [0.78,{"reachR":[0.091,-0.461,0.718],"blade":[80.198,77.48],"footL":[0.09,0.02,0.47]}]]},
+ [0.26,{"reachR":[-0.534,-0.097,-0.024],"elbowR":-9.663,"elbowL":20.725,"blade":[-173.862,46.049],"chest":[-32,4,0],"pelvis":[-50,2,0],"+hip":[-0.03,-0.03,-0.08],"footL":[0.09,0.03,0.4]}],
+ [0.34,{"footL":[0.09,0,0.54],"elbowL":16.102,"elbowR":10.838}],
+ [0.42,{"reachR":[0.111,-0.151,0.933],"blade":[-36.515,4.555],"elbowR":8.274,"elbowL":40.829,"chest":[16,8,0],"pelvis":[12,6,0],"turnR":[-6,48,0],"+hip":[0.02,-0.05,0.11],"footL":[0.09,0,0.54]},"hit"],
+ [0.52,{"reachR":[0.841,-0.147,0.444],"blade":[123.794,6.514],"chest":[42,6,0],"pelvis":[26,4,0],"turnR":[0,52,0],"elbowL":4.209,"elbowR":49.373}],
+ [0.62,{"reachR":[0.297,-0.022,0.102],"blade":[181.712,39.039],"chest":[46,2,0],"footL":[0.09,0,0.54],"elbowL":20.828,"elbowR":20.628}],
+ [0.78,{"reachR":[0.414,-0.89,0.596],"blade":[90.528,96.313],"footL":[0.09,0.02,0.47]}]]},
 {"name":"heavy_smash","words":"esmagar|golpe com salto","say":"leaps and brings the weapon down","group":"attack","style":"heavy","weapon":"axe","base":"twohand","time":1.25,"fly":[0.36,0.64],"hit":{"at":[0.6,0.76],"part":"weapon","damage":42,"level":"high","push":4.0,"stun":1.0,"cancel":1.02,"cost":28,"effect":"knockdown"},"keys":[
  [0,{"go":[0,0]}],
  [0.263,{"+hip":[0,-0.18,0.02],"pelvis":[-20,20,0],"chest":[-6,14,0],"reachR":[-0.267,-0.457,0.381],"blade":[-19.93,121.904],"go":[0,0.05],"elbowL":17.507,"elbowR":16.751}],
