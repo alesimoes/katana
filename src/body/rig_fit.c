@@ -452,6 +452,12 @@ static void rf_slices(const BdV *p, int n, double lo, double len, double o[RF_SL
     for (int k = 0; k < RF_SL; k++) { int f = k; for (int d = 1; mx[f][0] < mn[f][0] && d < RF_SL; d++) { if (k - d >= 0 && mx[k - d][0] >= mn[k - d][0]) f = k - d; else if (k + d < RF_SL && mx[k + d][0] >= mn[k + d][0]) f = k + d; }
         for (int a = 0; a < 2; a++) { o[k][a] = .5 * (mn[f][a] + mx[f][a]); o[k][2 + a] = fmax(mx[f][a] - mn[f][a], 1e-4); } }
 }
+/* cabeca larga no alto de um cabo (machado, clava): a primeira fatia dela; -1 se a arma nao tem. cw recebe o meio (x, z) do cabo logo abaixo */
+static int rf_wtop(double o[RF_SL][4], double cw[2]) {
+    double w[RF_SL / 2]; for (int k = 0; k < RF_SL / 2; k++) { double v = o[k][3]; int i = k; for (; i > 0 && w[i - 1] > v; i--) w[i] = w[i - 1]; w[i] = v; } const double shaft = w[RF_SL / 4];
+    int top = RF_SL - 1; for (int k = RF_SL * 6 / 10; k < RF_SL; k++) if (o[k][3] > o[top][3]) top = k; if (top < RF_SL * 6 / 10 || o[top][3] < 2.5 * shaft) return -1;
+    int h = top; while (h > RF_SL / 2 && o[h - 1][3] > 1.7 * shaft) h--; cw[0] = cw[1] = 0; for (int k = h - 4; k < h - 1; k++) { cw[0] += o[k][0] / 3; cw[1] += o[k][1] / 3; } return h;
+}
 static void rf_weapon(const char *in, const char *tpl, const char *out, char *note, size_t cap) {
     RfMesh *M = rf_open(in), *T = rf_open(tpl); BdV c, e1, e2; rf_axes(M, &c, &e1, &e2); const BdV e3 = bv(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
     double ex0 = 0; for (int i = 0; i < T->nv; i++) ex0 = fmax(ex0, fabs(T->p[i].y)); const double step = fmax(ex0, .05) * .012; int nts = 0, nms = 0; BdV *ts = rf_samples(T, step, &nts), *ms_ = rf_samples(M, step, &nms);
@@ -467,8 +473,15 @@ static void rf_weapon(const char *in, const char *tpl, const char *out, char *no
     { int a = 0, b = 0; for (int i = 1; i < T->nv; i++) if (fabs(T->p[i].z) > fabs(T->p[a].z)) a = i; for (int i = 1; i < M->nv; i++) if (fabs(q3[i].z) > fabs(q3[b].z)) b = i;
         const double gt = T->p[a].y, gm = q3[b].y, hi = tlo + tlen;
         if (gt < tlo + .4 * tlen && gm < tlo + .6 * tlen && gm > tlo + .02 * tlen && gt > tlo + .02 * tlen) for (int i = 0; i < M->nv; i++) q3[i].y = q3[i].y <= gm ? tlo + (q3[i].y - tlo) * (gt - tlo) / (gm - tlo) : gt + (q3[i].y - gm) * (hi - gt) / (hi - gm); }
-    { RfMesh Q = *M; Q.p = q3; int nq = 0; BdV *qs = rf_samples(&Q, step, &nq); double st[RF_SL][4], sm[RF_SL][4], k[RF_SL][2]; rf_slices(ts, nts, tlo, tlen, st); rf_slices(qs, nq, tlo, tlen, sm); bd_free(qs);
+    { RfMesh Q = *M; Q.p = q3; int nq = 0; BdV *qs = rf_samples(&Q, step, &nq); double st[RF_SL][4], sm[RF_SL][4], k[RF_SL][2], tc[2], mc[2]; rf_slices(ts, nts, tlo, tlen, st); rf_slices(qs, nq, tlo, tlen, sm); bd_free(qs);
+        const int th = rf_wtop(st, tc); int mh = th < 0 ? -1 : rf_wtop(sm, mc);
+        if (mh >= 0) { const double yt = tlo + tlen * th / RF_SL, ym = tlo + tlen * mh / RF_SL, hi = tlo + tlen;      /* a cabeca vai para a altura da cabeca: o cabo estica, ela nao se parte */
+            for (int i = 0; i < M->nv; i++) q3[i].y = q3[i].y <= ym ? tlo + (q3[i].y - tlo) * (yt - tlo) / (ym - tlo) : yt + (q3[i].y - ym) * (hi - yt) / (hi - ym);
+            qs = rf_samples(&Q, step, &nq); rf_slices(qs, nq, tlo, tlen, sm); bd_free(qs); mh = rf_wtop(sm, mc); }
         for (int q = 0; q < RF_SL; q++) { k[q][1] = st[q][3] / sm[q][3]; k[q][0] = fmax(st[q][2] / sm[q][2], fmin(k[q][1], .006 / sm[q][2])); }      /* lamina fina demais sumia de frente: nao menos de 6 mm */
+        if (mh >= 0) { double rt = 0, rm = 0, xt = 0, xm = 0; const int h = th < mh ? th : mh;      /* a cabeca inteira com uma escala so, presa no meio do cabo: o desenho dela fica */
+            for (int q = h; q < RF_SL; q++) { rt = fmax(rt, st[q][1] + .5 * st[q][3] - tc[1]); rm = fmax(rm, sm[q][1] + .5 * sm[q][3] - mc[1]); xt = fmax(xt, st[q][2]); xm = fmax(xm, sm[q][2]); }
+            for (int q = h; q < RF_SL; q++) { st[q][0] = tc[0]; st[q][1] = tc[1]; sm[q][0] = mc[0]; sm[q][1] = mc[1]; k[q][0] = xt / xm; k[q][1] = rt / fmax(rm, 1e-4); } }
         for (int i = 0; i < M->nv; i++) { const double u_ = bd_clamp((q3[i].y - tlo) / tlen * RF_SL - .5, 0, RF_SL - 1); const int e0 = (int)u_, e1_ = e0 + 1 < RF_SL ? e0 + 1 : e0; const double f = u_ - e0;
             const double cx = sm[e0][0] * (1 - f) + sm[e1_][0] * f, cz = sm[e0][1] * (1 - f) + sm[e1_][1] * f, dx = st[e0][0] * (1 - f) + st[e1_][0] * f, dz = st[e0][1] * (1 - f) + st[e1_][1] * f;
             q3[i].x = dx + (q3[i].x - cx) * (k[e0][0] * (1 - f) + k[e1_][0] * f); q3[i].z = dz + (q3[i].z - cz) * (k[e0][1] * (1 - f) + k[e1_][1] * f);

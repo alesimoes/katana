@@ -177,8 +177,8 @@ static void ob_arms(const ObJob *j, char *o, size_t cap) {
 static void ob_weapons(ObJob *j, const char *arms) {
     static const char *const W[][4] = {
         {"espada", "sword", "0.93", "a viking sword: straight double edged steel blade, iron crossguard, brown leather wrapped grip, round iron pommel, the whole sword vertical with the point up, seen flat from the front, only the sword"},
-        {"adaga", "knife", "0.29", "a hunting dagger: short straight steel blade, small crossguard, leather wrapped grip, the whole dagger vertical with the point up, seen flat from the front, only the dagger"},
-        {"machado", "axe", "0.75", "a viking bearded axe: forged iron head, long ash wood handle with leather wrap, the whole axe vertical with the head up, seen flat from the side, only the axe"}};
+        {"adaga", "knife", "0.29", "one hunting dagger with a single blade: short straight steel blade pointing up, small straight iron crossguard, brown leather wrapped grip below the guard ending in a small round iron pommel knob, nothing sharp below the grip, the whole dagger vertical, seen flat from the front, only the dagger"},
+        {"machado", "axe", "0.75", "a viking bearded axe with a single blade: one forged iron head with the cutting edge on the right side only and a flat square back on the left, long straight ash wood handle with leather wrap, the whole axe vertical with the head up, seen flat from the side, only the axe"}};
     const char *home = getenv("HOME"); if (!home || !render_have(1)) return;
     for (size_t i = 0; i < sizeof W / sizeof *W; i++) {
         if (!strstr(arms, W[i][0])) continue; char lib[1400], mark[1400], tpl[1400], dir[1400], made[1500]; snprintf(lib, sizeof lib, "%s/.katana/motion/weapons/%s.glb", home, W[i][1]); snprintf(mark, sizeof mark, "%s/.katana/motion/weapons/%s.neural", home, W[i][1]); if (ob_have(mark)) continue;
