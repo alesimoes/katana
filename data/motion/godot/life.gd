@@ -149,6 +149,10 @@ func _dress(model: Node3D) -> void:
 		_forge(arms[n])
 	for n in facts.get("gear", []):
 		_fetch(n, model)
+	for w in facts.get("worn", []):      # aljava: sempre no corpo, presa no osso
+		var path := "res://assets/gear/%s/%s.glb" % [folk, w.name]
+		if ResourceLoader.exists(path):
+			_holder(w.bone, w.at, load(path))
 	_wear()
 	Sway.attach(model, body)      # por ultimo: capa, saia e cabelo seguem o corpo ja ajustado
 

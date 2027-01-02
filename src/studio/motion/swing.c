@@ -3,7 +3,8 @@
  * junto com o movimento pronto e o resultado fica gravado como giros comuns: qualquer jogo que toque a animacao mostra o balanco, sem conta nenhuma. */
 enum { SWG_C = 8, SWG_L = 5, SWG_SUB = 10 };
 typedef struct { int skirt, nc, nl, bone[SWG_C][SWG_L], up; SiV r[SWG_C][SWG_L + 1]; double len[SWG_C][SWG_L], wide[SWG_C][SWG_L + 1]; } SwgNet;      /* r: lugar dos nos na pose de descanso */
-typedef struct { int a, b; double r; } SwgCap;      /* capsula do corpo, de osso a osso */
+typedef struct { int a, b; double r; SiV pa, pb; } SwgCap;      /* capsula do corpo, de osso a osso; pa, pb: as pontas no espaco do osso */
+static SwgCap swg_load = {-1, -1, 0, {0, 0, 0}, {0, 0, 0}};      /* o que a pessoa leva nas costas (quiver.c): o cabelo e a capa desviam; a < 0: nada */
 static int swg_find(const SiModel *m, const char *n) { for (int i = 0; i < m->nb; i++) if (!strcmp(m->B[i].name, n)) return i; return -1; }
 static int swg_net(const SiModel *m, const SiM *G, int skirt, SwgNet *w) {
     memset(w, 0, sizeof *w); w->skirt = skirt; char s[32]; static const char *const NM[3] = {"cape", "skirt", "hair"};      /* 0 capa, 1 saia, 2 cabelo */ for (; w->nc < SWG_C; w->nc++) { int e = 0; for (; e < SWG_L; e++) { snprintf(s, sizeof s, "%s_%d_%d", NM[skirt], w->nc, e); const int b = swg_find(m, s); if (b < 0) break; w->bone[w->nc][e] = b; } if (!e) break; if (w->nc && e != w->nl) return 0; w->nl = e; } if (w->nc < 2 || w->nl < 1) return 0; w->up = m->B[w->bone[0][0]].parent; if (w->up < 0) return 0;
@@ -14,7 +15,7 @@ static double swg_seg(SiV p, SiV a, SiV b, SiV *out) { const SiV d = si_sub(b, a
 /* capsulas que o pano nao atravessa, com o raio que a pose de descanso permite */
 static int swg_caps(const SiModel *m, const SiM *G, const SwgNet *w, SwgCap *o) {
     static const struct { const char *a, *b; double r; } K[] = {{"thigh_L", "shin_L", .125}, {"thigh_R", "shin_R", .125}, {"shin_L", "foot_L", .085}, {"shin_R", "foot_R", .085}, {"pelvis", "chest", .15}, {"foot_L", "toes_L", .085}, {"foot_R", "toes_R", .085}, {"chest", "neck_1", .11}, {"clavicle_L", "upper_arm_L", .08}, {"clavicle_R", "upper_arm_R", .08}}; int n = 0;
-    for (size_t i = 0; i < sizeof K / sizeof *K; i++) { SwgCap c = {swg_find(m, K[i].a), swg_find(m, K[i].b), K[i].r}; if (c.a < 0 || c.b < 0) continue; const SiV A = si_col(&G[c.a], 3), B = si_col(&G[c.b], 3); for (int q = 0; q < w->nc; q++) for (int e = 1; e <= w->nl; e++) { SiV d; c.r = si_min(c.r, .97 * swg_seg(w->r[q][e], A, B, &d)); } if (c.r > .02) o[n++] = c; } return n;
+    for (size_t i = 0; i < sizeof K / sizeof *K; i++) { SwgCap c = {swg_find(m, K[i].a), swg_find(m, K[i].b), K[i].r, {0, 0, 0}, {0, 0, 0}}; if (c.a < 0 || c.b < 0) continue; const SiV A = si_col(&G[c.a], 3), B = si_col(&G[c.b], 3); for (int q = 0; q < w->nc; q++) for (int e = 1; e <= w->nl; e++) { SiV d; c.r = si_min(c.r, .97 * swg_seg(w->r[q][e], A, B, &d)); } if (c.r > .02) o[n++] = c; } if (swg_load.a >= 0 && w->skirt != 1) o[n++] = swg_load; return n;
 }
 static void swg_out(SiV *p, const SiV *A, const SiV *B, const SwgCap *c, int n) { for (int i = 0; i < n; i++) { SiV d; const double l = swg_seg(*p, A[i], B[i], &d); if (l < c[i].r && l > 1e-6) *p = si_add(*p, si_mul(d, (c[i].r - l) / l)); } }
 /* ate onde vai uma capsula de A a B, saindo de c na direcao u (unitaria); -1: nao cruza */
@@ -37,7 +38,7 @@ static void swg_run(const SiModel *m, const SiM *G, const SwgNet *w, const SiM *
     for (int k = 0; k < F; k++) {      /* k: quadro corrido; f: quadro do movimento */
         int f = 0, turn = 0, pf = 0, pt = 0; if (k > pre) { const int q = k - pre; turn = (q - 1) / (n - 1); f = q - turn * (n - 1); pt = turn; pf = f - 1; } const SiM *U0 = N + (size_t)pf * m->nb, *U1 = N + (size_t)f * m->nb; const SiV w0 = si_add(way[pf], si_mul(lap, pt)), w1 = si_add(way[f], si_mul(lap, turn));
         for (int s = 1; s <= SWG_SUB; s++) {
-            const double t = (double)s / SWG_SUB; const SiV go = si_mix(w0, w1, t); SiV goal[SWG_C][SWG_L + 1], A[12], B[12]; const SiV ce = si_add(si_mix(si_col(&U0[w->up], 3), si_col(&U1[w->up], 3), t), go); for (int c = 0; c < nc; c++) for (int e = 0; e <= nl; e++) goal[c][e] = si_add(si_mix(si_mp(&U0[w->up], L[c][e]), si_mp(&U1[w->up], L[c][e]), t), go); for (int i = 0; i < nk; i++) { A[i] = si_add(si_mix(si_col(&U0[cap[i].a], 3), si_col(&U1[cap[i].a], 3), t), go); B[i] = si_add(si_mix(si_col(&U0[cap[i].b], 3), si_col(&U1[cap[i].b], 3), t), go); }
+            const double t = (double)s / SWG_SUB; const SiV go = si_mix(w0, w1, t); SiV goal[SWG_C][SWG_L + 1], A[12], B[12]; const SiV ce = si_add(si_mix(si_col(&U0[w->up], 3), si_col(&U1[w->up], 3), t), go); for (int c = 0; c < nc; c++) for (int e = 0; e <= nl; e++) goal[c][e] = si_add(si_mix(si_mp(&U0[w->up], L[c][e]), si_mp(&U1[w->up], L[c][e]), t), go); for (int i = 0; i < nk; i++) { A[i] = si_add(si_mix(si_mp(&U0[cap[i].a], cap[i].pa), si_mp(&U1[cap[i].a], cap[i].pa), t), go); B[i] = si_add(si_mix(si_mp(&U0[cap[i].b], cap[i].pb), si_mp(&U1[cap[i].b], cap[i].pb), t), go); }
             if (first) { memcpy(p, goal, sizeof p); memcpy(o, goal, sizeof o); first = 0; }
             for (int c = 0; c < nc; c++) for (int e = 0; e <= nl; e++) { if (!e) { o[c][0] = p[c][0] = goal[c][0]; continue; } const SiV v = si_mul(si_sub(p[c][e], o[c][e]), 1 - 2.2 * h); SiV q = si_add(si_add(p[c][e], v), si_v(0, -9.8 * h * h, 0)); o[c][e] = p[c][e]; q = si_mix(q, goal[c][e], (hair ? 600 : w->skirt ? 40 : 25) * h * h); p[c][e] = q; }      /* o ar freia; um pouco da forma do molde fica */
             for (int it = 0; it < 8; it++) {

@@ -73,6 +73,10 @@ A movement that uses a motorcycle, a bicycle, a skateboard, a ball, a rope, a ba
 - Shapes: `src/studio/object/gear.c`, finished once in `~/.katana/motion/things/` (`katana studio life thing <name> -o f.glb`). `StudioMake("bicicleta")` makes the same thing alone, as `<name>_rig.glb` with parts and sockets.
 - In a game the thing is visible only while its movement plays. Godot, web and Unreal copy it to `assets/gear/<person>/`. FiveM receives the thing as an object, not the animation: katana does not write animations for FiveM.
 
+### Quiver
+
+`katana studio life person.glb --quiver quiver.glb` puts a standing quiver (mouth up, front to +Z) on the back of the person (`src/studio/motion/quiver.c`). The place is measured on the body: the mouth behind the right shoulder, where the hand of `bow_nock` looks for the arrow, the foot towards the left hip, the lean that follows the back best, touching the part that stands out most (a fur collar, armor) without entering it. The quiver stays a piece of its own: `gear/quiver.glb`, scaled to the height of the person, with its bone and place in `life.worn` (`name`, `bone`, `at`: position and quaternion in the space of the bone). `<out>_held.glb` shows it in place. Hair and cape that swing go around it, and weapons kept on the back sit outside it. The answer says how far the quiver is from the back and how deep body and hair enter its tube over all the movements. It has no strap.
+
 ### By code and from a library
 
 | Source | What |
