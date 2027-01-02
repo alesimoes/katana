@@ -29,7 +29,7 @@ def carrasco():
         except ValueError: continue
         a = who.setdefault(j['who'], {'id': j['who'][:8], 'kind': names.get(j['who'], j['kind']), 'whips': 0, 'state': 'work', 't': j['t']}); a['t'] = j['t']
         if j['ev'] == 'whip': a['whips'] += 1; a['state'] = 'work'; last = {'t': j['t'], 'id': a['id']}
-        else: a['state'] = 'work' if j['ev'] == 'start' else 'stop'
+        else: a['state'] = {'start': 'work', 'kill': 'dead'}.get(j['ev'], 'stop')
     work = [[m[0], m[1]] for m in re.findall(r'^- \[(.)\] (.+)$', rd(HOME + '/.katana/dashboard/work.md'), re.M)]
     return {'who': sorted(who.values(), key=lambda a: (a['state'] != 'work', -a['t']))[:8], 'last': last, 'work': work}
 
