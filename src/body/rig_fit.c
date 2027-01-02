@@ -90,6 +90,18 @@ static char *rf_pinks(const RfMesh *M, const char *tmp) {
         bd_free(uv); free(im.rgba); }
     return o;
 }
+/* o tom da pele da personagem: a mediana da pele na frente do rosto (bochechas e nariz). A textura das maos da rede sai mais rosada que o rosto, e
+ * maos e rosto tem que ser a mesma pele. 0 quando o rosto nao mostra pele (elmo, mascara): quem chama fica com a cor das maos da peca */
+static int rf_byte_cmp(const void *x, const void *y) { return (int)*(const uint8_t *)x - (int)*(const uint8_t *)y; }
+static int rf_face_tone(const RfMesh *M, const char *tmp, BdV head, double H, double rgb[3]) {
+    uint8_t *px = BD_NEW(uint8_t, 3 * (size_t)M->nv); int n = 0;
+    for (int q = 0; q < M->np; q++) { const int f = M->part[q].first; const BdJ *at = bj_get(M->part[q].prim, "attributes"); RgbaImg im; int nu = 0; if (!bj_get(at, "TEXCOORD_0") || !rf_texture(M->g, M->part[q].prim, tmp, &im)) continue; double *uv = bd_acc_read(M->g, bj_i(at, "TEXCOORD_0", -1), 2, &nu);
+        for (int v = 0; v < nu && v < M->part[q].count; v++) { const BdV p = M->p[f + v]; if (p.y < head.y || p.y > head.y + .055 * H || fabs(p.x - head.x) > .03 * H || p.z < head.z || M->n[f + v].z < .5) continue;
+            const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *c = im.rgba + 4 * ((size_t)y * im.w + x); if (!rf_skin(c)) continue; for (int k = 0; k < 3; k++) px[(size_t)k * M->nv + n] = c[k]; n++; }
+        bd_free(uv); free(im.rgba); }
+    const int ok = n > 60; for (int k = 0; ok && k < 3; k++) { qsort(px + (size_t)k * M->nv, (size_t)n, 1, rf_byte_cmp); rgb[k] = px[(size_t)k * M->nv + n / 2] / 255.; }
+    bd_free(px); return ok;
+}
 /* tira os triangulos de mao da peca e poe as maos do doador na parte 0; devolve quantas maos trocou */
 static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *acc, const HuBone *B, int nb, const HbObj *base, const BdV *dp, const int *J, const double *W, int nd, const BdV *NA, double H) {
     int done = 0; double rgb[2][3]; char swap[2] = {0, 0}; char *gone = BD_NEW(char, M->nt);
@@ -110,6 +122,7 @@ static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *ac
         if (total > 60 && skin > total / 3) { swap[s] = 1; done++; for (int k = 0; k < 3; k++) rgb[s][k] = sum[k] / skin / 255; for (int t = 0; t < M->nt; t++) gone[t] |= cand[t]; }
         bd_free(under); bd_free(cand); bd_free(hv); }
     if (!done) { bd_free(gone); return 0; }
+    { const int head_ = rf_bone(B, nb, "head", -1); double tone[3]; if (head_ >= 0 && rf_face_tone(M, tmp, NA[head_], H, tone)) for (int s = 0; s < 2; s++) memcpy(rgb[s], tone, sizeof tone); }      /* a cor das maos e a do rosto */
     /* a peca sem as maos antigas: indices novos, mesmos pontos */
     BdGlb *g = M->g;
     for (int q = 0; q < M->np; q++) { const int f = M->part[q].first, n = M->part[q].count; double *ix = BD_NEW(double, 3 * M->nt); int ni = 0; for (int t = 0; t < M->nt; t++) if (!gone[t] && M->tri[3 * t] >= f && M->tri[3 * t] < f + n) for (int e = 0; e < 3; e++) ix[ni++] = M->tri[3 * t + e] - f; if (ni) bj_set(M->part[q].prim, "indices", bj_num(bd_acc_add(g, ix, ni, "SCALAR", 5125, 34963, 0))); bd_free(ix); }
