@@ -194,6 +194,7 @@ The gestures follow the usual teaching of archery: side to the target, arrow fro
 - Bones that hang from other helper bones (sleeves and skirts of some VRM) do not follow the arm by themselves.
 - The cape and the skirt of a person made here have their own bones (`cape_c_e`, `skirt_c_e`; [wardrobe.md](../body/wardrobe.md)). `motion/swing.c` runs them as a net of points with weight, air and
   inertia over each finished movement, keeps them outside the legs, the torso and the floor, closes the loop, and writes the result as ordinary joint rotations: any engine that plays the clip shows the swing.
+- Hair (`hair_c_e`) does not use those capsules: it slides over samples of the real outer surface (one every 1.6 cm, skinned with the body, without the head, forearms and hands), at the thickness of the braid, also between two joints. A fur collar or a shoulder pad that rises with the arm pushes the braid instead of swallowing it. The part of a braid that lies on the clothes at rest stays with the chest when the head turns. No link turns more than 70 degrees away from that rest direction (100 at the root, which follows the head): without the limit a braid could catch under the chin and stay up.
 - In a game project that baked swing is only the fallback, for people far away. Near the camera the cloth runs in real time (next section).
 
 ### Cape, skirt and long hair in real time
