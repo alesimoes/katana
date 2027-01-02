@@ -179,8 +179,8 @@ func _process(_delta: float) -> void:
 
 
 func _haul() -> void:
-	var on := player.current_animation if player else ""
-	var short := on.get_slice("/", on.get_slice_count("/") - 1)
+	var on: String = player.current_animation if player else ""
+	var short: String = on.get_slice("/", on.get_slice_count("/") - 1)
 	for n in gear:
 		var g: Dictionary = gear[n]
 		g.node.visible = short != "" and clips.get(short, {}).get("gear", "") == n and g.names.has(short)
