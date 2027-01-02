@@ -22,6 +22,8 @@ static void *xalloc(size_t n, size_t s) { void *p = calloc(n ? n : 1, s); if (!p
 #include "vision/png.c"
 #include "vision/webp.c"
 #include "vision/jpeg.c"
+static void pool_for(void (*f)(void *, int, int), void *x, int n, int step) { (void)step; f(x, 0, n); }      /* sem as threads do motor */
+#include "vision/resize.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"
 #include "studio/import/all.c"

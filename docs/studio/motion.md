@@ -203,8 +203,9 @@ The same net of points runs in the three engines, after the animation of the fra
 Chains: `cape_c_e` (from the chest), `skirt_c_e` (from the pelvis), `hair_c_e` (from the head; only hair that passes the chin has it). Any model whose bones have these names swings, also one not made here.
 
 - Every step (120 a second, at most 4 per frame): weight, drag against the air (which is how running, stopping, turning, falling and wind get in), a pull towards the animated pose, distances along and across the net, no folding in half (`fold`), body, floor.
-- The body is capsules on the head, trunk, arms and legs. Each point of the cloth stops at the capsule, or where it already was in the rest pose if that was closer, so cloth does not start inside it. No capsule joins the two shoulders: hair came to rest on it and stayed up. The skirt is kept outside the outline of both legs seen from above.
-- In the baked clips a braid also stops at the neck and the head, each joint and the middle of each link, whatever the clothes push: in a fall the throat went through it faster than the cloth could carry it. The real time versions do not have this yet.
+- Braids and long hair of a person that went through `studio life` slide over the clothes, not over capsules: `life.sway` in the file (and in `data/motion/<id>.json`) has samples of the real outer surface near the braid, one every 2.4 cm with up to 3 bones each, the thickness of the braid at each joint, and the quiver if there is one. The rules are those of the baked swing, with fewer steps: neck and head stop each joint and the middle of each link, no link leaves its cone, the lower part follows the chest when the head turns, any number of links. The cloth near each link is chosen once per frame and turned into a plane once per step. The two braids are not tied to each other. Numbers: `braid` in `rules.json` (`shape` at the root, `tail` at the tip, `calm` how fast it takes the speed of the head, `top`, `turns` rounds per step, `slide` friction on the cloth).
+- For the cape, the skirt and hair without `life.sway`, the body is capsules on the head, trunk, arms and legs. Each point of the cloth stops at the capsule, or where it already was in the rest pose if that was closer, so cloth does not start inside it. No capsule joins the two shoulders: hair came to rest on it and stayed up. The skirt is kept outside the outline of both legs seen from above.
+- In the baked clips a braid also stops at the neck and the head, each joint and the middle of each link, whatever the clothes push: in a fall the throat went through it faster than the cloth could carry it.
 - The person moving more than `jump` metres in a frame carries the cloth along; a person seen again starts from the animation.
 - Numbers are in `rules.json`, `sway`: `shape` is the pull to the animated pose (more = stiffer), `top` the speed limit of the cloth against the body, `wide` how far the columns may open, `calm` how fast neighbouring points take the same speed (less flutter), `fold` how far a chain may bend back on itself (0.7 of two links), `wind` the wind of each weather in m/s, `far` and `people` how far from the camera and for how many people it runs. `"on": false` leaves the baked swing.
 - What is between two bones is skinned and not simulated, garments do not collide with each other, and the wind has no obstacles.
@@ -221,8 +222,10 @@ Measured on 2026-12-30 with a woman in a long dress, a cape and long hair, at 60
 | at the end, seconds after the last wind and turn | 8 cm | 6 cm | 7 cm |
 | Deepest point inside a capsule, whole trace | 6 mm | 0 | 11 mm |
 
+@@BRAID@@
+
 The C++ stays within 0.01 mm of the JavaScript, and Godot, in 32 bits, within 1 mm. One person costs about 2.3 ms a frame in Godot, 1.7 in JavaScript and 0.06 in C++ on this laptop, with the processor hot, which is why `people` is 4.
-The capsules are the body, not the clothes: hair can still pass through a cape that lifts, and a cape through a skirt. Seen in the Godot frames: a lock at the front showed through the dress over the chest after a turn and a fall. In the Unreal project only the rules were compiled and compared; the engine never ran them.
+The capsules are the body, not the clothes: hair without `life.sway` can still pass through a cape that lifts, and a cape through a skirt. Seen in the Godot frames: a lock at the front showed through the dress over the chest after a turn and a fall. In the Unreal project only the rules were compiled and compared; the engine never ran them.
 
 A generator of people only has to keep these names and the rest pose. Extra bones are kept still relative to their parent.
 

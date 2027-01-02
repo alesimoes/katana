@@ -12,7 +12,7 @@ int main(int n, char** v) {
 	if (n < 3) return 2;
 	const kg::Json t = kg::Json::parse(all(v[1])), r = kg::Json::parse(all(v[2])); std::vector<kg::Bone> rest;
 	for (size_t i = 0; i < t["names"].size(); i++) rest.push_back({t["names"].at(i).s, int(t["up"].at(i).num()), t["rest"]["P"].at(i).vec(), quat(t["rest"]["Q"].at(i))});
-	kg::Sway s; if (!s.setup(rest, r["sway"])) { std::puts("no cloth bones"); return 1; }
+	kg::Sway s; if (!s.setup(rest, r["sway"], t["coat"])) { std::puts("no cloth bones"); return 1; }
 	double far = 0, spent = 0; std::vector<double> each;
 	for (const kg::Json& f : t["frames"].a) {
 		std::vector<kg::Bone> pose = rest;

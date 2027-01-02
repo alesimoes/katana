@@ -4,6 +4,7 @@ static int hex_val(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a
 #include "vision/png.c"
 #include "vision/webp.c"
 #include "vision/jpeg.c"
+#include "vision/resize.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"
 #include "json.inc"

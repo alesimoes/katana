@@ -26,7 +26,7 @@ class KATANA_API UKatanaBody : public USkeletalMeshComponent
 
 public:
 	virtual void FinalizeBoneTransform() override;
-	bool SetupSway(const FString& Rules);      // Rules: o texto de data/rules.json. false = o modelo nao tem ossos de pano
+	bool SetupSway(const FString& Rules, const FString& Motion);      // o texto de data/rules.json e o de data/motion/<pessoa>.json, que traz a roupa em que a tranca bate. false = o modelo nao tem ossos de pano
 	void Wake(bool bOn, const FVector& Wind, double Floor);      // chamado a cada quadro; bOn falso = longe da camera, fica a animacao
 
 private:
