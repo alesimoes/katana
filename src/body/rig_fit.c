@@ -137,12 +137,12 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
     { const BdJ *sc = bj_at(bj_get(M->g->root, "scenes"), bj_i(M->g->root, "scene", 0)), *ns = bj_get(sc, "nodes"); const RfM I = rf_id(); for (int i = 0; ns && i < ns->nv; i++) rf_walk(M, (int)ns->v[i]->n, &I); }
     if (!M->nt) bd_fail("give a .glb with a mesh", "the piece has no triangles");
     /* o corpo doador */
-    HwAsk *q = xalloc(1, sizeof *q); hw_put(q, "sex", woman ? "female" : "male", 2); hw_put(q, "age", "30", 2); hw_put(q, "build", "athletic", 2); hw_put(q, "muscle", "average", 2); hw_fill(q, 7); HuMan *h = BD_NEW(HuMan, 1); hu_make(h, q, 7); HuBone *B = BD_NEW(HuBone, HU_NB); const int nb = hu_rig(h, B); int *J; double *W; hu_weights(h, B, nb, &J, &W);
+    HwAsk *q = xalloc(1, sizeof *q); hw_put(q, "sex", woman ? "female" : "male", 2); hw_put(q, "age", "30", 2); hw_put(q, "build", "athletic", 2); hw_put(q, "muscle", "average", 2); hw_fill(q, 7); HuMan *h = BD_NEW(HuMan, 1); hu_make(h, q, 7); HuBone *B = BD_NEW(HuBone, HU_NB); int nb = hu_rig(h, B); int *J; double *W; hu_weights(h, B, nb, &J, &W);
     const int nd = 13380 < h->base->n ? 13380 : h->base->n; const RfBody D = rf_measure(h->p, nd), T = rf_measure(M->p, M->nv); const double k = T.H / D.H;
     #define RF_Y(y) ((y) < D.crotch ? T.floor + ((y) - D.floor) * (T.crotch - T.floor) / (D.crotch - D.floor) : T.crotch + ((y) - D.crotch) * (T.top - T.crotch) / (D.top - D.crotch))
     #define RF_BODY(P) bv(T.cx + ((P).x - D.cx) * k, RF_Y((P).y), T.cz + ((P).z - D.cz) * k)
-    BdV *NA = BD_NEW(BdV, nb), *NB = BD_NEW(BdV, nb); for (int i = 0; i < nb; i++) { NA[i] = RF_BODY(B[i].a); NB[i] = RF_BODY(B[i].b); }
-    RfBoneMap *mp = BD_NEW(RfBoneMap, nb); char *done = BD_NEW(char, nb);
+    BdV *NA = BD_NEW(BdV, HU_NB), *NB = BD_NEW(BdV, HU_NB); for (int i = 0; i < nb; i++) { NA[i] = RF_BODY(B[i].a); NB[i] = RF_BODY(B[i].b); }
+    RfBoneMap *mp = BD_NEW(RfBoneMap, HU_NB); char *done = BD_NEW(char, nb);
     for (int s = 0; s < 2; s++) { const int side = s ? -1 : 1;
         const int ua = rf_bone(B, nb, "upper_arm", s), fa = rf_bone(B, nb, "forearm", s), ha = rf_bone(B, nb, "hand", s), th = rf_bone(B, nb, "thigh", s), sh = rf_bone(B, nb, "shin", s), ft = rf_bone(B, nb, "foot", s), cl = rf_bone(B, nb, "clavicle", s);
         if (ua < 0 || fa < 0 || ha < 0 || th < 0 || sh < 0 || ft < 0) bd_fail("report this", "the donor skeleton lacks a bone");
@@ -167,6 +167,16 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
         int a = B[i].parent; while (a >= 0 && strncmp(B[a].name, "hand_", 5) && strncmp(B[a].name, "foot_", 5)) a = B[a].parent;
         if (a >= 0) { mp[i] = mp[a]; NA[i] = rf_apply(&mp[a], B[i].a); NB[i] = rf_apply(&mp[a], B[i].b); } else mp[i] = rf_map(B[i].a, B[i].b, NA[i], NB[i], k);
     }
+    /* cabelo comprido da cabeca gerada a parte: uma corrente de ossos de cada lado, presa na cabeca; o studio life grava o balanco em cada movimento */
+    enum { RF_HL = 4 }; char *ishair = NULL; int hair0 = -1; double htop[2] = {0, 0}, hend[2] = {0, 0};
+    { const int head_ = rf_bone(B, nb, "head", -1), neck = rf_bone(B, nb, "neck_1", -1); char *hv = BD_NEW(char, M->nv); ishair = BD_NEW(char, M->nv); for (int q2 = 0; q2 < M->np; q2++) if (!strcmp(bj_s(bj_get(M->part[q2].prim, "extras"), "piece", ""), "head")) for (int v = M->part[q2].first; v < M->part[q2].first + M->part[q2].count; v++) hv[v] = 1;
+      { char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.tex.tmp", out); char *sk = rf_pinks(M, tmp); for (int v = 0; v < M->nv; v++) if (sk[v] && M->p[v].y > NA[neck].y - .01 * T.H) hv[v] = 0;      /* abaixo do pescoco so ha tranca: sombra dela nao e pele */ for (int v = 0; v < M->nv; v++) ishair[v] = hv[v]; bd_free(sk); }
+      double low[2] = {1e9, 1e9}; for (int v = 0; v < M->nv; v++) if (hv[v] && fabs(M->p[v].x - T.cx) > .028 * T.H) { const int sd = M->p[v].x > T.cx; low[sd] = fmin(low[sd], M->p[v].y); }
+      if (head_ >= 0 && neck >= 0 && nb + 2 * RF_HL <= HU_NB && low[0] < NA[neck].y - .05 * T.H && low[1] < NA[neck].y - .05 * T.H) { hair0 = nb;
+          for (int sd = 0; sd < 2; sd++) { htop[sd] = NA[head_].y; hend[sd] = low[sd]; BdV node[RF_HL + 1];
+              for (int e = 0; e <= RF_HL; e++) { const double y = htop[sd] + (hend[sd] - htop[sd]) * e / RF_HL; BdV c3 = bv(0, 0, 0); int c = 0; for (int v = 0; v < M->nv; v++) { const BdV p = M->p[v]; if (hv[v] && (p.x > T.cx) == sd && fabs(p.x - T.cx) > .028 * T.H && fabs(p.y - y) < .025 * T.H) { c3 = bv_add(c3, p); c++; } } node[e] = c ? bv_mul(c3, 1.0 / c) : e ? bv_add(node[e - 1], bv(0, (hend[sd] - htop[sd]) / RF_HL, 0)) : NA[head_]; node[e].y = y; }
+              for (int e = 0; e < RF_HL; e++) { HuBone *o = B + nb; memset(o, 0, sizeof *o); snprintf(o->name, sizeof o->name, "hair_%d_%d", sd, e); snprintf(o->role, sizeof o->role, "cloth"); o->parent = e ? nb - 1 : head_; o->src = -1; o->a = node[e]; o->b = node[e + 1]; o->m = hu_axes(o->a, o->b, 0); NA[nb] = o->a; NB[nb] = o->b; mp[nb].rot = rf_id(); nb++; } } }
+      bd_free(hv); }
     BdV *dp = BD_NEW(BdV, nd); for (int v = 0; v < nd; v++) { BdV s = bv(0, 0, 0); double all = 0; for (int e = 0; e < BD_K; e++) { const double w = W[v * BD_K + e]; if (w <= 0) continue; s = bv_add(s, bv_mul(rf_apply(&mp[J[v * BD_K + e]], h->p[v]), w)); all += w; } dp[v] = all > 0 ? bv_mul(s, 1.0 / all) : RF_BODY(h->p[v]); }
     /* pontos da peca no mesmo lugar viram um so, para as costuras da textura nao abrirem */
     int *weld = BD_NEW(int, M->nv); int nu = 0; BdV *up = BD_NEW(BdV, M->nv), *un = BD_NEW(BdV, M->nv);
@@ -202,9 +212,11 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
         if (cut) { double all = 0; for (int i = 0; i < nb; i++) all += a[i]; if (all > .05) { for (int i = 0; i < nb; i++) a[i] /= (float)all; } else { const int pv = rf_bone(B, nb, "pelvis", -1), sp = rf_bone(B, nb, "spine_2", -1); memset(a, 0, sizeof(float) * (size_t)nb); const double t = bd_smooth(NA[pv].y, NA[sp].y, up[u].y); a[pv] = (float)(1 - t); a[sp] += (float)t; } } }
     if (head_b >= 0) { const double y0 = NA[head_b].y + .012 * T.H; for (int u = 0; u < nu; u++) { const double t = bd_smooth(y0 - .02 * T.H, y0 + .01 * T.H, up[u].y); if (t <= 0 || fabs(up[u].x - T.cx) > .14 * T.H) continue; float *a = acc + (size_t)u * nb; for (int i = 0; i < nb; i++) a[i] *= (float)(1 - t); a[head_b] += (float)t; } }
     /* a cabeca gerada a parte e um bloco so, com o osso da cabeca (rosto, orelhas e cabelo nao se separam nem borram); so a base do pescoco acompanha o pescoco */
-    { const int neck = rf_bone(B, nb, "neck", -1);
+    { const int neck = rf_bone(B, nb, "neck_1", -1);
       if (head_b >= 0 && neck >= 0) for (int q2 = 0; q2 < M->np; q2++) { if (strcmp(bj_s(bj_get(M->part[q2].prim, "extras"), "piece", ""), "head")) continue;
-          for (int v = M->part[q2].first; v < M->part[q2].first + M->part[q2].count; v++) { const BdV p = M->p[v]; const double w = hypot(p.x - T.cx, p.z - NA[neck].z) < .04 * T.H ? bd_smooth(NA[neck].y - .02 * T.H, NA[neck].y + .02 * T.H, p.y) : 1; float *a = acc + (size_t)weld[v] * nb; memset(a, 0, sizeof(float) * (size_t)nb); a[head_b] = (float)w; a[neck] += (float)(1 - w); } } }
+          for (int v = M->part[q2].first; v < M->part[q2].first + M->part[q2].count; v++) { const BdV p = M->p[v]; const double w = hypot(p.x - T.cx, p.z - NA[neck].z) < .04 * T.H ? bd_smooth(NA[neck].y - .02 * T.H, NA[neck].y + .02 * T.H, p.y) : 1; float *a = acc + (size_t)weld[v] * nb; memset(a, 0, sizeof(float) * (size_t)nb); a[head_b] = (float)w; a[neck] += (float)(1 - w);
+              const int sd = p.x > T.cx; if (hair0 < 0 || !ishair[v] || fabs(p.x - T.cx) <= .028 * T.H || p.y >= htop[sd] - .02 * T.H) continue; const double in = bd_smooth(htop[sd] - .02 * T.H, htop[sd] - .09 * T.H, p.y); if (in <= 0) continue; const double u = bd_clamp((htop[sd] - p.y) / fmax(htop[sd] - hend[sd], .05) * RF_HL - .5, 0, RF_HL - 1); const int e0 = (int)u, e1 = e0 + 1 < RF_HL ? e0 + 1 : e0; const double f = u - e0;
+              for (int i = 0; i < nb; i++) a[i] *= (float)(1 - in); a[hair0 + sd * RF_HL + e0] += (float)(in * (1 - f)); a[hair0 + sd * RF_HL + e1] += (float)(in * f); } } }
     /* grava: atributos novos em cada parte, ossos e a pele */
     BdGlb *g = M->g;
     for (int q2 = 0; q2 < M->np; q2++) { const int f = M->part[q2].first, n = M->part[q2].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n), *jd = BD_NEW(double, 4 * n), *wd = BD_NEW(double, 4 * n); double a[HU_NB];

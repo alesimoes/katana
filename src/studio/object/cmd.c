@@ -132,10 +132,10 @@ static int ob_edit(ObJob *j, const char *from, const char *to, const char *promp
 }
 /* o retrato costuma trazer os ombros: abaixo do ponto mais fino (o pescoco), onde a largura volta a crescer, apaga */
 static void ob_neck(const char *path) {
-    RgbaImg im; memset(&im, 0, sizeof im); if (!rgba_load(path, &im)) return; int y0 = -1, y1 = 0; int *wid = xalloc((size_t)im.h, sizeof *wid);
-    for (int y = 0; y < im.h; y++) { int c = 0; for (int x = 0; x < im.w; x++) c += im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127; wid[y] = c; if (c > 4) { if (y0 < 0) y0 = y; y1 = y; } }
+    RgbaImg im; memset(&im, 0, sizeof im); if (!rgba_load(path, &im)) return; int y0 = -1, y1 = 0; int *wid = xalloc((size_t)im.h, sizeof *wid); long sx = 0, sn = 0; for (int y = 0; y < im.h / 2; y++) for (int x = 0; x < im.w; x++) if (im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127) { sx += x; sn++; } const int mid = sn ? (int)(sx / sn) : im.w / 2;      /* largura so do que passa pelo meio: trancas ao lado nao contam */
+    for (int y = 0; y < im.h; y++) { int c = 0; for (int x = mid; x >= 0 && im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127; x--) c++; for (int x = mid + 1; x < im.w && im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127; x++) c++; wid[y] = c; if (c > 4) { if (y0 < 0) y0 = y; y1 = y; } }
     if (y0 >= 0) { const int h = y1 - y0; int neck = -1; for (int y = y0 + h / 2; y < y1 - h / 20; y++) if (neck < 0 || wid[y] < wid[neck]) neck = y; int cut = -1; for (int y = neck; neck >= 0 && y <= y1 && cut < 0; y++) if (wid[y] > wid[neck] * 1.3) cut = y;
-        if (cut >= 0) { for (size_t i = (size_t)cut * (size_t)im.w; i < (size_t)im.w * (size_t)im.h; i++) im.rgba[4 * i + 3] = 0; rgba_png_write(path, im.rgba, im.w, im.h); } }
+        if (cut >= 0) { for (size_t i = (size_t)cut * (size_t)im.w; i < (size_t)im.w * (size_t)im.h; i++) { const uint8_t *c = im.rgba + 4 * i; if (c[0] > c[1] && c[1] < .82 * c[0] && c[2] > .55 * c[0] && c[0] > 110) im.rgba[4 * i + 3] = 0; }      /* so a pele dos ombros; o cabelo claro fica */ rgba_png_write(path, im.rgba, im.w, im.h); } }
     free(wid); free(im.rgba);
 }
 static int ob_parts(ObJob *j) {
@@ -149,7 +149,7 @@ static int ob_parts(ObJob *j) {
             const double all = 1.15 * (x1 - x0 > H ? x1 - x0 : H); if (!ob_zoom(cut, full, (x0 + x1) / 2.0 - all / 2, (y0 + y1) / 2.0 - all / 2, all, 1024)) return 0;      /* a figura inteira, desenhada ou da foto */
         }
         ob_say(j, "parts: the head with all its hair, and the body without it, drawn apart (a few minutes)");
-        if (!ob_edit(j, crop, por, "Change the hairstyle to a braided updo: delete the two hanging braids completely, instead thick braids lie flat against the head like a crown and end coiled behind it, nothing falls below the ears, the whole neck is free with white background on both sides. Keep the same face and the same hair color. Remove the clothes, the armor, the straps, the weapons: only the head and the bare neck ending in a straight cut, on plain pure white. Flat shadowless even lighting, matte, no glare.")) return 0;
+        if (!ob_edit(j, crop, por, "Keep the head, the face and the hair exactly as they are in the reference image, every braid and strand unchanged, same framing. Remove the clothes, the armor, the straps, the weapons and the shoulders: replace them with plain pure white background, leaving only the head, the bare neck ending in a straight cut, and the hair. Flat shadowless even lighting, matte, no glare.")) return 0;
         if (!ob_edit(j, full, body, "The same character, same face, same hair color, same clothes and armor, standing upright, seen exactly from the front, the whole figure from head to feet, in a wide A-pose: both arms straight and stretched out to the sides and down at 45 degrees, with a wide band of background between each arm and the torso. The hair is cropped very short like a buzz cut: no braids, no ponytail, no hair on the neck, shoulders, chest or back. Remove the quiver, the arrows, all weapons and the diagonal strap across the chest. Empty open hands. Flat shadowless even lighting, matte surfaces, no glare, no highlights, no reflections. Perfectly plain pure white background.")) return 0;
         if (!ob_cut(por, hcut, 1, why, sizeof why) || !ob_cut(body, bcut, 1, why, sizeof why)) { remove(hcut); remove(bcut); return 0; }
         ob_neck(hcut);

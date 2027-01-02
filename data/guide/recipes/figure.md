@@ -18,5 +18,5 @@ Ordinary people (clothes of today, a face up close) are StudioCharacter, not thi
 Limit: the fingers bend only as far as the mesh keeps them apart; the face does not move and the eyes are the weakest part; the copies for distance have no skeleton; metal shine and lights of armor come out weak.
 Rules of the studio for every character (the command follows them; tell the user when a request goes against one):
 - Each thing belongs to one part. Head: face, neck, hair and beard. Body: clothes and armor. Weapons, quiver, bags and other gear: pieces of their own.
-- No hair on the body and no hair hanging over it: long hair and braids are wound up on the head (braided crown, bun). The head moves as one block.
+- No hair on the body part. Long hair and braids belong to the head and swing with their own bones in every movement; the rest of the head moves as one block.
 - The body is drawn with the arms wide open and without weapons; skin colored hands are replaced by ours.
