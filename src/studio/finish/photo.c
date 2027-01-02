@@ -67,14 +67,14 @@ static void smf_soft(float *v, int W, int H, int r) {
     float *o = xalloc((size_t)(W > H ? W : H), 16); for (int it = 0; it < 6; it++) { const int L = it & 1 ? H : W, M = it & 1 ? W : H; const size_t st = it & 1 ? (size_t)W : 1, sm = it & 1 ? 1 : (size_t)W;
         for (int j = 0; j < M; j++) { float *p = v + 4 * (size_t)j * sm; double s[4] = {0}; for (int i = -r; i < L; i++) { for (int c = 0; c < 4; c++) { if (i + r < L) s[c] += p[4 * (size_t)(i + r) * st + c]; if (i - r - 1 >= 0) s[c] -= p[4 * (size_t)(i - r - 1) * st + c]; if (i >= 0) o[4 * i + c] = (float)(s[c] / (2 * r + 1)); } } for (int i = 0; i < L; i++) memcpy(p + 4 * (size_t)i * st, o + 4 * i, 16); } } free(o);
 }
+static float smf_lin1(float c) { return c <= .04045f ? c / 12.92f : powf((c + .055f) / 1.055f, 2.4f); }
+static float smf_enc1(float c) { return c <= .0031308f ? 12.92f * c : 1.055f * powf(c, 1 / 2.4f) - .055f; }
 #include "studio/finish/carry.c"
 static void smf_photo_free(SmfPhoto *f) { if (f) { free(f->z); free(f->px); smf_weave_free(f->weave); free(f); } }
 static void smf_lut_at(const SmfPhoto *f, const float *s, float *o) {      /* s, o: sRGB */
     float w[3]; int a[3]; for (int e = 0; e < 3; e++) { const float x = fminf(fmaxf(s[e], 0), 1) * (SMF_LUT - 1); a[e] = (int)x; if (a[e] > SMF_LUT - 2) a[e] = SMF_LUT - 2; w[e] = x - (float)a[e]; } o[0] = o[1] = o[2] = 0;
     for (int k = 0; k < 8; k++) { const float g = (k & 1 ? w[0] : 1 - w[0]) * (k & 2 ? w[1] : 1 - w[1]) * (k & 4 ? w[2] : 1 - w[2]); const float *q = f->lut[((a[2] + (k >> 2)) * SMF_LUT + a[1] + (k >> 1 & 1)) * SMF_LUT + a[0] + (k & 1)]; for (int e = 0; e < 3; e++) o[e] += g * q[e]; } for (int e = 0; e < 3; e++) o[e] = fminf(fmaxf(o[e] + s[e], 0), 1);
 }
-static float smf_lin1(float c) { return c <= .04045f ? c / 12.92f : powf((c + .055f) / 1.055f, 2.4f); }
-static float smf_enc1(float c) { return c <= .0031308f ? 12.92f * c : 1.055f * powf(c, 1 / 2.4f) - .055f; }
 typedef struct { SmfPhoto *f; const float (*s)[6]; int n; } SmfLearn;
 static void smf_learn_job(void *q, int b) {
     SmfLearn *l = q; for (int g = 0; g < SMF_LUT; g++) for (int r = 0; r < SMF_LUT; r++) { const float x[3] = {(float)r / (SMF_LUT - 1), (float)g / (SMF_LUT - 1), (float)b / (SMF_LUT - 1)}; double w = 2, o[3] = {0};      /* 2: sem exemplo perto, a cor fica como esta */
@@ -163,7 +163,7 @@ static SmfPhoto *smf_photo(const SmfHigh *h, const GeoBvh *b, const int *map, co
         const int r = (int)fmaxf(3, 14 * full); smf_soft(a, W, Ht, r); smf_soft(g, W, Ht, r);
         for (size_t i = 0; i < N; i++) { if (!(far[i] > 1.5f * full) || !(a[4 * i + 3] > 0)) continue; double off = 0; for (int e = 0; e < 3; e++) { const float p = a[4 * i + e] / a[4 * i + 3], q = g[4 * i + e] / g[4 * i + 3]; off += fabs(smf_enc1(p) - smf_enc1(q)); f->px[4 * i + e] = fminf(1, f->px[4 * i + e] * fminf(fmaxf((q + .003f) / (p + .003f), .4f), 2.5f)); }
             f->px[4 * i + 3] = (float)(si_clamp((far[i] / full - 1.5) / 5, 0, 1) * exp(-(off / 3) * (off / 3) / (2 * .14 * .14))); }
-        if (h->carry) f->weave = smf_weave(R, f->px, far, W, Ht, full);
+        if (h->carry) { f->weave = smf_weave(R, f->px, far, W, Ht, full); smf_weave_hues(f->weave, sh.rgb, far, 2 * full); }
         free(a); free(g); free(gap); free(R); free(far); GeoBvh *lb = geo_bvh(l); if (lb) { f->mx = smf_mirror(l, lb, f->ctr, 0, f->D); f->mz = smf_mirror(l, lb, f->ctr, 1, f->D); geo_bvh_free(lb); }
     }
     for (int k = 0; k < 2; k++) { free(toy[k].p); free(toy[k].c); } geo_free(s); free(sh.rgb); free(sh.in); if (!ok) { smf_photo_free(f); return NULL; } return f;
@@ -172,6 +172,7 @@ static SmfPhoto *smf_photo(const SmfHigh *h, const GeoBvh *b, const int *map, co
 static float smf_photo_tint(const SmfPhoto *f, GV3 P, GV3 N, float metal, float *c) {
     float s[3], o[3]; for (int e = 0; e < 3; e++) s[e] = smf_enc1(fminf(fmaxf(c[e], 0), 1)); smf_lut_at(f, s, o); for (int e = 0; e < 3; e++) c[e] = smf_lin1(o[e]);
     float own = 0; if (f->weave) { const float d = smf_weave_at(f->weave, gv_mul(gv_sub(P, f->ctr), f->q.s / f->D), N, s, &own), g = expf(own * fminf(fmaxf(d, -1.6f), 1)); for (int e = 0; e < 3; e++) c[e] = fminf(c[e] * g, 1); }
+    if (f->weave) smf_weave_tame(f->weave, c);
     double bw = 0; float bc[3] = {0};
     for (int k = 0; k < 4; k++) {
         if ((k & 1 && !f->mx) || (k & 2 && !f->mz)) continue; GV3 p = P, n = N; if (k & 1) { p.x = 2 * f->ctr.x - p.x; n.x = -n.x; } if (k & 2) { p.z = 2 * f->ctr.z - p.z; n.z = -n.z; } const double face = gv_dot(n, gv_norm(gv_sub(f->eye, p))); if (face < (f->weave ? .02 : .22)) continue;

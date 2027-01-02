@@ -5,8 +5,9 @@
  * igual em toda parte, como pelo: couro com vinco e costura, pano e pele ficam como estao (repetidos, os vincos viravam uma colcha de retalhos). */
 enum { SMF_PICK = 24, SMF_STUFF = 12 };
 typedef struct { float key[3], rms, full, amp; int n, at[SMF_PICK][2]; } SmfStuff;      /* key: a cor da rede; amp 0..1: quanto do desenho vai */
-typedef struct SmfWeave { int w, h, n; float r, *d; SmfStuff m[SMF_STUFF]; } SmfWeave;      /* full: quanto do contraste sobra nos cantos mais lisos do pedaco. d: log da claridade sobre a media em volta; r: raio do pedaco, em pontos da foto */
-static void smf_weave_free(SmfWeave *w) { if (w) { free(w->d); free(w); } }
+enum { SMF_HUE = 48 };
+typedef struct SmfWeave { int w, h, n; float r, *d, (*hue)[2]; SmfStuff m[SMF_STUFF]; } SmfWeave;      /* full: quanto do contraste sobra nos cantos mais lisos do pedaco. d: log da claridade sobre a media em volta; r: raio do pedaco, em pontos da foto */
+static void smf_weave_free(SmfWeave *w) { if (w) { free(w->d); free(w->hue); free(w); } }
 static int smf_float_cmp(const void *a, const void *b) { const float x = *(const float *)a, y = *(const float *)b; return x < y ? -1 : x > y; }
 /* um pedaco de lado 2r em 4 x 4 partes: o contraste da quarta mais lisa sobre o do todo. Pelo: .62 a .69; couro, pano e costura: .28 a .53 (medido em 16 recortes) */
 static float smf_weave_full(const float *d, int W, int x, int y, int r, float rms) {
@@ -46,4 +47,20 @@ static float smf_weave_at(const SmfWeave *w, GV3 p, GV3 n, const float *s, float
     *k = 0; if (!M || !M->n || !(M->amp > 0)) return 0; *k = M->amp * (float)si_clamp((.12 - bd) / .04, 0, 1); const double a[3] = {pow(fabs(n.x), 4), pow(fabs(n.y), 4), pow(fabs(n.z), 4)}; float o = 0, q = 0;
     for (int e = 0; e < 3; e++) { const float g = (float)(a[e] / (a[0] + a[1] + a[2] + 1e-12)); if (g < .02f) continue; const float x = (float)(e == 0 ? (n.x > 0 ? -p.z : p.z) : e == 1 ? p.x : n.z < 0 ? -p.x : p.x), y = (float)(e == 1 ? (n.z < 0 ? -p.z : p.z) : -p.y); o += g * smf_weave_flat(w, M, x, y, (unsigned)(e * 2 + ((e == 0 ? n.x : n.z) < 0))); q += g * g; }
     return o / sqrtf(fmaxf(q, 1e-9f));
+}
+/* as cores que a foto tem, sem a claridade: numa pessoa, cor que o desenho nao tem em lugar nenhum (o salto verde de uma bota marrom) e invencao da rede.
+ * Uma tabela por (r, g) / soma diz, para cada tom, para onde ele vai: fica, se a foto o tem por perto; senao, o tom mais perto que ela tem */
+static void smf_weave_hues(SmfWeave *w, const float *rgb, const float *far, float lim) {
+    enum { B = SMF_HUE }; double *n = xalloc(B * B, sizeof *n), all = 0; w->hue = xalloc(B * B, sizeof *w->hue);
+    for (size_t i = 0, N = (size_t)w->w * w->h; i < N; i++) { if (!(far[i] > lim)) continue; const float *c = rgb + 3 * i, s = c[0] + c[1] + c[2]; if (s < .35f) continue; n[(int)(c[1] / s * (B - 1) + .5f) * B + (int)(c[0] / s * (B - 1) + .5f)]++; all++; }
+    for (int y = 0; y < B; y++) for (int x = 0; x < B; x++) {
+        double b = 1e9, c = 1e9; int at = -1, big = -1; for (int k = 0; k < B * B; k++) if (n[k] > 3e-3 * all) { const double d = hypot(k % B - x, k / B - y), e = d / pow(n[k] / all, .4); if (d < b) { b = d; at = k; } if (e < c) { c = e; big = k; } } float *o = w->hue[y * B + x]; o[0] = (float)x; o[1] = (float)y; if (at < 0 || b <= .7) continue;
+        const double t = si_clamp(b - .7, 0, 1), q = si_clamp((b - 2) / .8, 0, 1); o[0] += (float)(t * ((1 - q) * (at % B) + q * (big % B) - x)); o[1] += (float)(t * ((1 - q) * (at / B) + q * (big / B) - y));      /* longe de tudo: vale o tom mais presente, e nao um cinza raro que por acaso e o mais perto */
+    }
+    free(n);
+}
+static void smf_weave_tame(const SmfWeave *w, float *c) {      /* c: linear */
+    enum { B = SMF_HUE }; float s[3]; for (int e = 0; e < 3; e++) s[e] = smf_enc1(fminf(fmaxf(c[e], 0), 1)); const float a = s[0] + s[1] + s[2]; if (!w->hue || a < .12f) return; const float x = s[0] / a * (B - 1), y = s[1] / a * (B - 1); const int X = (int)fminf(x, B - 2), Y = (int)fminf(y, B - 2); const float u = x - (float)X, v = y - (float)Y; float q[2] = {0, 0};
+    for (int k = 0; k < 4; k++) { const float g = (k & 1 ? u : 1 - u) * (k & 2 ? v : 1 - v); const float *o = w->hue[(Y + (k >> 1)) * B + X + (k & 1)]; q[0] += g * (o[0] - (float)(X + (k & 1))); q[1] += g * (o[1] - (float)(Y + (k >> 1))); } if (fabsf(q[0]) + fabsf(q[1]) < .05f) return;
+    const float r = fmaxf(x + q[0], 0) / (B - 1), g = fmaxf(y + q[1], 0) / (B - 1), h[3] = {r, g, fmaxf(1 - r - g, 0)}, l0 = .3f * s[0] + .59f * s[1] + .11f * s[2], l1 = .3f * h[0] + .59f * h[1] + .11f * h[2]; for (int e = 0; e < 3; e++) c[e] = smf_lin1(fminf(h[e] * l0 / fmaxf(l1, 1e-4f), 1));
 }
