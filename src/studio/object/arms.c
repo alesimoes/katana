@@ -17,8 +17,8 @@ static ArS ar_at(const ArP *p, double v) {
 typedef struct { int mat; const char *name; double size; const char *prompt; } ArTile;      /* size: metros que a imagem cobre */
 #define AR_FLAT ", macro photograph seen flat from straight above, the surface fills the whole frame edge to edge, even shadowless studio light, no glare, no objects, no border, no background"
 static const ArTile AR_TILES[] = {
-    {ARM_WOOD, "wood", .16, "pale ash wood of an arrow shaft, fine straight vertical grain, lightly oiled, matte" AR_FLAT},
-    {ARM_DARKWOOD, "darkwood", .16, "dark reddish brown oiled yew wood of a longbow, straight vertical grain, small knots, worn satin finish" AR_FLAT},
+    {ARM_WOOD, "wood", .16, "honey coloured seasoned pine wood, warm light brown, fine straight vertical grain, lightly oiled, matte" AR_FLAT},
+    {ARM_DARKWOOD, "darkwood", .16, "walnut brown oiled yew wood of an old longbow, straight vertical grain, low contrast, worn satin finish" AR_FLAT},
     {ARM_LEATHER, "leather", .09, "worn brown vegetable tanned leather, fine pores, creases and darker patches" AR_FLAT},
     {ARM_IRON, "iron", .11, "dark forged iron, subtle hammer marks, scratches and slight oxidation" AR_FLAT},
     {ARM_STEEL, "steel", .14, "polished weapon steel with fine vertical brushing and small scratches, neutral grey" AR_FLAT},

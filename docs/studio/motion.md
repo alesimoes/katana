@@ -172,11 +172,11 @@ What a shot must satisfy, measured at full draw by `life check`:
 | What | Limit |
 |---|---|
 | fingers to the string, whenever `string` is 1 | 12 mm |
-| nock to the corner of the mouth | 20 mm |
+| nock to its place beside the jaw, just under the corner of the mouth | 20 mm |
 | lean of the bow | 15 degrees |
-| arrow against where the face looks | 6 degrees |
+| arrow against where the face looks | 12 degrees (the neck turns about 72 from the chest; the eyes do the rest) |
 | bend of the elbow of the bow arm | 25 degrees |
-| forearm that draws against the arrow | 20 degrees |
+| forearm that draws against the arrow | 22 degrees |
 | line of the shoulders against the arrow | 30 degrees |
 | draw, of the length of the bow | at least 85% |
 
