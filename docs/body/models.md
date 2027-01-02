@@ -18,9 +18,12 @@ movement and pictures, use `StudioCharacter` ([generate.md](../studio/generate.m
 
 `katana body head body.glb head.glb out.glb`: the network that makes a whole figure gives its face few points. A head made from a close portrait is scaled and placed over the head of the body (closest points, no rotation: both face +Z), the old head, neck and bare skin of the neckline are cut away, and both go into one file with their own textures. The head piece is a short bust (`rig_bust.c`): head, all the hair, neck, trapezius, tops of the shoulders and collarbones. Its base hides inside the clothes, so there is no seam on the neck:
 
-- skin and hair are told apart by the two colors of the piece itself (middle of the face, top of the head);
-- below the chin, skin that is outside the clothes, or less than 0.6% of the height under them, is moved inside; what cannot be moved is cut off and counted in the note;
-- the nape and the back of the bust, which the drawing does not show, take the color of the skin in front at the same height (their own material, `nape_skin`);
+- skin and hair are told apart by the two colors of the piece itself (middle of the face, top of the head); a braid that hangs below the bust is followed as a tube up to the chin, and the tip of a shoulder that touches it is told from it by color, measured on the loose part of the braid;
+- below the chin, skin that is outside the clothes, or less than 0.6% of the height under them, is moved inside; what cannot be moved, or stays just over the clothes at the shoulders, is cut off and counted in the note;
+- at the bottom of an open neckline the chest slopes forward until it touches the clothes from inside, so that no gap shows from above;
+- a braid that runs into the clothes is lifted over them, slice by slice, by the mean depth of each slice;
+- a standing collar higher than the cut stays on the body; loose chips of the old hair and neck above the cut are left out;
+- the nape and the back of the bust, which the drawing does not show, take the color of the skin in front at the same height (their own material, `nape_skin`); bare specks surrounded by dark hair take the color of the nearest hair;
 - below the chin the hair is a separate part (`extras.piece`: `head` or `bust`), so that it swings while the skin stays with the clothes.
 
 ## A skeleton on a figure without one
