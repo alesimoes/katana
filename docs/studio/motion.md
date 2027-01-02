@@ -263,7 +263,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - `life check` is clean on the dressed woman with braids used as the reference. Other bodies still go past a limit in some movements: 4 of 335 on the grey figure (the full draw of the bow), 14 on a dressed man, 43 on a modern dressed figure (gun and crossbow poses, shoulder twist in `dive` and the keeper dives, floor in `roll` and `die`).
 - Palm skin up to 15 mm inside a handle passes the check: it is the flesh pressed by the grip, and closer hands looked worse.
 - `pole_sweep` turns about 130 degrees, not a full circle: a wider one opens the second hand or makes it jump. `heavy_swing` passes the front with the head of the weapon raised, not level.
-- `surrender_kneel` ends with the forearms across the face instead of the hands behind the head. The check does not see it.
+- `surrender_kneel` ends with the hands beside the head, 5 to 10 cm from it, not clasped behind.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
 - `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.
