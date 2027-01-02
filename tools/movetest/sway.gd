@@ -25,7 +25,7 @@ func _init() -> void:
 		s.set_bone_rest(i, m)
 	s.reset_bone_poses()
 	var w: SkeletonModifier3D = load("res://scripts/sway.gd").new()
-	if not w.setup(s, null):
+	if not w.setup(s, null, t.coat if t.get("coat") else {}):
 		print("no cloth bones")
 		quit(1)
 		return

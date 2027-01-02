@@ -20,7 +20,7 @@ export class Actor {
 		this.arms = {}; if (this.facts) for (const w of this.facts.weapons) this.forge(w); this.gear = {}; if (this.facts) for (const n of this.facts.gear || []) this.fetch(n);
 		view.gl.things.push(...this.things);
 		const R = mover.horse ? null : mover.game.rules.sway, r = this.rest();
-		this.sway = R && R.on !== false ? new Sway(glb.nodes.map(x => x.name), glb.nodes.map(x => x.up), r.P, r.Q, R) : null;      // capa, saia e cabelo que balancam
+		this.sway = R && R.on !== false ? new Sway(glb.nodes.map(x => x.name), glb.nodes.map(x => x.up), r.P, r.Q, R, this.facts ? this.facts.sway : null) : null;      // capa, saia e cabelo que balancam
 		if (this.sway && !this.sway.nets.length) this.sway = null;
 	}
 	rest() { for (const x of this.g.nodes) { this.lt[x.i] = x.t; this.lq[x.i] = x.q; } this.globals(); return { P: [...this.gp], Q: [...this.gq] }; }
