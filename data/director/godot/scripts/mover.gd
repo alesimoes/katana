@@ -4,6 +4,7 @@ extends CharacterBody3D
 static var RULES: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))      # as regras, iguais em todo motor
 static var STEP: float = RULES.move.step
 const Sway := preload("res://scripts/sway.gd")      # capa, saia e cabelo que balancam
+const Far := preload("res://scripts/far.gd")      # as copias leves, de longe
 
 var id := ""
 var info := {}
@@ -50,6 +51,7 @@ func _show(key: String, data: Dictionary) -> void:
 		model = load(path).instantiate()
 		model.rotation.y = PI      # um modelo de pessoa olha para +Z
 		add_child(model)
+		Far.attach(model)
 		_find_clips(model)
 	else:
 		_stand_in(String(data.get("name", key)), data.get("role", "") == "enemy")

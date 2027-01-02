@@ -3,6 +3,7 @@ extends CharacterBody3D
 # As mesmas regras de horse.js (navegador). Cavalo e cavaleiro tem a mesma origem; tocar o mesmo andamento no mesmo instante os mantem juntos. Frente em -Z.
 
 const RULES := preload("res://scripts/mover.gd").RULES
+const Far := preload("res://scripts/far.gd")      # as copias leves, de longe
 const OF := {"ready": "ride_bow_ready", "nock": "ride_bow_nock", "aim": "ride_bow_draw", "hold": "ride_bow_aim", "shoot": "ride_bow_release"}
 
 var id := ""
@@ -70,6 +71,7 @@ func build(key: String, data: Dictionary, show_model: bool) -> void:
 		model = load(path).instantiate()
 		model.rotation.y = PI
 		add_child(model)
+		Far.attach(model)
 		for n in model.find_children("*", "AnimationPlayer", true, false):
 			anim = n
 		if anim:

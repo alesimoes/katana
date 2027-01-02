@@ -3,6 +3,7 @@ import { add, axisX, axisZ, clamp, lerp, mad, mix, mmul, norm, qaxis, qmul, qrot
 import { ball, Renderer } from "./gl.js";
 import { readGlb, worlds } from "./gltf.js";
 import { Actor } from "./actor.js";
+import { Far } from "./far.js";
 import { say } from "./words.js";
 import { Sound } from "./sound.js";
 
@@ -34,13 +35,13 @@ export class View {
 		this.hud.loading(null);
 	}
 	group(mesh, list) { const g = { mesh, list, ball: list.map(m => ball(mesh, m)), data: list.length > 1 ? new Float32Array(16 * list.length) : null }; this.gl.scenes.push(g); return g; }
-	dropCar(e) { this.forget(e.things); if (e.actor) e.actor.remove(); }
+	dropCar(e) { this.forget(e.things); if (e.far) e.far.gone = true; if (e.actor) e.actor.remove(); }
 	forget(things) { const s = new Set(things); this.gl.things = this.gl.things.filter(t => !s.has(t)); }
 	async enter(n) {
 		const a = { stand: true, remove: () => { a.gone = true; } }; this.actors.set(n, a);
-		const g = (this.game.data.characters[n.bodyOf] || n.info).model ? await this.model(`assets/${n.bodyOf}.glb`) : null;
+		const info = this.game.data.characters[n.bodyOf] || n.info, g = info.model ? await this.model(`assets/${n.bodyOf}.glb`) : null;
 		if (a.gone) return;
-		this.actors.set(n, g ? new Actor(this, g, n) : new Plain(this, n));
+		this.actors.set(n, g ? new Actor(this, g, n, `assets/${n.bodyOf}`, info.lods) : new Plain(this, n));
 	}
 	leave(n) { const a = this.actors.get(n); if (a) a.remove(); this.actors.delete(n); this.hud.tag(n, null); }
 	sky(hour, weather) {
@@ -62,8 +63,9 @@ export class View {
 		const e = { things: [], c }; this.cars.set(c.id, e);
 		const g = c.info.model ? await this.model(`assets/${c.id}.glb`) : null;
 		if (this.cars.get(c.id) !== e) return;
-		if (g && c.horse) { e.actor = new Actor(this, g, c); return; }      // pele e esqueleto, como uma pessoa
-		if (g) { e.g = g; e.things = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], node: x.i, m: new Float32Array(16), ball: [0, 0, 0, 1] })); }
+		if (g && c.horse) { e.actor = new Actor(this, g, c, `assets/${c.id}`, c.info.lods); return; }      // pele e esqueleto, como uma pessoa
+		const part = (p, level) => p.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: p.meshes[x.mesh], node: level ? g.nodes.findIndex(y => y.name === x.name) : x.i, m: new Float32Array(16), ball: [0, 0, 0, 1], level, on: !level })).filter(t => t.node >= 0);
+		if (g) { e.g = g; e.things = part(g, 0); e.far = new Far(this, `assets/${c.id}`, c.info.lods, g, (p, level) => { const l = part(p, level); e.things.push(...l); this.gl.things.push(...l); return l.length > 0; }); }
 		else { const L = c.info.low, H = c.info.high; e.box = [[0.34, 0.4], [0.72, 0.34]].map(([y, h], k) => { const t = { mesh: box(this.gl, (H[0] - L[0]) * (k ? 0.84 : 1), (H[1] - L[1]) * h, (H[2] - L[2]) * (k ? 0.5 : 1), [0.09, 0.11, 0.15]), y: L[1] + (H[1] - L[1]) * y, m: null, ball: null }; return t; }); e.things = e.box; }
 		this.gl.things.push(...e.things);
 	}
@@ -72,7 +74,7 @@ export class View {
 		const c = e.c, root = trs(c.pos, qmul(qaxis(UP, c.yaw), qmul(qaxis([1, 0, 0], c.pitch), qaxis([0, 0, 1], c.roll))), [1, 1, 1]);
 		if (e.g) {
 			const local = {}; for (const x of e.g.nodes) if (x.name in c.info.wheels) local[x.i] = trs(x.t, qmul(x.name.endsWith("f") ? qaxis(UP, c.steer) : [0, 0, 0, 1], qmul(qaxis([1, 0, 0], -c.spin), x.q)), x.s);
-			const w = worlds(e.g, root, local); for (const t of e.things) { t.m = w[t.node]; t.ball = ball(t.mesh, t.m); }
+			const w = worlds(e.g, root, local), level = e.far.look(c.pos); for (const t of e.things) { t.on = t.level === level; if (!t.on) continue; t.m = w[t.node]; t.ball = ball(t.mesh, t.m); }
 		} else if (e.box) for (const t of e.box) { t.m = mmul(root, trs([0, t.y, 0], [0, 0, 0, 1], [1, 1, 1])); t.ball = ball(t.mesh, t.m); }
 	}
 	async item(l) {
@@ -80,7 +82,8 @@ export class View {
 		const life = this.game.player.life, own = this.game.data.items[l.item].model, blade = !own && life && (life.facts.carry || {})[l.item];      // arma sem modelo proprio: a mesma que vai para a mao
 		const g = own ? await this.model(`assets/${l.item}.glb`) : blade ? await this.model(`assets/weapons/${blade}.glb`) : null;
 		if (this.loot.get(l) !== e) return;
-		if (g) { const w = worlds(g, own ? trs(l.pos, [0, 0, 0, 1], [1, 1, 1]) : trs(mad(l.pos, UP, 0.78), qmul(qaxis(UP, 0.6), qaxis([1, 0, 0], 3.0)), [1, 1, 1])); e.things = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], m: w[x.i], ball: ball(g.meshes[x.mesh], w[x.i]) })); }
+		if (g) { const root = own ? trs(l.pos, [0, 0, 0, 1], [1, 1, 1]) : trs(mad(l.pos, UP, 0.78), qmul(qaxis(UP, 0.6), qaxis([1, 0, 0], 3.0)), [1, 1, 1]), part = (p, level) => { const w = worlds(p, root); return p.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: p.meshes[x.mesh], m: w[x.i], ball: ball(p.meshes[x.mesh], w[x.i]), level, on: !level })); }; e.things = part(g, 0);
+			if (own) e.far = new Far(this, `assets/${l.item}`, this.game.data.items[l.item].lods, g, (p, level) => { if (this.loot.get(l) !== e) return false; const q = part(p, level); e.things.push(...q); this.gl.things.push(...q); return q.length > 0; }); }
 		else { const m = trs(mad(l.pos, UP, 0.7), [0, 0, 0, 1], [1, 1, 1]); this.dot = this.dot || round(this.gl, 0.12, 0.24, { base: [1, 0.85, 0.5, 1], glow: [2.5, 1.7, 0.7] }); e.things = [{ mesh: this.dot, m, ball: ball(this.dot, m) }]; }
 		this.gl.things.push(...e.things);
 	}
@@ -97,6 +100,7 @@ export class View {
 		if (!this.actors.has(g.player)) this.enter(g.player);
 		for (const c of g.cars.values()) if (!this.cars.has(c.id) || this.cars.get(c.id).c !== c) { if (this.cars.has(c.id)) this.dropCar(this.cars.get(c.id)); this.car(c); }
 		for (const e of this.cars.values()) this.drawCar(e);
+		for (const e of this.loot.values()) if (e.far) { const n = e.far.look(e.l.pos); for (const t of e.things) t.on = t.level === n; }
 		this.same(this.loot, g.loot, l => this.item(l)); this.same(this.shots, g.shots, s => this.shot(s));
 		for (const e of this.shots.values()) if (e.g) {      // a ponta do modelo e +Y
 			const y = e.s.dir, x = norm(Math.abs(y[1]) > 0.999 ? [1, 0, 0] : [-y[2], 0, y[0]]), z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];

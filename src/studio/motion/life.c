@@ -379,7 +379,11 @@ static int mvl_bag(const char *file, const char *dir, const char *id) {
     sj_free(x); if (!ok) { si_fail("check the folder and the free space", "cannot write in %.300s", dir); return mvl_say(); } printf("life in the game: %s, %d weapon models, %d things\n", id, n, ng); return 0;
 }
 static int mvl_scripts(const char *dir) { int ok = 1; char to[1400]; for (int i = 0; MV_FILES[i].path; i++) if (!strncmp(MV_FILES[i].path, "godot/", 6)) { StB t = {0}; stu_unb64(&t, MV_FILES[i].b64); snprintf(to, sizeof to, "%.1000s/scripts/%s", dir, MV_FILES[i].path + 6); ok &= stu_save(to, t.p, t.n); free(t.p); } if (!ok) { si_fail("check the folder and the free space", "cannot write in %.300s", dir); return mvl_say(); } return 0; }
-static int mvl_game(const char *file, const char *dir, const char *id) { const int rc = mvl_bag(file, dir, id); return rc ? rc : mvl_scripts(dir); }
+static int mvl_game(const char *file, const char *dir, const char *id) {
+    const int rc = mvl_bag(file, dir, id); if (rc) return rc; int n = 0; char from[1400], to[1400];
+    for (int k = 1; k < 6; k++) { snprintf(to, sizeof to, "%.900s/assets/%.200s_lod%d.glb", dir, id, k); if (n == k - 1 && stu_far(file, k, from, sizeof from) && mvl_copy(from, to)) n++; else remove(to); }      /* far.gd troca por elas de longe */
+    printf(n ? "copies for distance: %d, in assets/%.200s_lod1.glb...\n" : "no copies for distance beside the person: katana studio finish lods makes them\n", n, id); return mvl_scripts(dir);
+}
 static void mvl_hair(const char *from, const char *out) {      /* outro motor nao le .kgroom: os fios ao lado da pessoa entram no arquivo dos movimentos */
     char gr[1200]; snprintf(gr, sizeof gr, "%.1180s", from); char *d = strrchr(gr, '.'); if (!d || strcmp(d, ".glb")) return; snprintf(d, 8, ".kgroom"); if (access(gr, R_OK)) return;
     const char *const a[] = {"studio", "draw", "--glb", from, "--groom", gr, "--bake", out, NULL}; char *o = NULL; printf(mvl_run(a, &o) ? "hair: in the file, from %s\n" : "NOT DONE (tell the user): the hair of %s did not go into the file\n", gr); free(o);

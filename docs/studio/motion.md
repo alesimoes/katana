@@ -137,7 +137,7 @@ The small map turns with the camera: the player stays in the centre, what is ahe
 - **On the skeleton** (`life_touch.gd`): feet follow steps and slopes, the trunk aims up and down, the head looks at who is in front, and the arms can do one thing while the legs do another.
 - People of the same side do not hit each other. Without a screen the fight is the same, because the numbers come from `data/motion/<id>.json`.
 
-To use a person in another Godot game: `katana studio life game`, then a `CharacterBody3D` with `life.gd` as a child, `setup(body, id, model)`, and `tick()` in each physics step. `scripts/mover.gd` of a built game is the example.
+To use a person in another Godot game: `katana studio life game`, then a `CharacterBody3D` with `life.gd` as a child, `setup(body, id, model)`, and `tick()` in each physics step. The copies for distance beside the person go to `assets/<id>_lodN.glb`, and `setup` makes them swap by themselves (`scripts/far.gd`). `scripts/mover.gd` of a built game is the example.
 
 ## Data: a new strike, style or weapon
 

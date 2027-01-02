@@ -22,8 +22,8 @@ static int fv_beside(const char *glb, const char *tail, char *o, size_t cap) { c
 static int fv_models(const char *glb, int vehicle, FvModel *top, FvSay *s) {
     if (!fv_load(glb, top, s)) return 0;
     if (vehicle) fv_vehicle(top, "near model (_hi)", 1, s); else fv_say(s, 0, "model: %ld triangles, %ld vertices, %d materials, %d textures, %.2f x %.2f x %.2f m (width, height, length)", top->tris, top->verts, top->nmat, top->nimg, top->hi[0] - top->lo[0], top->hi[1] - top->lo[1], top->hi[2] - top->lo[2]);
-    char p[4200], t[20]; long prev = top->tris; int k = 1; FvModel m;
-    for (; k <= 4; k++) { snprintf(t, sizeof t, "_lod%d.glb", k); if (!fv_beside(glb, t, p, sizeof p)) break; char w[40]; snprintf(w, sizeof w, "distance level %d", k); if (!fv_load(p, &m, s)) continue; if (k == 1 && vehicle) fv_vehicle(&m, "main model (_lod1)", 0, s); else fv_say(s, 0, "%s: %ld triangles, %ld vertices", w, m.tris, m.verts); if (m.tris >= prev) fv_say(s, 1, "%s is not lighter than the one before", w); prev = m.tris; fv_free(&m); }
+    char p[4200]; long prev = top->tris; int k = 1; FvModel m;
+    for (; k <= 4; k++) { if (!stu_far(glb, k, p, sizeof p)) break; char w[40]; snprintf(w, sizeof w, "distance level %d", k); if (!fv_load(p, &m, s)) continue; if (k == 1 && vehicle) fv_vehicle(&m, "main model (_lod1)", 0, s); else fv_say(s, 0, "%s: %ld triangles, %ld vertices", w, m.tris, m.verts); if (m.tris >= prev) fv_say(s, 1, "%s is not lighter than the one before", w); prev = m.tris; fv_free(&m); }
     if (k == 1 && (vehicle || top->tris > 5000)) fv_say(s, 1, "no copies for distance (<model>_lod1.glb to _lod4.glb): the full model is drawn from far away");
     if (!fv_beside(glb, "_col.glb", p, sizeof p)) { if (vehicle) fv_say(s, 2, "no collision model (%s): a vehicle without collision crashes the game or falls through the ground", p); else fv_say(s, 1, "no collision model (<model>_col.glb): the solids written in the file, or else its lightest copy, are the collision"); }
     else if (fv_load(p, &m, s)) { fv_say(s, 0, "collision: %ld triangles", m.tris); if (m.tris > 4000) fv_say(s, 1, "collision with %ld triangles: use a few simple solids", m.tris); for (size_t i = 0; vehicle && i < sizeof FV_NEED / sizeof *FV_NEED; i++) { int has = 0; const FvNode *b = fv_node(&m, FV_NEED[i]); for (int j = 0; b && j < m.nn; j++) has |= m.n[j].mesh >= 0 && m.n[j].parent == (int)(b - m.n); if (!has) fv_say(s, 2, "collision: nothing hangs on %s", FV_NEED[i]); } fv_free(&m); }
@@ -83,9 +83,9 @@ static void fv_selfcol(const FvSrc *g, int level, FvSols *c, FvSay *s) {
 }
 /* os arquivos do jogo: malhas, texturas, colisao. want recebe os triangulos gravados; tx, as texturas como entraram */
 static int fv_build(const char *glb, const char *dir, const char *name, int prop, const FvModel *m, double mass, FzParts *P, FvTexs *tx, FvSay *s) {
-    FvSrc g, x; FvSkel k = {0}; FvSols c = {0}; char p[4200], t[20], sign[4200], er[200] = "", q[90]; int lods = 0, ok = 0, own = 0; P->n = 1; if (!prop) fk_vehicle(m, &k); const FvSkel *kp = prop ? NULL : &k;
+    FvSrc g, x; FvSkel k = {0}; FvSols c = {0}; char p[4200], sign[4200], er[200] = "", q[90]; int lods = 0, ok = 0, own = 0; P->n = 1; if (!prop) fk_vehicle(m, &k); const FvSkel *kp = prop ? NULL : &k;
     if (!fs_load(glb, kp, !prop, 1, &g, s)) { free(k.b); fs_free(&g); return 0; } if (!prop) fk_boot(&k, &g);
-    for (; lods < 4; lods++) { snprintf(t, sizeof t, "_lod%d.glb", lods + 1); if (!fv_beside(glb, t, p, sizeof p)) break; if (!fs_load(p, kp, !prop, 1, &x, s)) { fs_free(&x); break; } fs_join(&g, &x, lods + 1); }
+    for (; lods < 4; lods++) { if (!stu_far(glb, lods + 1, p, sizeof p)) break; if (!fs_load(p, kp, !prop, 1, &x, s)) { fs_free(&x); break; } fs_join(&g, &x, lods + 1); }
     if (fv_beside(glb, "_col.glb", p, sizeof p)) { if (fs_load(p, kp, !prop, 0, &x, s)) fb_solids(&x, kp, !prop, prop, &c, s); fs_free(&x); }
     else if (prop && !fvi_exact(glb, &g, &c)) { own = 1; fv_selfcol(&g, lods, &c, s); }
     if (prop && c.n > 250) fvi_merge(&c);

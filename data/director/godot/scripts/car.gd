@@ -1,6 +1,8 @@
 extends VehicleBody3D
 # Um veiculo dirigivel. Rodas, medidas e massa vem do modelo (data/game.json); frente em -Z, como nos arquivos do estudio.
 
+const Far := preload("res://scripts/far.gd")      # as copias leves, de longe
+
 var id := ""
 var info := {}
 var rider: Node3D
@@ -33,6 +35,7 @@ func build(key: String, data: Dictionary, show_model: bool) -> void:
 	if show_model and data.get("model", false) and ResourceLoader.exists(path):
 		scene = load(path).instantiate()
 		add_child(scene)
+		Far.attach(scene)      # antes de as rodas sairem dele
 	for key2 in data.wheels:
 		var at := v3(data.wheels[key2])
 		var w := VehicleWheel3D.new()

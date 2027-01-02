@@ -1,6 +1,8 @@
 /* ---------- studio/import/gltf.c: leitura de glTF 2.0 (.glb e .gltf) e escrita de .glb ----------
  * O arquivo vem de fora: todo indice, tamanho e deslocamento e conferido antes de usar. Os nos sao resolvidos: a malha sai no espaco do
  * modelo, na pose de descanso; varias peles viram um esqueleto so. Formas (morph targets) sao deixadas de fora, com aviso. */
+/* quem pede poe aqui a largura: linhas (fios de cabelo) entram como fitas dessa largura, e o material delas fica em g_si_line_mat. 0 = ficam de fora */
+static double g_si_lines; static char g_si_line_mat[64];
 typedef struct { SiJ j; uint8_t **buf; size_t *bn; int nb; int *acc, na, *view, nv; } SiG;
 static uint8_t *si_b64(const char *s, size_t *n) {      /* base64 -> bytes novos; para no primeiro sinal de fim */
     uint8_t *o = xalloc(strlen(s) / 4 * 3 + 4, 1); size_t k = 0; uint32_t a = 0; int b = 0;
@@ -130,7 +132,7 @@ static int si_gltf_body(SiG *g, SiModel *m) {
         const int i = ord[h], mi = si_jint(j, no[i], "mesh", -1), s = si_jint(j, no[i], "skin", -1); if (mi < 0) continue; if (mi >= nme || s >= nsk) { si_fail("export the model again", "node %d names a mesh or skin that does not exist", i); goto out; }
         const int obj = si_oadd(m, L[i].name), pr = si_jget(j, me[mi], "primitives"); if (s < 0) si_put3(m->O[obj].piv, si_col(&G[i], 3)); int hold = 0; for (int q = i; q >= 0; q = par[q]) if (bone[q] >= 0) { hold = bone[q]; break; }
         for (int q = pr >= 0 ? j->v[pr].kid : -1; q >= 0; q = j->v[q].next) {
-            const int mode = si_jint(j, q, "mode", 4), at = si_jget(j, q, "attributes"); if (mode < 4 || mode > 6) { si_note(m, "%s: lines and points are not kept", m->O[obj].name); continue; }
+            const int mode = si_jint(j, q, "mode", 4), at = si_jget(j, q, "attributes"); const int strand = mode == 1 && g_si_lines > 0; if ((mode < 4 || mode > 6) && !strand) { si_note(m, "%s: lines and points are not kept", m->O[obj].name); continue; }
             if (si_jget(j, si_jget(j, q, "extensions"), "KHR_draco_mesh_compression") >= 0) { si_fail("export it without Draco compression", "the mesh is compressed with Draco, which this reader does not open"); goto out; }
             int n = 0, w = 0, n2 = 0, w2 = 0; double *P = si_acc(g, si_jint(j, at, "POSITION", -1), &n, &w), *A[5] = {0}, *ix = NULL; if (!P) goto out; if (w != 3) { free(P); si_fail("export the model again", "positions are not 3D"); goto out; }
             static const char *AN[5] = {"NORMAL", "TEXCOORD_0", "COLOR_0", "JOINTS_0", "WEIGHTS_0"}; int aw[5] = {0}, bad = 0;
@@ -160,7 +162,10 @@ static int si_gltf_body(SiG *g, SiModel *m) {
                     si_put3(x.p, p); si_put3(x.n, nr); si_vadd(m, &x);
                 }
                 for (int k = 0; k < 2 * ntg; k++) free(D[k]);
-                free(D); free(Dk); free(K); const int cnt = mode == 4 ? ni / 3 : ni - 2; long out_ = 0;
+                free(D); free(Dk); free(K); const int cnt = strand ? 0 : mode == 4 ? ni / 3 : ni - 2; long out_ = 0;
+                if (strand) { snprintf(g_si_line_mat, sizeof g_si_line_mat, "%s", m->M[mat].name); for (int t = 0; t + 1 < ni; t += 2) {      /* cada pedaco de fio vira uma fita deitada na superficie do cabelo */
+                    const double x0 = ix ? ix[t] : t, x1 = ix ? ix[t + 1] : t + 1; if (x0 < 0 || x1 < 0 || x0 >= n || x1 >= n) { out_++; continue; } SiVx e[2] = {m->V[base + (int)x0], m->V[base + (int)x1]}; const SiV d = si_sub(si_f3(e[1].p), si_f3(e[0].p)); SiV o = si_unit(si_cross(d, si_f3(e[0].n))); if (si_len(o) < .5) o = si_unit(si_cross(d, si_v(0, 0, 1))); if (si_len(o) < .5) continue;
+                    const int b = m->nv; for (int c = 0; c < 4; c++) { SiVx v = e[c >> 1]; si_put3(v.p, si_add(si_f3(v.p), si_mul(o, (c & 1 ? .5 : -.5) * g_si_lines))); si_vadd(m, &v); } si_tadd(m, b, b + 1, b + 2, mat, obj); si_tadd(m, b + 1, b + 3, b + 2, mat, obj); } }
                 for (int t = 0; t < cnt; t++) { int e[3]; if (mode == 4) { e[0] = 3 * t; e[1] = e[0] + 1; e[2] = e[0] + 2; } else if (mode == 5) { e[0] = t; e[1] = t + 1 + (t & 1); e[2] = t + 2 - (t & 1); } else { e[0] = 0; e[1] = t + 1; e[2] = t + 2; }
                     double x[3]; int in = 1; for (int c = 0; c < 3; c++) { x[c] = ix ? ix[e[c]] : e[c]; if (x[c] < 0 || x[c] >= n) in = 0; } if (!in) { out_++; continue; } si_tadd(m, base + (int)x[0], base + (int)x[flip ? 2 : 1], base + (int)x[flip ? 1 : 2], mat, obj); }
                 if (out_) si_note(m, "%s: %ld triangles pointed to vertices that do not exist and were dropped", m->O[obj].name, out_);

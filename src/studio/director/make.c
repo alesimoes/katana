@@ -59,12 +59,13 @@ static int dr_state(const DrProj *p, int type, const StJ *t) {
     if (access(dr_glb(p, t->k), R_OK)) return DA_NONE; char *old = stu_slurp(dr_req(p, t->k), NULL); if (!old) return DA_READY;      /* arquivo posto a mao: vale */
     StJ *q = dr_request(type, t); StB b = {0}; sj_write(&b, q, 0); const int same = !strncmp(old, b.p, b.n); free(old); free(b.p); sj_free(q); return same ? DA_READY : DA_OLD;
 }
+static int dr_fresh(const char *made, const char *from) { struct stat a, b; return !stat(made, &a) && !stat(from, &b) && a.st_mtime >= b.st_mtime; }
 static int dr_copy(const char *from, const char *to) { size_t n; struct stat a, b; if (!stat(from, &a) && !stat(to, &b) && a.st_size == b.st_size && b.st_mtime >= a.st_mtime) return 1; char *t = stu_slurp(from, &n); const int ok = t && stu_save(to, t, n); free(t); return ok; }
 static int dr_bring(const DrProj *p, int type, const StJ *t, const char *model, char *note, size_t cap) {      /* o modelo do dono */
     struct stat st; char from[4500], to[4500], *o = NULL; snprintf(from, sizeof from, "%.4400s", model); if (stat(from, &st) && *model != '/') snprintf(from, sizeof from, "%s", dr_path(p, model));
     if (stat(from, &st)) { snprintf(note, cap, "cannot read the model %.200s. Give an existing file in model", model); return 0; }
     const size_t l = strlen(from); const int glb = l > 4 && !strcasecmp(from + l - 4, ".glb"); int whole = type == DR_PLACE || type == DR_ITEM; snprintf(to, sizeof to, "%s", dr_glb(p, t->k));
-    if (glb) for (int i = -1; i < 5; i++) { char a[4600], b[4600]; if (i < 0) { snprintf(a, sizeof a, "%.*s_col.glb", (int)l - 4, from); snprintf(b, sizeof b, "%.*s_col.glb", (int)strlen(to) - 4, to); } else { snprintf(a, sizeof a, "%.*s_lod%d.glb", (int)l - 4, from, i); snprintf(b, sizeof b, "%.*s_lod%d.glb", (int)strlen(to) - 4, to, i); } if (!access(a, R_OK)) { dr_copy(a, b); whole = 1; } }
+    if (glb) for (int i = -1; i < 5; i++) { char a[4600], b[4600]; if (i < 0) { snprintf(a, sizeof a, "%.*s_col.glb", (int)l - 4, from); snprintf(b, sizeof b, "%.*s_col.glb", (int)strlen(to) - 4, to); } else { if (!i || !stu_far(from, i, a, sizeof a)) snprintf(a, sizeof a, "%.*s_lod%d.glb", (int)l - 4, from, i); snprintf(b, sizeof b, "%.*s_lod%d.glb", (int)strlen(to) - 4, to, i); } if (!access(a, R_OK)) { dr_copy(a, b); whole = 1; } }
     if (glb && !whole) { DrGlb g; char e[300]; if (dg_open(&g, from, e, sizeof e)) { const StJ *an = sj_get(g.j, "animations"); for (const StJ *c = an ? an->kid : NULL; c; c = c->next) whole |= strstr(sj_s(c, "name", ""), "walk") != NULL; dg_close(&g); } }
     if (glb && whole) { snprintf(note, cap, "your model, copied"); return dr_copy(from, to); }
     char dir[4500]; snprintf(dir, sizeof dir, "%s", to); *strrchr(dir, '/') = 0; const char *const a[] = {"studio", "import", type == DR_CHAR ? "person" : type == DR_CAR ? "vehicle" : "model", from, "-o", dir, "--name", t->k, NULL};

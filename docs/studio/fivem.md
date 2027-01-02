@@ -34,7 +34,7 @@ fivem-resources=/srv/fivem/resources
 | File | Use |
 |---|---|
 | `<m>.glb` | the near model, with the bones of the game as nodes without mesh (`chassis`, `wheel_lf`, `door_dside_f`...), front at -Z, metres |
-| `<m>_lod1.glb` to `_lod4.glb` | copies for distance. For a vehicle, `_lod1` is the main file and `<m>.glb` becomes `_hi.yft` |
+| `<m>_lod1.glb` to `_lod4.glb` | copies for distance. For a vehicle, `_lod1` is the main file and `<m>.glb` becomes `_hi.yft`. When `<m>` ends in `_live` or `-live`, the copies named without that ending are found too |
 | `<m>_col.glb` | collision: convex solids hanging on the bones. Needed for a vehicle; without it a prop uses its lightest copy |
 | `<m>_sign_1.png` | livery drawn over the paint, where it is not transparent |
 

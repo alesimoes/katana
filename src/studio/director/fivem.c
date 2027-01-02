@@ -8,7 +8,6 @@ static void dr_lua(StB *b, const StJ *j, int ind) {
     else { StB t = {0}; if (ind >= 0) { dr_lua(&t, j, -1); if (ind > 0 && t.n <= 110) { sb_add(b, t.p, t.n); free(t.p); return; } free(t.p); }
         sb_s(b, "{"); for (const StJ *c = j->kid; c; c = c->next) { if (ind >= 0) sb_f(b, "\n%*s", ind + 2, ""); if (j->t == SJ_OBJ) { const StJ k = {SJ_STR, 0, c->k, NULL, NULL, NULL, NULL}; sb_s(b, "["); dr_lua(b, &k, -1); sb_s(b, "] = "); } dr_lua(b, c, ind < 0 ? -1 : ind + 2); if (c->next) sb_s(b, ind < 0 ? ", " : ","); } if (ind >= 0 && j->kid) sb_f(b, "\n%*s", ind, ""); sb_s(b, "}"); }
 }
-static int dr_fresh(const char *made, const char *from) { struct stat a, b; return !stat(made, &a) && !stat(from, &b) && a.st_mtime >= b.st_mtime; }
 /* um modelo -> recurso proprio; 1 = ha um recurso pronto */
 static int dr_fxmake(const DrProj *p, const char *id, const char *kind, const double *at, char *why, size_t cap) {
     char rel[200], dir[4500], fx[4600], glb[4500], pos[120], *o = NULL; snprintf(rel, sizeof rel, "fivem/%s", id); snprintf(dir, sizeof dir, "%s", dr_path(p, rel)); snprintf(fx, sizeof fx, "%s/fxmanifest.lua", dir); snprintf(glb, sizeof glb, "%s", dr_glb(p, id)); if (!at && dr_fresh(fx, glb)) return 1;

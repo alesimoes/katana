@@ -66,9 +66,21 @@ static void dr_sounds(DrProj *p, StB *out) {
     }
     if (bad) dr_say(out, "%d of %d sounds were not made, the game is silent there: %s\n", bad, (int)(sizeof S / sizeof *S), why);
 }
+/* as copias para longe de um modelo, ao lado dele no jogo: <id>_lod1.glb... As de quem se move saem do arquivo com os movimentos (os mesmos ossos, na mesma
+ * ordem; o cabelo dentro), e so se refazem quando ele muda. O que sobrou de antes sai. Devolve quantas ha */
+static int dr_copies(DrProj *p, const char *id, const char *from, int live, StB *out) {
+    char base[4500], a[4600], rel[300], *o = NULL; snprintf(base, sizeof base, "%.*s", (int)strlen(from) - 4, from); snprintf(a, sizeof a, "%.4400s_lod1.glb", base); int n = 0, bad = 0;
+    if (live && !dr_fresh(a, from)) { const char *const v[] = {"studio", "finish", "lods", from, base, NULL}; if (!dr_run(v, &o)) { char e[300]; dr_tail(o, "error", e, sizeof e); dr_say(out, "%s: no copies for distance, the full model is drawn from far away (%s)\n", id, e); for (int k = 1; k < 6; k++) { snprintf(a, sizeof a, "%.4400s_lod%d.glb", base, k); remove(a); } } free(o); }
+    for (int k = 1; k < 6; k++) { char to[4500]; snprintf(a, sizeof a, "%.4400s_lod%d.glb", base, k); snprintf(rel, sizeof rel, "game/assets/%s_lod%d.glb", id, k); snprintf(to, sizeof to, "%s", dr_path(p, rel)); if (!bad && n == k - 1 && !access(a, R_OK) && dr_copy(a, to)) n++; else { bad = 1; remove(to); } }
+    return n;
+}
+static void dr_nofar(const DrProj *p, const char *dir) {      /* tira de dir as copias para longe que o jogo nao tem mais */
+    char d[4500]; snprintf(d, sizeof d, "%s", dr_path(p, dir)); DIR *h = opendir(d); if (!h) return; struct dirent *e;
+    while ((e = readdir(h))) { const size_t n = strlen(e->d_name); char f[300], x[4800]; if (n < 9 || n > 200 || strncmp(e->d_name + n - 9, "_lod", 4) || strcmp(e->d_name + n - 4, ".glb")) continue; snprintf(f, sizeof f, "game/assets/%.200s", e->d_name); if (access(dr_path(p, f), F_OK)) { snprintf(x, sizeof x, "%s/%s", d, e->d_name); remove(x); } } closedir(h);
+}
 /* o jogo neutro, em <projeto>/game */
 static int dr_neutral(DrProj *p, StJ *game, StB *out) {
-    static const char *const G[] = {"places", "characters", "vehicles", "items"}; int bad = !dr_rules(p), real = 0, plain = 0, alive = 0; char rel[300], from[4500]; if (p->nerr) return 0; StB miss = {0}; sb_add(&miss, "", 0);
+    static const char *const G[] = {"places", "characters", "vehicles", "items"}; int bad = !dr_rules(p), real = 0, plain = 0, alive = 0, light = 0; char rel[300], from[4500]; if (p->nerr) return 0; StB miss = {0}; sb_add(&miss, "", 0);
     for (int g = 0; g < 4; g++) for (StJ *c = sj_get(game, G[g])->kid; c; c = c->next) {
         if (!g) { snprintf(rel, sizeof rel, "assets/%s/%s.ground", c->k, c->k); snprintf(from, sizeof from, "%s", dr_path(p, rel)); snprintf(rel, sizeof rel, "game/data/%s.ground", c->k); bad |= !dr_copy(from, dr_path(p, rel)); }
         if (!sj_d(c, "model", 0)) { dr_say(&miss, "%s%s", plain++ ? ", " : "", c->k); continue; }
@@ -82,12 +94,13 @@ static int dr_neutral(DrProj *p, StJ *game, StB *out) {
             if (who && why[0]) dr_say(out, "%s: %s\n", c->k, why);
         }
         snprintf(rel, sizeof rel, "game/assets/%s.glb", c->k); bad |= !dr_copy(from, dr_path(p, rel));
+        const int nf = !g ? 0 : dr_copies(p, c->k, from, g == 1 && sj_get(c, "life"), out); sj_del(c, "lods"); if (nf) { sj_set(c, "lods", sj_num(nf)); light++; }
     }
     dr_sounds(p, out);
     StB cr = {0}; dr_credits(p, &cr); if (cr.n) bad |= !stu_save(dr_path(p, "game/data/credits.txt"), cr.p, cr.n); else remove(dr_path(p, "game/data/credits.txt")); sj_set(game, "credits", sj_bool(cr.n > 0)); free(cr.p);
     bad |= !dr_savej(dr_path(p, "game/data/game.json"), game);
     if (bad) DR_ERR(p, "some files of the game could not be written in %s/game: check the folder and the free space", p->dir);
-    else { dr_say(out, "game: %ld missions, %d models", sj_len(sj_get(game, "missions")), real); if (alive) dr_say(out, ", %d people who move and fight by themselves", alive); sb_s(out, "\n"); if (plain) dr_say(out, "stand-ins, plain shapes until the model is made: %s\n", miss.p); }
+    else { dr_say(out, "game: %ld missions, %d models", sj_len(sj_get(game, "missions")), real); if (alive) dr_say(out, ", %d people who move and fight by themselves", alive); if (light) dr_say(out, ", %d with lighter copies for when they are far", light); sb_s(out, "\n"); if (plain) dr_say(out, "stand-ins, plain shapes until the model is made: %s\n", miss.p); }
     free(miss.p); return !bad && !p->nerr;
 }
 /* o programa do alvo e os dados dentro dele; o que o dono pode ter mudado fica */
@@ -99,7 +112,7 @@ static int dr_kit(DrProj *p, int t, const char *name, StB *out) {
     }
     if (!n) { DR_ERR(p, "this build has no files for %s; build with build.sh", dir); return 0; }
     char in[60]; snprintf(in, sizeof in, "%s%s", dir, t == DR_UNREAL ? "/Content/Katana" : ""); snprintf(rel, sizeof rel, "%s/data", in); bad |= !dr_tree(p, "game/data", rel); dr_only(p, in);
-    snprintf(rel, sizeof rel, "%s/%s", dir, t == DR_UNREAL ? "Import" : "assets"); bad |= !dr_tree(p, "game/assets", rel);
+    snprintf(rel, sizeof rel, "%s/%s", dir, t == DR_UNREAL ? "Import" : "assets"); bad |= !dr_tree(p, "game/assets", rel); dr_nofar(p, rel);
     snprintf(rel, sizeof rel, "%s/data/credits.txt", in); char *cr = stu_slurp(dr_path(p, "game/data/credits.txt"), NULL); if (cr) { char f[40]; snprintf(f, sizeof f, "%s/CREDITS.txt", dir); bad |= !stu_save(dr_path(p, f), cr, strlen(cr)); } else remove(dr_path(p, rel)); free(cr);
     if (t == DR_GODOT && dr_has_life()) { char into[4500], *o = NULL; snprintf(into, sizeof into, "%s", dr_path(p, dir)); const char *const a[] = {"studio", "life", "scripts", into, NULL}; if (!dr_run(a, &o)) { char e[300]; dr_tail(o, "error", e, sizeof e); DR_ERR(p, "%s", e); } free(o); }
     if (bad) DR_ERR(p, "some files could not be written in %s/%s: check the folder and the free space", p->dir, dir); else dr_say(out, "%s: wrote %s/%s\n", dir, p->dir, dir); return !bad && !p->nerr;

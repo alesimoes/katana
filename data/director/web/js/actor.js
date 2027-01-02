@@ -3,11 +3,12 @@ import { angle, clamp, lerp, lerpAngle, mad, mix, mmul, mput, norm, cross, dist,
 import { ball } from "./gl.js";
 import { worlds } from "./gltf.js";
 import { Sway, wind } from "./sway.js";
+import { Far } from "./far.js";
 
 const LEFT = [-1, 0, 0];      // a direita do corpo, no espaco do modelo (que olha para +Z)
 
 export class Actor {
-	constructor(view, glb, mover) {
+	constructor(view, glb, mover, path = "", lods = 0) {
 		this.view = view; this.g = glb; this.mover = mover; this.facts = mover.life ? mover.life.facts : null;
 		const n = glb.nodes.length; this.lt = glb.nodes.map(x => [...x.t]); this.lq = glb.nodes.map(x => [...x.q]); this.pt = this.lt.map(x => [...x]); this.pq = this.lq.map(x => [...x]);
 		this.gp = new Array(n); this.gq = new Array(n); this.gs = new Array(n).fill(1);
@@ -19,11 +20,18 @@ export class Actor {
 		for (const x of glb.nodes) if (x.mesh >= 0) this.things.push({ mesh: glb.meshes[x.mesh], node: x.i, skin: x.skin >= 0, m: new Float32Array(16), bones: x.skin >= 0 ? this.bones : null, ball: [0, 0, 0, 1] });
 		this.arms = {}; if (this.facts) for (const w of this.facts.weapons) this.forge(w); this.gear = {}; if (this.facts) for (const n of this.facts.gear || []) this.fetch(n);
 		view.gl.things.push(...this.things);
+		this.far = new Far(view, path, lods, glb, (g, n) => this.copy(g, n));
 		const R = mover.horse ? null : mover.game.rules.sway, r = this.rest();
 		this.sway = R && R.on !== false ? new Sway(glb.nodes.map(x => x.name), glb.nodes.map(x => x.up), r.P, r.Q, R, this.facts ? this.facts.sway : null) : null;      // capa, saia e cabelo que balancam
 		if (this.sway && !this.sway.nets.length) this.sway = null;
 	}
 	rest() { for (const x of this.g.nodes) { this.lt[x.i] = x.t; this.lq[x.i] = x.q; } this.globals(); return { P: [...this.gp], Q: [...this.gq] }; }
+	copy(g, level) {      // a malha de longe no mesmo esqueleto: os ossos tem de ser os mesmos, na mesma ordem
+		const s = g.skins[0], same = s && this.skin && s.joints.length === this.skin.joints.length && s.joints.every((j, k) => g.nodes[j].name === this.g.nodes[this.skin.joints[k]].name);
+		if (s && !same) { console.warn(`copy ${level} of ${this.mover.bodyOf || this.mover.id} has other bones: not used`); return false; }
+		const l = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], node: this.g.nodes.findIndex(y => y.name === x.name), skin: x.skin >= 0, m: new Float32Array(16), bones: x.skin >= 0 ? this.bones : null, ball: [0, 0, 0, 1], level, on: false })).filter(t => t.skin || t.node >= 0);
+		this.things.push(...l); this.view.gl.things.push(...l); return l.length > 0;
+	}
 	async forge(w) {
 		const make = async name => { const g = await this.view.model(`assets/weapons/${name}.glb`); if (!g || this.gone) return null; const l = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], node: x.i, m: new Float32Array(16), ball: [0, 0, 0, 1], on: false })); this.view.gl.things.push(...l); return { g, l }; };
 		const a = this.arms[w.name] = { w, hand: w.bone ? this.g.nodes.findIndex(x => x.name === w.bone) : -1, back: w.holster_bone ? this.g.nodes.findIndex(x => x.name === w.holster_bone) : -1 };
@@ -42,7 +50,7 @@ export class Actor {
 			this.view.gl.fill(a.bones, a.s.joints.length, a.data); const p = this.mover.pos; for (const t of a.l) { t.m = root; t.ball = [p[0], p[1] + 0.9, p[2], 3]; }
 		}
 	}
-	remove() { this.gone = true; for (const a of Object.values(this.gear || {})) { const mine = new Set(a.l); this.view.gl.things = this.view.gl.things.filter(t => !mine.has(t)); this.view.gl.gl.deleteTexture(a.bones); } const all = new Set([...this.things, ...Object.values(this.arms).flatMap(a => [...(a.body ? a.body.l : []), ...(a.ammo ? a.ammo.l : [])])]); this.view.gl.things = this.view.gl.things.filter(t => !all.has(t)); if (this.bones) this.view.gl.gl.deleteTexture(this.bones); }
+	remove() { this.gone = this.far.gone = true; for (const a of Object.values(this.gear || {})) { const mine = new Set(a.l); this.view.gl.things = this.view.gl.things.filter(t => !mine.has(t)); this.view.gl.gl.deleteTexture(a.bones); } const all = new Set([...this.things, ...Object.values(this.arms).flatMap(a => [...(a.body ? a.body.l : []), ...(a.ammo ? a.ammo.l : [])])]); this.view.gl.things = this.view.gl.things.filter(t => !all.has(t)); if (this.bones) this.view.gl.gl.deleteTexture(this.bones); }
 
 	sample(name, t, only = null, k = 1) {      // poe o clipe no instante t em lt e lq; only: so estes ossos, misturado por k
 		const c = this.g.clips[name];
@@ -138,7 +146,8 @@ export class Actor {
 			for (let k = 0; k < J.length; k++) { const i = J[k], s = this.gs[i]; trs(this.gp[i], this.gq[i], [s, s, s], t); mmul(t, this.skin.inv.subarray(16 * k, 16 * k + 16), this.data.subarray(16 * k, 16 * k + 16)); }
 			this.view.gl.fill(this.bones, J.length, this.data);
 		}
-		for (const t of this.things) { t.on = on; t.m = t.skin ? root : one(t.node); t.ball = t.skin ? [m.pos[0], m.pos[1] + 0.9, m.pos[2], 1.8] : ball(t.mesh, t.m); }
+		const level = this.far.look(m.pos);
+		for (const t of this.things) { t.on = on && (t.level || 0) === level; if (!t.on) continue; t.m = t.skin ? root : one(t.node); t.ball = t.skin ? [m.pos[0], m.pos[1] + 0.9, m.pos[2], 1.8] : ball(t.mesh, t.m); }
 		const l = m.life;
 		if (!l) return;
 		this.haul(root, on);

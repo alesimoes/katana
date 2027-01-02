@@ -10,6 +10,7 @@ signal did(what: String)                     # attack, block, dodge, shoot, stun
 const Touch := preload("res://scripts/life_touch.gd")
 const Shot := preload("res://scripts/life_shot.gd")
 const Sway := preload("res://scripts/sway.gd")
+const Far := preload("res://scripts/far.gd")      # as copias leves, de longe
 static var R: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))      # as regras, iguais em todo motor
 
 static var everyone: Array[Node] = []
@@ -112,6 +113,7 @@ func setup(owner_body: CharacterBody3D, id: String, model: Node3D) -> bool:
 	everyone = everyone.filter(func(n): return is_instance_valid(n))
 	everyone.append(self)
 	if model:
+		Far.attach(model, id)      # antes das armas e da moto: so o corpo tem copias para longe
 		_dress(model)
 	return true
 
