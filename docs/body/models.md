@@ -21,10 +21,12 @@ movement and pictures, use `StudioCharacter` ([generate.md](../studio/generate.m
 - skin and hair are told apart by the two colors of the piece itself (middle of the face, top of the head); a braid that hangs below the bust is followed as a tube up to the chin, and the tip of a shoulder that touches it is told from it by color, measured on the loose part of the braid;
 - below the chin, skin that is outside the clothes, or less than 0.6% of the height under them, is moved inside; what cannot be moved, or stays just over the clothes at the shoulders, is cut off and counted in the note;
 - at the bottom of an open neckline the chest slopes forward until it touches the clothes from inside, so that no gap shows from above;
-- a braid that runs into the clothes is lifted over them, slice by slice, by the mean depth of each slice;
+- a braid that runs into the clothes is lifted over them, slice by slice, by the mean depth of each slice, with the lift smoothed along the braid; the holes the network left under the braids are closed with triangles of plain hair color;
 - a standing collar higher than the cut stays on the body; loose chips of the old hair and neck above the cut are left out;
 - the nape and the back of the bust, which the drawing does not show, take the color of the skin in front at the same height (their own material, `nape_skin`); bare specks surrounded by dark hair take the color of the nearest hair;
 - below the chin the hair is a separate part (`extras.piece`: `head` or `bust`), so that it swings while the skin stays with the clothes.
+
+Weights around that piece (`body rig`): away from the neck, hair and shoulder skin that the network made as one surface come apart, so the braid does not pull strips out of the shoulder; the skin of the neck passes to the face over about 2 cm; a collar that stayed on the body follows the chest, not the face; over the shoulder the change from chest to arm is spread about 3 cm along the surface, so fur and pads do not open in points when the arm goes up. Long hair gets 2 chains of 6 bones.
 
 ## A skeleton on a figure without one
 

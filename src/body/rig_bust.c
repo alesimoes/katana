@@ -269,6 +269,50 @@ static void rf_lift(const RfMesh *B, const char *kb, RfMesh *C, const char *skin
 #undef RF_MOVE
     bd_free(w.d); bd_free(w.cloth); bd_free(w.by);
 }
+/* espalha os pesos pela superficie ate uma distancia de verdade (sigma, em metros), seja a malha fina ou grossa. rate: quanto cada ponto aceita; 0 = fica como esta; weld -1: ponto fora da conta */
+static void rf_spread(const RfMesh *M, const int *weld, int nu, float *w, int nb, const float *rate, double sigma) {
+    int *id = BD_NEW(int, nu), *of = BD_NEW(int, nu), n = 0, ne = 0; for (int u = 0; u < nu; u++) id[u] = -1;
+    int *ed = BD_NEW(int, 6 * (size_t)M->nt + 1); double len = 0; for (int t = 0; t < M->nt; t++) for (int e = 0; e < 3; e++) { const int a = weld[M->tri[3 * t + e]], c = weld[M->tri[3 * t + (e + 1) % 3]]; if (a == c || a < 0 || c < 0 || (rate[a] <= 0 && rate[c] <= 0)) continue; for (int z = 0; z < 2; z++) { const int u = z ? c : a; if (id[u] < 0) { id[u] = n; of[n++] = u; } ed[2 * ne + z] = id[u]; } len += bv_dist(M->p[M->tri[3 * t + e]], M->p[M->tri[3 * t + (e + 1) % 3]]); ne++; }
+    int *col = BD_NEW(int, nb), nc = 0; for (int i = 0; i < nb; i++) for (int k = 0; k < n; k++) if (w[(size_t)of[k] * nb + i] != 0) { col[nc++] = i; break; }
+    if (ne && nc) {
+        len /= ne; const int times = (int)bd_clamp(4 * sigma * sigma / (len * len), 1, 400); float *a = BD_NEW(float, (size_t)n * nc), *s = BD_NEW(float, (size_t)n * nc); int *deg = BD_NEW(int, n); for (int k = 0; k < n; k++) for (int i = 0; i < nc; i++) a[(size_t)k * nc + i] = w[(size_t)of[k] * nb + col[i]]; for (int e = 0; e < 2 * ne; e++) deg[ed[e]]++;
+        for (int it = 0; it < times; it++) { memset(s, 0, sizeof(float) * (size_t)n * (size_t)nc); for (int e = 0; e < ne; e++) { float *x = s + (size_t)ed[2 * e] * nc, *y = s + (size_t)ed[2 * e + 1] * nc; const float *p = a + (size_t)ed[2 * e] * nc, *q = a + (size_t)ed[2 * e + 1] * nc; for (int i = 0; i < nc; i++) { x[i] += q[i]; y[i] += p[i]; } }
+            for (int k = 0; k < n; k++) { const float r = .5f * rate[of[k]]; if (r > 0) for (int i = 0; i < nc; i++) a[(size_t)k * nc + i] += r * (s[(size_t)k * nc + i] / (float)deg[k] - a[(size_t)k * nc + i]); } }
+        for (int k = 0; k < n; k++) if (rate[of[k]] > 0) for (int i = 0; i < nc; i++) w[(size_t)of[k] * nb + col[i]] = a[(size_t)k * nc + i];
+        bd_free(a); bd_free(s); bd_free(deg);
+    }
+    bd_free(id); bd_free(of); bd_free(ed); bd_free(col);
+}
+/* o que moveu o cabelo (p0: antes) passa de um ponto ao outro aos poucos: um degrau no deslocamento vira tiras esticadas na tranca */
+static void rf_glide(RfMesh *C, const BdV *p0, const char *skin, double sigma) {
+    BdV *up = BD_NEW(BdV, C->nv); int nu = 0, *weld = rf_weld(p0, C->nv, 1e-6, up, &nu); float *d = BD_NEW(float, 3 * (size_t)nu), *rate = BD_NEW(float, nu);
+    for (int v = 0; v < C->nv; v++) { if (skin[v]) { weld[v] = -1; continue; } const BdV q = bv_sub(C->p[v], p0[v]); float *o = d + 3 * (size_t)weld[v]; o[0] = (float)q.x; o[1] = (float)q.y; o[2] = (float)q.z; rate[weld[v]] = 1; }
+    rf_spread(C, weld, nu, d, 3, rate, sigma); for (int v = 0; v < C->nv; v++) if (weld[v] >= 0) { const float *o = d + 3 * (size_t)weld[v]; C->p[v] = bv_add(p0[v], bv(o[0], o[1], o[2])); }
+    bd_free(up); bd_free(weld); bd_free(d); bd_free(rate);
+}
+/* a tranca encostava no ombro: tirada a pele, ela fica aberta por baixo, e pelo buraco se ve o avesso. Cada buraco pequeno fecha de ponta em ponta, pela corda mais
+ * curta, com a cor do fio da borda. Devolve so os triangulos novos */
+static RfMesh rf_darn(const RfMesh *C, const char *kh, const RfTones *tn, double s, BdV t, BdV c, double cut, double H, int **from) {
+    enum { MOST = 900 }; RfMesh F = *C; BdV *up = BD_NEW(BdV, C->nv); int nu = 0, *weld = rf_weld(C->p, C->nv, 1e-6, up, &nu), *rep = BD_NEW(int, nu), *first = BD_NEW(int, nu), *next = BD_NEW(int, 3 * C->nt + 1), *to = BD_NEW(int, 3 * C->nt + 1); char *used = BD_NEW(char, 3 * C->nt + 1); for (int u = 0; u < nu; u++) first[u] = -1; for (int v = 0; v < C->nv; v++) rep[weld[v]] = v;
+#define RF_U(i, e) weld[C->tri[3 * (i) + (e) % 3]]
+    for (int i = 0; i < C->nt; i++) if (kh[i]) for (int e = 0; e < 3; e++) { const int a = RF_U(i, e), k = 3 * i + e; to[k] = RF_U(i, e + 1); next[k] = first[a]; first[a] = k; }
+    for (int i = 0; i < C->nt; i++) if (kh[i]) for (int e = 0; e < 3; e++) { const int a = RF_U(i, e), b = RF_U(i, e + 1); used[3 * i + e] = a == b; for (int k = first[b]; k >= 0; k = next[k]) if (to[k] == a) used[3 * i + e] = 1; }      /* 1: ha um triangulo do outro lado */
+    int cap = 4096, n = 0, *tri = BD_NEW(int, 3 * cap), *fr = BD_NEW(int, cap), *L = BD_NEW(int, MOST + 1), *W = BD_NEW(int, MOST + 1);
+    for (int i = 0; i < C->nt; i++) if (kh[i]) for (int e = 0; e < 3; e++) { if (used[3 * i + e]) continue; int len = 0, k = 3 * i + e; L[len++] = RF_U(i, e);
+        while (k >= 0 && len < MOST) { used[k] = 1; const int at = to[k]; int z = len - 1; while (z >= 0 && L[z] != at) z--;
+            if (z >= 0) {      /* fechou uma volta: ela sai do caminho e vira tampa; o resto continua */
+                int *R = L + z, m = len - z; len = z + 1; BdV lo = bv(1e9, 1e9, 1e9), hi = bv(-1e9, -1e9, -1e9); for (int q = 0; q < m; q++) { const BdV p = bv_add(bv_mul(up[R[q]], s), t); lo = bv(fmin(lo.x, p.x), fmin(lo.y, p.y), fmin(lo.z, p.z)); hi = bv(fmax(hi.x, p.x), fmax(hi.y, p.y), fmax(hi.z, p.z)); }
+                const BdV mid = bv_lerp(lo, hi, .5); if (m >= 3 && bv_dist(lo, hi) < .11 * H && mid.y < cut + .035 * H && hypot(mid.x - c.x, mid.z - c.z) > .04 * H) { memcpy(W, R, sizeof(int) * (size_t)m);
+                    while (m >= 3) { int b = 0; double best = 1e18; for (int q = 0; q < m; q++) { const double l = bv_dist(up[W[q]], up[W[(q + 2) % m]]); if (l < best) { best = l; b = q; } } const int q[3] = {W[b], W[(b + 1) % m], W[(b + 2) % m]};
+                        if (n == cap) { int *t2 = BD_NEW(int, 6 * cap), *f2 = BD_NEW(int, 2 * cap); memcpy(t2, tri, sizeof(int) * 3 * (size_t)cap); memcpy(f2, fr, sizeof(int) * (size_t)cap); bd_free(tri); bd_free(fr); tri = t2; fr = f2; cap *= 2; }
+                        double off = 1e18; for (int y = 0; y < 3; y++) { const int v = rep[q[y]]; tri[3 * n + 2 - y] = v; const float *f = tn->f[v]; const double d = fabs(f[0] - tn->hair[0]) / .10 + fabs(f[1] - tn->hair[1]) / .12 + .5 * fabs(f[2] - tn->hair[2]); if (d < off) { off = d; fr[n] = v; } } n++;
+                        const int x = (b + 1) % m; memmove(W + x, W + x + 1, sizeof(int) * (size_t)(m - x - 1)); m--; } }
+            } else L[len++] = at;
+            for (k = first[at]; k >= 0 && used[k]; k = next[k]) { }
+        } }
+#undef RF_U
+    bd_free(up); bd_free(weld); bd_free(rep); bd_free(first); bd_free(next); bd_free(to); bd_free(used); bd_free(L); bd_free(W); F.tri = tri; F.nt = n; *from = fr; return F;
+}
 static int rf_piece(const RfMesh *M, int q, const char *name) { return !strcmp(bj_s(bj_get(M->part[q].prim, "extras"), "piece", ""), name); }
 /* media dos pesos com os vizinhos, so dentro de uma parte */
 static void rf_even(const RfMesh *M, const int *weld, int nu, float *w, int nb, const char *piece, int times) {
@@ -280,6 +324,47 @@ static void rf_even(const RfMesh *M, const int *weld, int nu, float *w, int nb, 
         for (int u = 0; u < nu; u++) if (deg[u]) for (int i = 0; i < nb; i++) w[(size_t)u * nb + i] = .5f * w[(size_t)u * nb + i] + .5f * sum[(size_t)u * nb + i] / (float)deg[u];
     }
     bd_free(in); bd_free(sum); bd_free(deg);
+}
+/* a linha do meio da tranca, da ponta ate a altura de cima (a da base da cabeca): sobe de passo em passo pela media dos pontos em volta. Sobre o ombro ela corre quase
+ * deitada, e fatias por altura misturariam ida e volta. Devolve n + 1 nos a distancias iguais, de cima para baixo; 0: nao chegou la */
+static int rf_trace(const BdV *p, const char *hair, int nv, int sd, double cx, double low, double high, double H, int n, BdV *node) {
+    enum { MAX = 160 }; BdV q[MAX]; int k = 0; const double step = .007 * H, r = .020 * H; BdV at = bv(0, 0, 0), dir = bv(0, 1, 0); int c = 0;
+#define RF_MINE(v) (hair[v] && (p[v].x > cx) == sd && fabs(p[v].x - cx) > .028 * H)
+    for (int v = 0; v < nv; v++) if (RF_MINE(v) && p[v].y < low + .006 * H) { at = bv_add(at, p[v]); c++; } if (!c) return 0; at = bv_mul(at, 1.0 / c); q[k++] = at;
+    while (k < MAX && at.y < high) {
+        const BdV want = bv_mad(at, dir, step); BdV m = bv(0, 0, 0); double all = 0; for (int v = 0; v < nv; v++) { if (!RF_MINE(v)) continue; const BdV d = bv_sub(p[v], want); const double l = bv_len(d); if (l > r) continue; const double w = 1 - l / r; m = bv_add(m, bv_mul(p[v], w)); all += w; }
+        if (all <= 0) break; m = bv_mul(m, 1 / all); const BdV d = bv_sub(m, at); if (bv_len(d) < 1e-9) break; dir = bv_norm(bv_lerp(dir, bv_norm(d), .5)); at = bv_lerp(bv_mad(at, dir, step), m, .5); q[k++] = at;
+    }
+#undef RF_MINE
+    if (k < 8 || at.y < high - .02 * H) return 0; double len[MAX]; len[0] = 0; for (int i = 1; i < k; i++) len[i] = len[i - 1] + bv_dist(q[i], q[i - 1]); if (len[k - 1] > 2.2 * (high - low)) return 0;
+    for (int e = 0; e <= n; e++) { const double l = len[k - 1] * (1 - (double)e / n); int i = 1; while (i < k - 1 && len[i] < l) i++; node[e] = bv_lerp(q[i - 1], q[i], bd_clamp((l - len[i - 1]) / fmax(len[i] - len[i - 1], 1e-9), 0, 1)); } return 1;
+}
+/* onde a tranca encosta no ombro de pele a rede fez uma malha so; cada lado anda com um osso, e a emenda virava fiapos esticados. Longe do pescoco os pontos do
+ * cabelo se soltam dos da pele: cada lado fica com os seus. Devolve quantos */
+static int rf_tear(const RfMesh *M, int *weld, BdV *up, BdV *un, int *nu, const BdV *line, int n1, double cx, double cz, double H) {      /* line: as duas trancas, n1 nos cada; longe delas nada se solta (queixo e barba sao uma pele so) */
+    char *bust = BD_NEW(char, M->nv); int *to = BD_NEW(int, M->nv), n = 0; for (int q = 0; q < M->np; q++) if (!rf_piece(M, q, "head")) for (int v = M->part[q].first; v < M->part[q].first + M->part[q].count; v++) bust[weld[v]] = 1;
+    for (int q = 0; q < M->np; q++) if (rf_piece(M, q, "head")) for (int v = M->part[q].first; v < M->part[q].first + M->part[q].count; v++) { const int u = weld[v]; if (!bust[u] || hypot(up[u].x - cx, up[u].z - cz) < .045 * H) continue; double near_ = 1e9; for (int e = 0; e + 1 < n1; e++) { const BdV a = line[(up[u].x > cx) * n1 + e], d = bv_sub(line[(up[u].x > cx) * n1 + e + 1], a); near_ = fmin(near_, bv_dist(up[u], bv_mad(a, d, bd_clamp(bv_dot(bv_sub(up[u], a), d) / fmax(bv_dot(d, d), 1e-9), 0, 1)))); } if (near_ > .045 * H) continue; if (!to[u]) { to[u] = *nu; up[*nu] = up[u]; (*nu)++; n++; } weld[v] = to[u]; un[to[u]] = bv_add(un[to[u]], M->n[v]); }
+    bd_free(bust); bd_free(to); return n;
+}
+/* gola, capa e ombreira: a passagem do tronco para o braco ocupa o ombro todo. Numa faixa estreita, a roupa abre em pontas quando o braco sobe */
+static void rf_shoulder(const RfMesh *M, const int *weld, const BdV *up, int nu, float *acc, const HuBone *B, int nb, const BdV *NA, double H) {
+    float *rate = BD_NEW(float, nu); char *skip = BD_NEW(char, nu); for (int q = 0; q < M->np; q++) if (rf_piece(M, q, "head") || rf_piece(M, q, "bust")) for (int v = M->part[q].first; v < M->part[q].first + M->part[q].count; v++) skip[weld[v]] = 1;
+    for (int s = 0; s < 2; s++) { const int ua = rf_bone(B, nb, "upper_arm", s), fa = rf_bone(B, nb, "forearm", s); if (ua < 0 || fa < 0) continue; const BdV a = NA[ua], d = bv_sub(bv_lerp(a, NA[fa], .5), a);
+        for (int u = 0; u < nu; u++) { if (skip[u]) continue; double low = 0; for (int i = 0; i < nb; i++) if (acc[(size_t)u * nb + i] > 0 && rf_under(B, i, fa)) low += acc[(size_t)u * nb + i]; const double t = bd_clamp(bv_dot(bv_sub(up[u], a), d) / fmax(bv_dot(d, d), 1e-9), 0, 1), r = bv_dist(up[u], bv_mad(a, d, t)); rate[u] = fmaxf(rate[u], (float)(bd_smooth(.11 * H, .07 * H, r) * bd_smooth(.3, .05, low))); } }
+    rf_spread(M, weld, nu, acc, nb, rate, .016 * H); bd_free(rate); bd_free(skip);
+}
+/* com a cabeca numa peca a parte, o que sobrou do corpo perto do pescoco e gola: fica no tronco, e nao vira com o rosto */
+static void rf_collar_weights(const RfMesh *M, const int *weld, const BdV *up, int nu, float *acc, int nb, int head, int neck, int chest, const BdV *NA, double H) {
+    char *own = BD_NEW(char, nu); int any = 0; for (int q = 0; q < M->np; q++) { const int h = rf_piece(M, q, "head") || rf_piece(M, q, "bust"); any |= h; if (h) for (int v = M->part[q].first; v < M->part[q].first + M->part[q].count; v++) own[weld[v]] = 1; }
+    if (any && head >= 0 && chest >= 0) for (int u = 0; u < nu; u++) { if (own[u]) continue; float *a = acc + (size_t)u * nb; const double k = bd_smooth(NA[head].y + .06 * H, NA[head].y + .03 * H, up[u].y); const float h = (float)(k * a[head]), n = neck >= 0 ? (float)(.6 * k * a[neck]) : 0; a[head] -= h; if (neck >= 0) a[neck] -= n; a[chest] += h + n; }
+    bd_free(own);
+}
+/* a emenda da pele do pescoco com o rosto: os pesos passam de um ao outro em 2 cm, e nao de um ponto ao vizinho */
+static void rf_neck_ring(const RfMesh *M, const int *weld, const BdV *up, int nu, float *acc, int nb, int head, int hair0, int nhair, const BdV *NA, double cx, double cz, double H) {
+    char *k = BD_NEW(char, nu); for (int q = 0; q < M->np; q++) { const int h = rf_piece(M, q, "head") ? 1 : rf_piece(M, q, "bust") ? 2 : 0; if (h) for (int v = M->part[q].first; v < M->part[q].first + M->part[q].count; v++) k[weld[v]] |= (char)h; }
+    int *b = BD_NEW(int, nu), n = 0; for (int u = 0; u < nu; u++) if (k[u] == 3) b[n++] = u; float *rate = BD_NEW(float, nu);
+    for (int u = 0; n && u < nu; u++) { if (!k[u] || hypot(up[u].x - cx, up[u].z - cz) > .09 * H || up[u].y > NA[head].y + .03 * H) continue; double sw = 0; for (int i = 0; hair0 >= 0 && i < nhair; i++) sw += acc[(size_t)u * nb + hair0 + i]; double d = 1e9; for (int i = 0; i < n; i++) d = fmin(d, bv_dist(up[u], up[b[i]])); rate[u] = (float)(bd_smooth(.018 * H, .006 * H, d) * bd_smooth(.3, .05, sw)); }
+    if (n) rf_spread(M, weld, nu, acc, nb, rate, .007 * H); bd_free(k); bd_free(b); bd_free(rate);
 }
 /* o busto (pescoco, trapezio, ombros e colo da peca da cabeca) passa por dentro da roupa: perto dela copia os pesos da roupa, para andar junto e nao
  * furar; no pescoco a mostra vai do osso do pescoco ao da cabeca conforme a altura, sem emenda com o rosto */
