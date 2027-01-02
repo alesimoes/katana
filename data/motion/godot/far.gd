@@ -86,6 +86,8 @@ func setup(thing: Node3D, files: Array[String]) -> void:
 			home.add_child(m)
 			m.transform = t
 			m.skeleton = m.get_path_to(skeleton) if m.skin and skeleton else NodePath()
+			if m.skin and not skinned.is_empty() and m.skin.get_bind_count() == skinned[0].skin.get_bind_count():
+				m.skin = skinned[0].skin      # os mesmos ossos na mesma ordem; o nome nao serve, porque a importacao troca o de um osso repetido
 			m.visible = false
 			alone.append(m)
 		sets.append(alone)
