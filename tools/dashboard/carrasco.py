@@ -18,7 +18,8 @@ def working():
         for l in open(LOG):
             j = json.loads(l); st[j['who']] = j['ev'] in ('start', 'whip')
     except (OSError, ValueError): pass
-    return {names.get(w, w) for w, on in st.items() if on and w != 'principal'}
+    # quem parou so para esperar um processo seu (que roda na copia dele) continua no servico
+    return {names.get(w, w) for w, on in st.items() if w != 'principal' and (on or alive('proc:agent-' + w, ()))}
 
 def alive(owner, who):
     if owner.startswith('proc:'): return subprocess.run(['pgrep', '-f', owner[5:]], capture_output=True).returncode == 0
