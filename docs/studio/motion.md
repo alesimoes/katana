@@ -237,7 +237,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - No grappling and no fight on the ground. A thing of a movement is an animation, not physics: the ball flies the same way every time, and the motorcycle is not one the player drives.
 - `life check` is clean on the three bodies used here (two dressed people of different build and the grey figure). Another body, with much longer or shorter arms, may still go past a limit by a little.
 - Palm skin up to 15 mm inside a handle passes the check: it is the flesh pressed by the grip, and closer hands looked worse.
-- The second hand on a pole, in some heavy blows and while drawing a two-handed sword still has fingers 20 to 45 mm away from the handle: the wrist limit leaves the hand across it.
+- The second hand still has fingers 25 to 40 mm away from the handle in `pole_low`, `pole_sweep`, `heavy_swing`, `heavy_smash` and `blade2_draw`: the wrist limit leaves the hand across it.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
 - `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.
