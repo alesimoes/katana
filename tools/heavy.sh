@@ -31,10 +31,13 @@ if [ "${KATANA_HEAVY_SHARE:-}" != 1 ]; then
     done
 fi
 
-# a CPU quente reduz a frequencia sozinha (medido em 14/12: -33% em geracao com o pacote a 96 C): um teste so comeca com
-# o pacote abaixo de KATANA_HEAVY_TEMP (padrao 85 C), esperando no maximo KATANA_HEAVY_TEMP_WAIT s (padrao 600); passado
-# o prazo roda assim mesmo e avisa a temperatura, para a medida nao ser tomada por fria. KATANA_HEAVY_TEMP=0 desliga.
-tlimit=${KATANA_HEAVY_TEMP:-85}
+# a CPU quente reduz a frequencia sozinha (medido em 14/12: -33% em geracao com o pacote a 96 C), o que so importa para
+# MEDIR. So um comando de medicao (com "bench" no nome ou nos argumentos) espera o pacote baixar de 85 C, no maximo
+# KATANA_HEAVY_TEMP_WAIT s (padrao 600), e avisa se passar do prazo. O resto (estudio, treino) comeca na hora: a espera
+# deixava a fila parada ate 10 min por processo. KATANA_HEAVY_TEMP=<C> liga a espera em qualquer comando (medicao feita
+# por um script de outro nome); KATANA_HEAVY_TEMP=0 desliga.
+case "$*" in *bench*) tdef=85 ;; *) tdef=0 ;; esac
+tlimit=${KATANA_HEAVY_TEMP:-$tdef}
 if [ "$tlimit" -gt 0 ] 2>/dev/null; then
     pkgtemp() { local z t; for z in /sys/class/thermal/thermal_zone*; do
         [ "$(cat $z/type 2>/dev/null)" = x86_pkg_temp ] && { t=$(cat $z/temp 2>/dev/null); echo $(( ${t:-0} / 1000 )); return; }; done; echo 0; }

@@ -3,6 +3,7 @@ static const char SMF_HELP[] =
 "katana studio finish <model> -o <folder> --class <what it is>      any model becomes a game asset (docs/studio/finish.md)\n"
 "  For meshes made from a photo (heavy, messy, no scale, no parts) or any .glb .gltf .obj .fbx. One command: real size and direction, clean closed mesh,\n"
 "  reduction, UV without overlap, color, normal, roughness and metal baked from the heavy mesh, copies for distance, convex collision, pivot, wheels apart.\n"
+"  katana studio finish lods <person-live.glb> <folder/name>      name_lod1.glb to _lod3.glb of a figure with a skeleton: same head, hands and bones, no animations\n"
 "  katana studio finish classes      the classes, with size, pivot and triangles\n"
 "options: --name N  --size M (metres)  --axis height|width|length|longest (what --size measures)  --up y|z|x|-y|-z|-x  --front +z|-z|+x|-x\n"
 "  --tris N  --texture PX  --lods 0..4  --pivot base|center|grip|handle|hinge|top  --mesh auto|keep|shell  --parts auto|none|loose\n"
@@ -167,9 +168,11 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
 end:
     if (lm.base && lm.base != mp.base) smf_maps_free(&lm); smf_maps_free(&mp); smf_png_free(&png); smf_tree_free(&tr); smf_photo_free(photo); for (int i = 0; i < ns; i++) geo_free(sol[i]); for (int i = 0; i < 4; i++) if (lod[i]) geo_free(lod[i]); if (L) geo_free(L); if (w) geo_free(w); cy_free(&ex); smf_high_free(&h); return ok;
 }
+#include "studio/finish/far.c"        /* copias para distancia de uma figura com esqueleto */
 static int smf_main(int argc, char **argv) {
     g_si_err[0] = g_si_next[0] = 0; if (argc < 1 || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) { fputs(SMF_HELP, stdout); return argc < 1 ? 2 : 0; }
     if (!strcmp(argv[0], "classes")) { static const char *const P[] = {"base", "center", "grip", "handle", "hinge"}; for (int i = 0; i < SMF_NCLS; i++) { const SmfClass *c = &SMF_CLS[i]; printf("%-12s %5.2f m %-8s pivot %-7s %6d triangles  %s\n", c->n, c->size, c->ax == 'h' ? "high" : c->ax == 'w' ? "wide" : c->ax == 'l' ? "long" : "longest", P[c->piv == 'b' ? 0 : c->piv == 'c' ? 1 : c->piv == 'g' ? 2 : c->piv == 'k' ? 3 : 4], c->tris, c->alias); } printf("vehicle      ground   %d triangles:", SMF_CAR.tris); for (int i = 0; i < SI_NCLS; i++) printf(" %s (%.2f m)", SI_CLS[i].n, SI_CLS[i].len); printf("\n"); return 0; }
+    if (!strcmp(argv[0], "lods")) { if (argc != 3) { fputs(SMF_HELP, stdout); return 2; } const int n = smf_far(argv[1], argv[2]); if (!n) { fprintf(stderr, "error: %s\nnext: %s\n", g_si_err, g_si_next); return 1; } printf("studio finish lods: ok, %d\n", n); return 0; }
     SmfOpt o; memset(&o, 0, sizeof o); o.lods = -1; const struct { const char *k; const char **s; const char *in; } K[] = {{"-o", &o.out, NULL}, {"--name", &o.name, NULL}, {"--class", &o.cls, NULL}, {"--axis", &o.axis, "height|width|length|longest"}, {"--up", &o.up, NULL}, {"--front", &o.front, NULL}, {"--pivot", &o.pivot, "base|center|grip|handle|hinge|top"}, {"--mesh", &o.mesh, "auto|keep|shell"}, {"--parts", &o.parts, "auto|none|loose"}, {"--photo", &o.photo, NULL}};
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i]; if (a[0] != '-') { if (o.in) { fprintf(stderr, "error: too many arguments: %s\n", a); return 2; } o.in = a; continue; } if (i + 1 >= argc) { fprintf(stderr, "error: %s needs a value\n", a); return 2; } const char *v = argv[++i]; size_t k = 0; while (k < sizeof K / sizeof *K && strcmp(a, K[k].k)) k++;

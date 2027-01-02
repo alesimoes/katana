@@ -154,7 +154,7 @@ func _dress(model: Node3D) -> void:
 		if ResourceLoader.exists(path):
 			_holder(w.bone, w.at, load(path))
 	_wear()
-	Sway.attach(model, body)      # por ultimo: capa, saia e cabelo seguem o corpo ja ajustado
+	Sway.attach(model, body, facts.get("sway", {}))      # por ultimo: capa, saia e cabelo seguem o corpo ja ajustado
 
 
 # moto, bola, corda...: a coisa tem as mesmas animacoes da pessoa; as duas tocam juntas, no mesmo lugar

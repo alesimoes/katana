@@ -67,6 +67,23 @@ static void swg_coat_make(const SiModel *m) {
     for (int q = 0; q < w.nc; q++) for (int e = 0; e <= w.nl; e++) { const double r = num[q][e] > 5 ? si_clamp(near_[q][e] / num[q][e], .006, .035) : .012; SiV u; const double d = swg_face(w.r[q][e], P, N, NULL, n, .12, NULL, &u); swg_coat.up[q][e] = d < 8 ? u : si_v(0, 0, 0); swg_coat.rad[q][e] = si_clamp(d, .6 * r, r); swg_coat.on[q][e] = d < r + .04; }
     free(P); free(N); free(in); free(c); free(k); free(G);
 }
+/* a mesma roupa para o balanco em tempo real do jogo (sway.gd, sway.js, KSway.h): amostras mais espacadas, nos eixos do modelo na pose de descanso.
+ * at: por amostra, x y z (decimos de milimetro), normal x y z (milesimos) e 3 pares de osso (em `bones`) e peso (centesimos) */
+#define SWG_APART .024
+static StJ *swg_facts(const SiModel *m, const SiM *G) {
+    SwgNet w; if (!swg_coat.n || !swg_net(m, G, 2, &w)) return NULL; StJ *o = sj_new(SJ_OBJ), *bn = sj_new(SJ_ARR), *at = sj_new(SJ_ARR), *rad = sj_new(SJ_ARR), *on = sj_new(SJ_ARR), *up = sj_new(SJ_ARR); int *id = xalloc((size_t)m->nb, sizeof *id), nb = 0, n = 0; SiV *got = xalloc((size_t)swg_coat.n, sizeof *got), *gn = xalloc((size_t)swg_coat.n, sizeof *gn);
+    for (int i = 0; i < swg_coat.n; i++) {
+        const SwgPt *s = &swg_coat.s[i]; double far_ = 1e9; for (int c = 0; c < w.nc; c++) for (int e = 0; e < w.nl; e++) { SiV d; far_ = si_min(far_, swg_seg(s->p, w.r[c][e], w.r[c][e + 1], &d)); } if (far_ > .24) continue;
+        int near_ = 0; for (int k = 0; k < n && !near_; k++) near_ = si_len(si_sub(got[k], s->p)) < SWG_APART && si_dot(gn[k], s->n) > .5; if (near_) continue; got[n] = s->p; gn[n++] = s->n;
+        const double v[6] = {s->p.x * 1e4, s->p.y * 1e4, s->p.z * 1e4, s->n.x * 1e3, s->n.y * 1e3, s->n.z * 1e3}; for (int k = 0; k < 6; k++) sj_push(at, sj_num(round(v[k])));
+        double q[4], all = 0; int use[3]; for (int k = 0; k < 4; k++) q[k] = s->w[k]; for (int k = 0; k < 3; k++) { int b = 0; for (int z = 1; z < 4; z++) if (q[z] > q[b]) b = z; use[k] = b; all += s->w[b] * (q[b] > 0); q[b] = -1; }
+        for (int k = 0; k < 3; k++) { const int j = s->j[use[k]]; const double x = s->w[use[k]] / si_max(all, 1e-9); if (x >= .005 && !id[j]) { id[j] = ++nb; sj_push(bn, sj_str(m->B[j].name)); } sj_push(at, sj_num(x >= .005 ? id[j] - 1 : 0)); sj_push(at, sj_num(x >= .005 ? round(x * 100) : 0)); }
+    }
+    for (int c = 0; c < w.nc; c++) for (int e = 0; e <= w.nl; e++) { const SiV u = swg_coat.up[c][e]; sj_push(rad, sj_num(round(swg_coat.rad[c][e] * 1e4) / 1e4)); sj_push(on, sj_num(swg_coat.on[c][e])); const double v[3] = {u.x, u.y, u.z}; for (int k = 0; k < 3; k++) sj_push(up, sj_num(round(v[k] * 1e3) / 1e3)); }
+    sj_set(o, "bones", bn); sj_set(o, "at", at); sj_set(o, "rad", rad); sj_set(o, "on", on); sj_set(o, "up", up); const int ch = swg_find(m, "chest"); sj_set(o, "chest", sj_str(m->B[ch >= 0 ? ch : w.up].name));
+    if (swg_load.a >= 0) { StJ *l = sj_new(SJ_ARR); const SiV e[2] = {si_mp(&G[swg_load.a], swg_load.pa), si_mp(&G[swg_load.b], swg_load.pb)}; for (int k = 0; k < 2; k++) { const double v[3] = {e[k].x, e[k].y, e[k].z}; for (int z = 0; z < 3; z++) sj_push(l, sj_num(round(v[z] * 1e4) / 1e4)); } sj_push(l, sj_num(round(swg_load.r * 1e4) / 1e4)); sj_set(o, "load", l); sj_set(o, "load_bone", sj_str(m->B[swg_load.a].name)); }      /* a aljava: de ponta a ponta, na pose de descanso, e a grossura */
+    free(id); free(got); free(gn); return o;
+}
 /* a tranca nao cruza o pescoco nem a cabeca: numa queda a garganta passa por ela mais depressa do que as amostras da roupa empurram. Cada no, e o meio de cada
  * trecho, para na capsula, ou onde ja estava no descanso se era mais perto */
 typedef struct { int n, a[2], b[2]; SiV pb[2]; double near_[2][SWG_C][SWG_L + 1], mid[2][SWG_C][SWG_L + 1]; } SwgNeck;

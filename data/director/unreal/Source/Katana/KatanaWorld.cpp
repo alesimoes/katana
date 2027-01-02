@@ -43,7 +43,7 @@ static std::string ReadData(const FString& Path)
 static kg::Bone ToGame(const FTransform& T) { const FVector P = T.GetLocation() / 100.0; const FQuat Q = T.GetRotation(); kg::Bone B; B.p = kg::V3(P.X, P.Z, P.Y); B.q = {-Q.X, -Q.Z, -Q.Y, Q.W}; return B; }
 struct UKatanaBody::FSwayState { kg::Sway Rules; std::vector<kg::Bone> Rest; std::vector<int> Moved; bool bOn = false; kg::V3 Wind; double Floor = 0; double Last = -1; };
 
-bool UKatanaBody::SetupSway(const FString& Rules)
+bool UKatanaBody::SetupSway(const FString& Rules, const FString& Motion)
 {
 	Sway.Reset();
 	const USkeletalMesh* M = GetSkeletalMeshAsset();
@@ -60,7 +60,7 @@ bool UKatanaBody::SetupSway(const FString& Rules)
 		B.up = Up;
 		S->Rest.push_back(B);
 	}
-	if (!S->Rules.setup(S->Rest, kg::Json::parse(TCHAR_TO_UTF8(*Rules))["sway"])) return false;
+	if (!S->Rules.setup(S->Rest, kg::Json::parse(TCHAR_TO_UTF8(*Rules))["sway"], kg::Json::parse(TCHAR_TO_UTF8(*Motion))["life"]["sway"])) return false;
 	for (const auto& N : S->Rules.nets) S->Moved.insert(S->Moved.end(), N.bones.begin(), N.bones.end());
 	Sway = S;
 	return true;
@@ -181,7 +181,7 @@ void FKatanaPlay::sky(double Hour, const std::string& Weather)
 void FKatanaPlay::Dress(const kg::Mover& M, FKatanaPerson& P)
 {
 	const kg::Json& A = Assets[M.look];
-	if (USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(A["skeletal"].s)))) { P.Body = World->NewSkeletal(S); P.Body->SetAnimationMode(EAnimationMode::AnimationSingleNode); P.Body->SetupSway(FString(UTF8_TO_TCHAR(ReadData(FPaths::ProjectContentDir() / TEXT("Katana/data/rules.json")).c_str()))); }
+	if (USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(A["skeletal"].s)))) { P.Body = World->NewSkeletal(S); P.Body->SetAnimationMode(EAnimationMode::AnimationSingleNode); P.Body->SetupSway(FString(UTF8_TO_TCHAR(ReadData(FPaths::ProjectContentDir() / TEXT("Katana/data/rules.json")).c_str())), FString(UTF8_TO_TCHAR(ReadData(FPaths::ProjectContentDir() / TEXT("Katana/data/motion") / Text(M.look + ".json")).c_str()))); }
 	else { P.Plain = World->NewStatic(Shape(TEXT("Cylinder"))); P.Plain->SetWorldScale3D(FVector(0.56, 0.56, M.tall)); }
 	if (!M.life || !P.Body) return;
 	for (const auto& W : M.life->data->arms)
