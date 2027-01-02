@@ -59,11 +59,11 @@ static char *rf_arms(const RfMesh *M, const int *weld, const BdV *up, int nu, fl
           bd_free(flip); bd_free(touch); bd_free(root); bd_free(size);
           #undef RF_ROOT
         }
-        /* em cima do ombro vale a passagem do doador; por baixo do braco e alem da dobra, a dona. Depois a largura: desvio de .016 H pela malha. Por baixo a
+        /* em cima do ombro vale a passagem do doador; por baixo do braco e alem da dobra, a dona. Depois a largura: desvio de .032 H pela malha. Por baixo a
          * passagem fica mais na manga que no tronco: o lado do tronco quase nao sobe com o braco, e e a manga que estica */
         const BdV iw = bv_norm(bv_mad(bv(-sg, 0, 0), d, sg * d.x)); double *g = BD_NEW(double, n);
         for (int i = 0; i < n; i++) { const float *a = acc + (size_t)R[i].u * nb; double s0 = 0; for (int b = 0; b < nb; b++) if (in[b]) s0 += a[b]; const double low_ = bd_smooth(-.005 * H, .03 * H, bv_dot(bv_sub(up[R[i].u], S), iw)) * bd_smooth(-.03 * H, .01 * H, R[i].t); g[i] = fmax(low_, bd_smooth(pit - .05 * H, pit + .01 * H, R[i].t)); q[i] = s0 + (R[i].lab - s0) * g[i]; g[i] = low_; }
-        const int times = (int)bd_clamp(4 * pow(.016 * H / el, 2), 8, 400); rf_diffuse(ed, ne, n, q, 1, times, NULL); rf_diffuse(ed, ne, n, g, 1, times, NULL); rf_diffuse(ed, ne, n, A, nb, 12, NULL); rf_diffuse(ed, ne, n, T, nb, 12, NULL);
+        const int times = (int)bd_clamp(4 * pow(.032 * H / el, 2), 8, 400); rf_diffuse(ed, ne, n, q, 1, times, NULL); rf_diffuse(ed, ne, n, g, 1, times, NULL); rf_diffuse(ed, ne, n, A, nb, 12, NULL); rf_diffuse(ed, ne, n, T, nb, 12, NULL);
         for (int i = 0; i < n; i++) q[i] *= 1 - g[i] * (1 - q[i]); bd_free(g);
         for (int i = 0; i < n; i++) { float *a = acc + (size_t)R[i].u * nb; if (R[i].lab > .5) mine[R[i].u] |= (char)(1 << s); for (int b = 0; b < nb; b++) a[b] = (float)(R[i].keep * a[b] + (1 - R[i].keep) * (q[i] * A[(size_t)i * nb + b] + (1 - q[i]) * T[(size_t)i * nb + b])); }
         bd_free(A); bd_free(T); bd_free(p); bd_free(pin); bd_free(q); bd_free(ed); bd_free(R); bd_free(dl); bd_free(ds); bd_free(in); }
