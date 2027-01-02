@@ -2,7 +2,8 @@ extends SkeletonModifier3D
 # Pano e cabelo que balancam: as correntes de ossos cape_c_e, skirt_c_e e hair_c_e (coluna, elo) viram pontos com peso, ar, vento e inercia, que nao
 # entram no corpo. As mesmas contas estao em js/sway.js (navegador) e Rules/KSway.h (Unreal); tools/movetest/sway.mjs, .gd e .cpp as comparam.
 # Os numeros vem de data/rules.json ("sway"). Longe da camera nada disto corre: fica o balanco gravado na animacao.
-# Vale para qualquer modelo com esses ossos: load("res://scripts/sway.gd").attach(modelo, corpo).
+# Vale para qualquer modelo com esses ossos: load("res://scripts/sway.gd").attach(modelo, corpo). Com life.sway (a superficie da roupa, de
+# data/motion/<pessoa>.json) no terceiro valor, a tranca bate na roupa de verdade, e nao em capsulas.
 
 const KINDS := ["cape", "skirt", "hair"]
 # capsulas do corpo: de osso a osso, com o raio que se quer. Cada ponto do pano para nele, ou onde ja estava na pose de descanso, se era mais perto
@@ -41,6 +42,38 @@ class Net:
 	var side := PackedFloat32Array()         # o meio ate a coluna do lado
 	var a0 := PackedVector3Array()
 	var b0 := PackedVector3Array()
+	var coat: Coat = null
+
+
+# a roupa de verdade: amostras da superficie, que andam com a pele, e o que a tranca guarda de um quadro para o outro
+class Coat:
+	var bones := PackedInt32Array()
+	var back: Array[Transform3D] = []        # o inverso do descanso de cada um
+	var at := PackedVector3Array()           # na pose de descanso, no espaco do modelo
+	var out := PackedVector3Array()
+	var who := PackedInt32Array()            # por amostra, 3 ossos (em bones) e 3 pesos
+	var part := PackedFloat32Array()
+	var p := PackedVector3Array()
+	var n := PackedVector3Array()
+	var p0 := PackedVector3Array()
+	var chest := 0
+	var rad := PackedFloat32Array()
+	var mix := PackedFloat32Array()
+	var skip2 := PackedFloat32Array()        # o menor que dois elos seguidos ficam de ponta a ponta
+	var up := PackedVector3Array()
+	var head := PackedVector3Array()
+	var body := PackedVector3Array()
+	var twist := Quaternion.IDENTITY
+	var stops: Array[PackedInt32Array] = []  # capsulas: pescoco, cabeca e a aljava, de osso a osso
+	var ends: Array[PackedVector3Array] = []
+	var all: Array[PackedFloat32Array] = []
+	var half: Array[PackedFloat32Array] = []
+	var a := PackedVector3Array()
+	var b := PackedVector3Array()
+	var goal := PackedVector3Array()         # raiz de cada coluna e para onde cada elo aponta, pela cabeca e pelo peito
+	var chin := PackedVector3Array()
+	var front := PackedVector3Array()
+	var ua := Vector3.ZERO
 
 static var R: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json")).get("sway", {}) if FileAccess.file_exists("res://data/rules.json") else {}
 static var blow := 0.8          # forca do vento de agora, em metros por segundo: quem muda o tempo muda isto
@@ -53,19 +86,19 @@ var last := Vector3.INF
 var clock := 0.0
 
 
-static func attach(model: Node3D, who: Node3D) -> void:
+static func attach(model: Node3D, who: Node3D, cloth := {}) -> void:
 	if R.is_empty() or not R.get("on", true):
 		return
 	for s: Skeleton3D in model.find_children("*", "Skeleton3D", true, false):
 		var m: SkeletonModifier3D = load("res://scripts/sway.gd").new()
 		m.name = "Sway"
-		if m.setup(s, who):
+		if m.setup(s, who, cloth):
 			s.add_child(m)      # o ultimo filho: corre depois de pes, cabeca e mira
 		else:
 			m.free()
 
 
-func setup(s: Skeleton3D, who: Node3D) -> bool:
+func setup(s: Skeleton3D, who: Node3D, cloth := {}) -> bool:
 	body = who
 	for kind in KINDS:
 		var n := Net.new()
@@ -131,8 +164,75 @@ func setup(s: Skeleton3D, who: Node3D) -> bool:
 			n.to.append(j)
 			n.thick.append(low)
 			n.most.append(r)
+		if kind == "hair" and not cloth.is_empty() and R.has("braid"):
+			n.coat = _dress(s, n, cloth, rest)
 		nets.append(n)
 	return not nets.is_empty()
+
+
+func _dress(s: Skeleton3D, n: Net, k: Dictionary, rest: PackedVector3Array) -> Coat:
+	var c := Coat.new()
+	var count := rest.size()
+	c.chest = s.find_bone(k.chest)
+	if c.chest < 0 or k.rad.size() != count:
+		return null
+	for b in k.bones:
+		var i := s.find_bone(b)
+		if i < 0:
+			return null
+		c.bones.append(i)
+		c.back.append(s.get_bone_global_rest(i).affine_inverse())
+	for i in range(0, k.at.size(), 12):
+		c.at.append(Vector3(k.at[i], k.at[i + 1], k.at[i + 2]) * 1e-4)
+		c.out.append(Vector3(k.at[i + 3], k.at[i + 4], k.at[i + 5]) * 1e-3)
+		var sum := float(k.at[i + 7] + k.at[i + 9] + k.at[i + 11])      # os pesos vem arredondados: a soma tem de dar 1, senao o ponto foge da origem
+		for e in 3:
+			c.who.append(int(k.at[i + 6 + 2 * e]))
+			c.part.append(float(k.at[i + 7 + 2 * e]) / sum)
+	c.p.resize(c.at.size())
+	c.n.resize(c.at.size())
+	var uq := s.get_bone_global_rest(n.u).basis.get_rotation_quaternion().inverse()
+	var cq := s.get_bone_global_rest(c.chest).basis.get_rotation_quaternion().inverse()
+	c.twist = (uq * cq.inverse()).inverse()
+	for i in count:
+		var e := i % n.w
+		var z := clampf((e + 0.5) / (0.67 * n.nl), 0.0, 1.0)
+		z *= z * (3.0 - 2.0 * z)
+		var d := rest[i + 1] - rest[i] if e < n.nl else Vector3.ZERO
+		c.rad.append(k.rad[i])
+		c.up.append(cq * Vector3(k.up[3 * i], k.up[3 * i + 1], k.up[3 * i + 2]))
+		c.mix.append(z * float(k.on[i + 1]) if e < n.nl else 0.0)
+		c.head.append(uq * d)
+		c.body.append(cq * d)
+		c.skip2.append(minf(0.93 * (n.long[i] + n.long[i + 1]), 0.97 * rest[i].distance_to(rest[i + 2])) if e + 2 <= n.nl else 0.0)
+	var nk := s.find_bone("neck_1")
+	var hd := s.find_bone("head")
+	if nk >= 0 and hd >= 0:      # pescoco e cabeca: cada no, e o meio de cada elo, para na capsula, ou onde ja estava no descanso
+		var h := s.get_bone_global_rest(hd).origin
+		var low := s.get_bone_global_rest(nk).origin
+		var size_ := h.distance_to(low) / 0.14
+		var tip := h + Vector3(0, 0.1, 0.02) * size_
+		_stop(s, c, nk, hd, low, h, 0.1 * size_, rest, n.w)
+		_stop(s, c, hd, hd, h, tip, 0.115 * size_, rest, n.w)
+	if k.get("load", []).size() == 7 and s.find_bone(k.load_bone) >= 0:
+		var b := s.find_bone(k.load_bone)
+		_stop(s, c, b, b, Vector3(k.load[0], k.load[1], k.load[2]), Vector3(k.load[3], k.load[4], k.load[5]), k.load[6], PackedVector3Array(), n.w)
+	return c
+
+
+func _stop(s: Skeleton3D, c: Coat, i: int, j: int, a: Vector3, b: Vector3, r: float, rest: PackedVector3Array, w: int) -> void:
+	var all := PackedFloat32Array()
+	var half := PackedFloat32Array()
+	for q in rest.size():
+		all.append(minf(r, 0.97 * rest[q].distance_to(_near(rest[q], a, b))))
+		var m := (rest[q] + rest[q - 1]) * 0.5 if q % w else rest[q]
+		half.append(minf(r, 0.97 * m.distance_to(_near(m, a, b))))
+	if rest.is_empty():      # a aljava: a mesma grossura para todos, e so nos nos
+		all.append(r)
+	c.stops.append(PackedInt32Array([i, j]))
+	c.ends.append(PackedVector3Array([s.get_bone_global_rest(i).affine_inverse() * a, s.get_bone_global_rest(j).affine_inverse() * b]))
+	c.all.append(all)
+	c.half.append(half)
 
 
 static func _near(p: Vector3, a: Vector3, b: Vector3) -> Vector3:
@@ -184,6 +284,9 @@ func step(s: Skeleton3D, delta: float, at: Transform3D, air_way: Vector3, floor_
 	var k := 1.0 / (1.0 + h * drag)
 	var push_ := air_way * drag - Vector3(0, gravity, 0)
 	for n in nets:
+		if n.coat:
+			_braid(s, n, delta, at, air_way, floor_y, fresh, skip, moved)
+			continue
 		var count := n.nc * n.w
 		var u := s.get_bone_global_pose(n.u)
 		var ua := at * u.origin
@@ -275,6 +378,310 @@ func step(s: Skeleton3D, delta: float, at: Transform3D, air_way: Vector3, floor_
 		n.a0 = a1
 		n.b0 = b1
 		_write(s, n, at, u)
+
+
+# a tranca com a roupa: cada coluna e uma corda grossa, sem ligacao com a outra. As mesmas regras do balanco gravado (motion/swing.c), com menos passos
+func _braid(s: Skeleton3D, n: Net, delta: float, at: Transform3D, air_way: Vector3, floor_y: float, fresh: bool, skip: bool, moved: Vector3) -> void:
+	var c := n.coat
+	var K: Dictionary = R.braid
+	var w := n.w
+	var nl := n.nl
+	var count := n.nc * w
+	var steps := clampi(ceili(delta * float(R.rate) - 1e-6), 1, int(R.steps))
+	var h := minf(delta, 0.05) / steps
+	var size_ := at.basis.get_scale().x
+	var tq := at.basis.get_rotation_quaternion()
+	var gravity: float = R.gravity
+	var turns := int(K.turns)
+	var shape: float = K.shape
+	var tail: float = K.tail
+	var most: float = K.top
+	var calm: float = K.calm
+	var drag: float = R.air
+	var slide := maxf(0.0, 1.0 - float(K.slide) * h)
+	# onde tudo esta agora: cabeca, peito, capsulas e a roupa
+	var u := s.get_bone_global_pose(n.u)
+	var uq := tq * u.basis.get_rotation_quaternion()
+	var chest := s.get_bone_global_pose(c.chest).basis.get_rotation_quaternion()
+	var cq := tq * chest
+	var ua := at * u.origin
+	var root1 := PackedVector3Array()
+	var chin1 := PackedVector3Array()
+	var front1 := PackedVector3Array()
+	var side := PackedVector3Array()
+	for i in count:
+		root1.append(ua + uq * n.home[i] * size_ if i % w == 0 else Vector3.ZERO)
+		chin1.append(uq * c.head[i])
+		front1.append(cq * c.body[i])
+		side.append(cq * c.up[i])
+	var a1 := PackedVector3Array()
+	var b1 := PackedVector3Array()
+	for z in c.stops.size():
+		a1.append(at * (s.get_bone_global_pose(c.stops[z][0]) * c.ends[z][0]))
+		b1.append(at * (s.get_bone_global_pose(c.stops[z][1]) * c.ends[z][1]))
+	var skin: Array[Transform3D] = []
+	for b in c.bones.size():
+		skin.append(at * s.get_bone_global_pose(c.bones[b]) * c.back[b])
+	var cloth := c.p
+	var cn := c.n
+	var who := c.who
+	var part := c.part
+	for i in c.at.size():
+		var q := c.at[i]
+		var d := c.out[i]
+		var t0 := skin[who[3 * i]]
+		var x := part[3 * i]
+		if x > 0.999:
+			cloth[i] = t0 * q
+			cn[i] = (t0.basis * d).normalized()
+			continue
+		var sum := (t0 * q) * x
+		var dir := (t0.basis * d) * x
+		for e in range(3 * i + 1, 3 * i + 3):
+			x = part[e]
+			if x > 0.0:
+				var t1 := skin[who[e]]
+				sum += (t1 * q) * x
+				dir += (t1.basis * d) * x
+		cloth[i] = sum
+		cn[i] = dir.normalized()
+	if fresh:      # comeca de onde a animacao o deixou
+		n.p.resize(count)
+		n.v.fill(Vector3.ZERO)
+		for q in n.nc:
+			for e in nl:
+				var g := s.get_bone_global_pose(n.bones[q * nl + e])
+				n.p[q * w + e] = at * g.origin
+				if e == nl - 1:
+					n.p[q * w + e + 1] = at * g.origin + tq * g.basis.get_rotation_quaternion() * Vector3.UP * n.long[q * w + e] * size_
+	elif skip:
+		for i in count:
+			n.p[i] += moved
+	if fresh or skip or c.p0.is_empty():
+		c.a = a1
+		c.b = b1
+		c.goal = root1
+		c.chin = chin1
+		c.front = front1
+		c.ua = ua
+		c.p0 = cloth.duplicate()
+	var p := n.p
+	var v := n.v
+	var ride := ua - c.ua
+	var whole := ride / (h * steps)
+	# quanto a cabeca esta virada em relacao ao peito, desde o descanso: a raiz da tranca dobra mais
+	var tw := u.basis.get_rotation_quaternion().inverse() * chest * c.twist
+	var yaw := rad_to_deg(2.0 * acos(clampf(absf(tw.w), 0.0, 1.0)))
+	var co := PackedFloat32Array()
+	var si := PackedFloat32Array()
+	for e in nl:
+		var x := deg_to_rad(minf(40.0 + 1.3 * yaw if e == 0 else 50.0 + 1.2 * yaw if e == 1 else 70.0, 105.0))
+		co.append(cos(x))
+		si.append(sin(x))
+	# a roupa perto de cada elo, uma vez por quadro
+	var close: Array[PackedInt32Array] = []
+	for i in count:
+		var l := PackedInt32Array()
+		if i % w < nl:
+			var m := (p[i] + p[i + 1]) * 0.5 + ride
+			var r := (0.1 + n.long[i] * 0.5) * size_
+			r *= r
+			for k in cloth.size():
+				if m.distance_squared_to(cloth[k]) < r:
+					l.append(k)
+		close.append(l)
+	var goal := PackedVector3Array()
+	goal.resize(count)
+	var was := PackedVector3Array()
+	was.resize(count)
+	var hit := PackedVector3Array()
+	hit.resize(count)
+	var a := PackedVector3Array()
+	a.resize(a1.size())
+	var b := PackedVector3Array()
+	b.resize(a1.size())
+	for z in range(1, steps + 1):
+		var t := float(z) / steps
+		for i in a.size():
+			a[i] = c.a[i].lerp(a1[i], t)
+			b[i] = c.b[i].lerp(b1[i], t)
+		for i in count:
+			var e := i % w
+			if e == 0:
+				var g := c.goal[i].lerp(root1[i], t)
+				goal[i] = g
+				was[i] = g
+				p[i] = g
+				continue
+			var k := i - 1
+			goal[i] = goal[k] + c.chin[k].lerp(chin1[k], t).lerp(c.front[k].lerp(front1[k], t), c.mix[k]).normalized() * n.long[k] * size_
+			was[i] = p[i]
+			var x := v[i] + ((whole - v[i]) * calm + (air_way - v[i]) * drag) * h
+			x.y -= gravity * h
+			p[i] = (p[i] + x * h).lerp(goal[i], (shape - (shape - tail) * (e - 1) / nl) * h * h)
+		# o plano da roupa em cada ponto testado, uma vez por passo
+		var on := PackedInt32Array()
+		var part_ := PackedFloat32Array()
+		var deep := PackedFloat32Array()
+		var out := PackedVector3Array()
+		for i in count:
+			if i % w == nl:
+				continue
+			for x: float in [0.5, 1.0]:
+				var q := p[i].lerp(p[i + 1], x)
+				var g := _face(c, cloth, cn, close[i], t, q, side[i].lerp(side[i + 1], x), size_)
+				if g.w < 8.0:
+					var d := Vector3(g.x, g.y, g.z)
+					on.append(i)
+					part_.append(x)
+					out.append(d)
+					deep.append(lerpf(c.rad[i], c.rad[i + 1], x) * size_ - g.w + d.dot(q))      # o plano: dentro quando d.dot(ponto) e menor
+		hit.fill(Vector3.ZERO)
+		for it in turns:
+			for i in count:
+				if i % w == nl:
+					continue
+				var d := p[i + 1] - p[i]
+				var l := maxf(d.length(), 1e-6)
+				d *= (l - n.long[i] * size_) / l
+				if i % w:
+					p[i] += d * 0.35
+					p[i + 1] -= d * 0.65
+				else:
+					p[i + 1] -= d
+			for i in count:
+				if i % w == 0:
+					continue
+				if a.size() > 2:
+					var k := a.size() - 1
+					var d := p[i] - _near(p[i], a[k], b[k])
+					var l := d.length()
+					var r := c.all[k][0] * size_
+					if l < r and l > 1e-6:
+						p[i] += d * ((r - l) / l)
+				if p[i].y < floor_y + 0.012:
+					p[i].y = floor_y + 0.012
+			for i in count:      # e grossa: nao dobra ao meio
+				if i % w + 2 > nl:
+					continue
+				var d := p[i + 2] - p[i]
+				var l := maxf(d.length(), 1e-6)
+				var lo := c.skip2[i] * size_
+				if l < lo:
+					d *= (lo - l) / l
+					if i % w:
+						p[i] -= d * 0.25
+						p[i + 2] += d * 0.45
+					else:
+						p[i + 2] += d * 0.7
+			for i in count:      # nenhum elo vira mais que o cone em volta do descanso dele
+				var e := i % w
+				if e == nl:
+					continue
+				var g := (goal[i + 1] - goal[i]).normalized()
+				var d := p[i + 1] - p[i]
+				var l := d.length()
+				var x := d.dot(g)
+				if x >= co[e] * l:
+					continue
+				var q := d - g * x
+				var k := q.length()
+				p[i + 1] = p[i] + (g if k < 1e-6 else g * co[e] + q * (si[e] / k)) * l
+			for k in on.size():
+				var i := on[k]
+				var x := part_[k]
+				var d := out[k]
+				var l := deep[k] - d.dot(p[i].lerp(p[i + 1], x))
+				if l <= 0.0:
+					continue
+				var y := 1.0 - x if i % w else 0.0
+				l = minf(l, 0.02 * size_) / (x * x + y * y)
+				if y > 0.0:
+					p[i] += d * (l * y)
+					hit[i] += d * y
+				p[i + 1] += d * (l * x)
+				hit[i + 1] += d * x
+			for k in mini(2, a.size()):
+				var o := a[k]
+				var d := b[k] - o
+				var dd := maxf(d.length_squared(), 1e-9)
+				var all := c.all[k]
+				var half := c.half[k]
+				for i in count:
+					var e := i % w
+					if e == 0:
+						continue
+					var f := p[i] - o
+					f -= d * clampf(f.dot(d) / dd, 0.0, 1.0)
+					var l := f.length()
+					var r := all[i] * size_
+					if l < r and l > 1e-6:
+						p[i] += f * ((r - l) / l)
+					f = (p[i - 1] + p[i]) * 0.5 - o
+					f -= d * clampf(f.dot(d) / dd, 0.0, 1.0)
+					l = f.length()
+					r = half[i] * size_
+					if l < r and l > 1e-6:
+						f *= (r - l) / l
+						p[i] += f if e > 1 else f * 2.0
+						if e > 1:
+							p[i - 1] += f
+		for i in count:
+			if i % w == 0:
+				continue
+			var d := (p[i] - was[i]) / h - whole
+			if hit[i].length_squared() > 1e-12:      # encosta e escorrega: o empurrao da roupa nao joga a tranca para o alto
+				var g := hit[i].normalized()
+				d = (d - g * d.dot(g)) * slide
+			v[i] = whole + d.limit_length(most)
+	n.p = p
+	n.v = v
+	c.p = cloth
+	c.n = cn
+	c.p0 = cloth.duplicate()
+	c.a = a1
+	c.b = b1
+	c.goal = root1
+	c.chin = chin1
+	c.front = front1
+	c.ua = ua
+	_write(s, n, at, u)
+
+
+# distancia de q ate a superficie feita pelas amostras perto dele (w, negativa: dentro; 9: nada perto) e o lado de fora ali. So conta a roupa virada
+# para `side`, senao a face de dentro da gola joga a tranca na garganta
+func _face(c: Coat, p1: PackedVector3Array, out: PackedVector3Array, list: PackedInt32Array, t: float, q: Vector3, side: Vector3, size_: float) -> Vector4:
+	var any := side.length_squared() > 0.01
+	var p0 := c.p0
+	var best := 1e9
+	var at := -1
+	for k in list:
+		if any and out[k].dot(side) < 0.25:
+			continue
+		var l := q.distance_squared_to(p0[k].lerp(p1[k], t))
+		if l < best:
+			best = l
+			at = k
+	if at < 0 or best > 0.01 * size_ * size_:
+		return Vector4(0, 0, 0, 9)
+	var rr := maxf(0.0016 * size_ * size_, 4.0 * best)
+	var near := out[at]
+	var m := Vector3.ZERO
+	var d := 0.0
+	var all := 0.0
+	for k in list:
+		var f := q - p0[k].lerp(p1[k], t)
+		var l := f.length_squared() / rr
+		if l >= 1.0 or out[k].dot(near) < 0.2:
+			continue
+		var g := (1.0 - l) * (1.0 - l)
+		d += g * f.dot(out[k])
+		m += out[k] * g
+		all += g
+	if all <= 0.0 or m.length_squared() < 1e-12:
+		return Vector4(0, 0, 0, 9)
+	m = m.normalized()
+	return Vector4(m.x, m.y, m.z, d / all)
 
 
 func _width(n: Net, size_: float) -> void:      # o pano dobra, mas nao estica

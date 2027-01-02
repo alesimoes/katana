@@ -8,6 +8,9 @@ static int hex_val(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a
 #include "compute/deflate.c"
 #include "json.inc"
 #include "studio/api.h"
+static void mkdir_parents(const char *f) { char t[4500]; snprintf(t, sizeof t, "%s", f); for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(t, 0755); *q = '/'; } }
+#include "studio/asked.c"
+#include "studio/json.c"
 #include "studio/geo/all.c"
 #include "studio/import/all.c"
 #include "studio/finish/all.c"
