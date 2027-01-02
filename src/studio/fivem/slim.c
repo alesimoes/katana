@@ -6,11 +6,16 @@
 static const double SL_STEP[4] = {1, .42, .16, .05};      /* triangulos de cada nivel, contados do primeiro */
 static const float SL_DIST[4] = {12, 30, 75, 500};        /* ate quantos metros vale cada nivel */
 static long sl_tris(const FvLod *l) { long n = 0; for (int i = 0; i < l->n; i++) n += l->g[i].ni / 3; return n; }
-/* o material e feito de faixas soltas? */
+typedef struct { GV3 p; int i; } SlAt;
+static int sl_atcmp(const void *a, const void *b) { return memcmp(a, b, sizeof(GV3)); }
+/* o material e feito de faixas soltas? Pontos no mesmo lugar sao um so: uma figura assada tem a textura em milhares de recortes, e contados pelo numero do
+ * ponto eles passavam por faixas de cabelo, e de longe a pessoa perdia pedacos do corpo */
 static int *sl_find(const FvGeo *g, int *n, int *root) {      /* pedaco de cada ponto; root: quantos pedacos */
     int *u = malloc(((size_t)g->nv + 1) * sizeof *u); if (!u) abort(); for (uint32_t i = 0; i < g->nv; i++) u[i] = (int)i;
 #define SL_R(x) ({ int a_ = (int)(x); while (u[a_] != a_) a_ = u[a_] = u[u[a_]]; a_; })
     for (uint32_t t = 0; t < g->ni; t += 3) for (int k = 1; k < 3; k++) { const int a = SL_R(g->ix[t]), b = SL_R(g->ix[t + (uint32_t)k]); if (a != b) u[a > b ? a : b] = a > b ? b : a; }
+    SlAt *at = malloc(((size_t)g->nv + 1) * sizeof *at); if (!at) abort(); for (uint32_t i = 0; i < g->nv; i++) { at[i].p = (GV3){g->v[i].p[0] + 0., g->v[i].p[1] + 0., g->v[i].p[2] + 0.}; at[i].i = (int)i; } qsort(at, g->nv, sizeof *at, sl_atcmp);
+    for (uint32_t i = 1; i < g->nv; i++) if (!sl_atcmp(&at[i], &at[i - 1])) { const int a = SL_R(at[i].i), b = SL_R(at[i - 1].i); if (a != b) u[a > b ? a : b] = a > b ? b : a; } free(at);
     int c = 0; for (uint32_t i = 0; i < g->nv; i++) { u[i] = SL_R(i); c += u[i] == (int)i; }
 #undef SL_R
     *root = c; *n = (int)g->nv; return u;
@@ -60,8 +65,6 @@ static double sl_levels(FvLod **lod, const int *nm, const double *k, int np, lon
  * ganha triangulos, pedaco por pedaco e inteiro (pela metade fica em farrapos), os de triangulo maior primeiro, ate cap por nivel. lod[i]: os quatro niveis da peca i */
 typedef struct { double a; int root, on, i, g; uint32_t t; } SlBack;      /* a: area; on: o avesso aparece */
 typedef struct { double a; int root, n, on; } SlPiece;
-typedef struct { GV3 p; int i; } SlAt;
-static int sl_atcmp(const void *a, const void *b) { return memcmp(a, b, sizeof(GV3)); }
 static int sl_bcmp(const void *a, const void *b) { const SlPiece *x = a, *y = b; return x->a != y->a ? (x->a > y->a ? -1 : 1) : x->root - y->root; }
 static int sl_order(const void *a, const void *b) { const SlBack *x = a, *y = b; return x->i != y->i ? x->i - y->i : x->g != y->g ? x->g - y->g : x->t < y->t ? -1 : x->t > y->t; }
 static long sl_inside(FvLod **lod, int np, long cap) {
