@@ -325,14 +325,26 @@ static void rf_profile(const double *y, const double *z, int n, double *lo, doub
     for (int i = 0; i < n; i++) { const int k = (int)bd_clamp((y[i] - a) / *len * RF_BINS, 0, RF_BINS - 1); prof[k][0] = fmin(prof[k][0], z[i] / *len); prof[k][1] = fmax(prof[k][1], z[i] / *len); }
     for (int k = 0; k < RF_BINS; k++) if (prof[k][0] > prof[k][1]) prof[k][0] = prof[k][1] = 0;
 }
+/* pontos espalhados pela superficie: uma malha de poucos triangulos (a feita por codigo) tem vertices so nas quinas */
+static BdV *rf_samples(const RfMesh *M, double step, int *out) {
+    int cap = 1 << 16, n = 0; BdV *o = BD_NEW(BdV, cap);
+    for (int t = 0; t < M->nt; t++) { const BdV a = M->p[M->tri[3 * t]], b = M->p[M->tri[3 * t + 1]], c = M->p[M->tri[3 * t + 2]]; const int q = 1 + (int)fmin(200, fmax(bv_dist(a, b), fmax(bv_dist(a, c), bv_dist(b, c))) / step);
+        for (int i = 0; i <= q; i++) for (int j = 0; i + j <= q; j++) { if (n >= cap) { cap *= 2; o = bd_realloc(o, sizeof(BdV) * (size_t)cap); } o[n++] = bv_mad(bv_mad(a, bv_sub(b, a), (double)i / q), bv_sub(c, a), (double)j / q); } }
+    *out = n; return o;
+}
+static int rf_wide_half(double prof[RF_BINS][2]) { int at = 0; for (int k = 1; k < RF_BINS; k++) if (prof[k][1] - prof[k][0] > prof[at][1] - prof[at][0]) at = k; return at >= RF_BINS / 2; }      /* a parte mais larga esta na metade de cima? */
 static void rf_weapon(const char *in, const char *tpl, const char *out, char *note, size_t cap) {
     RfMesh *M = rf_open(in), *T = rf_open(tpl); BdV c, e1, e2; rf_axes(M, &c, &e1, &e2); const BdV e3 = bv(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
-    double *ty = BD_NEW(double, T->nv), *tz = BD_NEW(double, T->nv), *u = BD_NEW(double, M->nv), *v = BD_NEW(double, M->nv); for (int i = 0; i < T->nv; i++) { ty[i] = T->p[i].y; tz[i] = T->p[i].z; }
-    double tlo, tlen, tp[RF_BINS][2]; rf_profile(ty, tz, T->nv, &tlo, &tlen, tp);
-    double best = 1e18, su = 1, sv = 1; for (int q = 0; q < 4; q++) { const double a = q & 1 ? -1 : 1, b = q & 2 ? -1 : 1; for (int i = 0; i < M->nv; i++) { const BdV d = bv_sub(M->p[i], c); u[i] = a * bv_dot(d, e1); v[i] = b * bv_dot(d, e2); } double lo, len, mp_[RF_BINS][2]; rf_profile(u, v, M->nv, &lo, &len, mp_); double err = 0; for (int k = 0; k < RF_BINS; k++) err += fabs((mp_[k][1] - mp_[k][0]) - (tp[k][1] - tp[k][0])) + .5 * fabs((mp_[k][1] + mp_[k][0]) - (tp[k][1] + tp[k][0])); if (err < best) { best = err; su = a; sv = b; } }
+    double ex0 = 0; for (int i = 0; i < T->nv; i++) ex0 = fmax(ex0, fabs(T->p[i].y)); const double step = fmax(ex0, .05) * .012; int nts = 0, nms = 0; BdV *ts = rf_samples(T, step, &nts), *ms_ = rf_samples(M, step, &nms);
+    double *ty = BD_NEW(double, nts), *tz = BD_NEW(double, nts), *u = BD_NEW(double, nms), *v = BD_NEW(double, nms); for (int i = 0; i < nts; i++) { ty[i] = ts[i].y; tz[i] = ts[i].z; }
+    double tlo, tlen, tp[RF_BINS][2]; rf_profile(ty, tz, nts, &tlo, &tlen, tp);
+    double best = 1e18, su = 1, sv = 1; for (int q = 0; q < 4; q++) { const double a = q & 1 ? -1 : 1, b = q & 2 ? -1 : 1; for (int i = 0; i < nms; i++) { const BdV d = bv_sub(ms_[i], c); u[i] = a * bv_dot(d, e1); v[i] = b * bv_dot(d, e2); } double lo, len, mp_[RF_BINS][2]; rf_profile(u, v, nms, &lo, &len, mp_); double err = 0; for (int k = 0; k < RF_BINS; k++) err += fabs((mp_[k][1] - mp_[k][0]) - (tp[k][1] - tp[k][0])) + .5 * fabs((mp_[k][1] + mp_[k][0]) - (tp[k][1] + tp[k][0])); if (rf_wide_half(mp_) != rf_wide_half(tp)) err += 1000;      /* a guarda (ou a lamina do machado) do mesmo lado */
+        if (err < best) { best = err; su = a; sv = b; } }
     const BdV ey = bv_mul(e1, su), ez = bv_mul(e2, sv), ex = bv_mul(e3, su * sv); double mlo = 1e9, mhi = -1e9; for (int i = 0; i < M->nv; i++) { const double y = bv_dot(bv_sub(M->p[i], c), ey); mlo = fmin(mlo, y); mhi = fmax(mhi, y); } const double k = tlen / fmax(mhi - mlo, 1e-9);
     BdV *q3 = BD_NEW(BdV, M->nv); for (int i = 0; i < M->nv; i++) { const BdV d = bv_sub(M->p[i], c); q3[i] = bv(k * bv_dot(d, ex), tlo + k * (bv_dot(d, ey) - mlo), k * bv_dot(d, ez)); }
     { double gx = 0, gz = 0, hx = 0, hz = 0; int n = 0, m = 0; for (int i = 0; i < M->nv; i++) if (fabs(q3[i].y) < .035 * tlen) { gx += q3[i].x; gz += q3[i].z; n++; } for (int i = 0; i < T->nv; i++) if (fabs(T->p[i].y) < .035 * tlen) { hx += T->p[i].x; hz += T->p[i].z; m++; } if (n) { const double dx = (m ? hx / m : 0) - gx / n, dz = (m ? hz / m : 0) - gz / n; for (int i = 0; i < M->nv; i++) { q3[i].x += dx; q3[i].z += dz; } } }
+    { int a = 0, b = 0; for (int i = 1; i < T->nv; i++) if (fabs(T->p[i].z) > fabs(T->p[a].z)) a = i; for (int i = 1; i < M->nv; i++) if (fabs(q3[i].z) > fabs(q3[b].z)) b = i;      /* guarda com guarda: o cabo gerado pode ser mais comprido */
+        if (T->p[a].y < tlo + .4 * tlen && q3[b].y < tlo + .6 * tlen) { const double dy = T->p[a].y - q3[b].y; for (int i = 0; i < M->nv; i++) q3[i].y += dy; } }
     BdGlb *g = M->g; BdJ *prims = bj_new(BJ_ARR);
     for (int p_ = 0; p_ < M->np; p_++) { const int f = M->part[p_].first, n = M->part[p_].count; double *P = BD_NEW(double, 3 * n), *N = BD_NEW(double, 3 * n); for (int i = 0; i < n; i++) { const BdV p = q3[f + i], nn = M->n[f + i]; P[3 * i] = p.x; P[3 * i + 1] = p.y; P[3 * i + 2] = p.z; N[3 * i] = bv_dot(nn, ex); N[3 * i + 1] = bv_dot(nn, ey); N[3 * i + 2] = bv_dot(nn, ez); }
         BdJ *pr = M->part[p_].prim, *at = bj_get(pr, "attributes"); bj_set(at, "POSITION", bj_num(bd_acc_add(g, P, n, "VEC3", 5126, 34962, 1))); bj_set(at, "NORMAL", bj_num(bd_acc_add(g, N, n, "VEC3", 5126, 34962, 0)));

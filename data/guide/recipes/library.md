@@ -29,6 +29,6 @@ The network makes the solid body; code draws what is thinner than about 5 mm, wh
 
 ## What is not true yet (say so, never promise it)
 
-- Weapons and gear with a plain request are still modelled by code, with procedural materials. For the neural one pass `"way": "image"`; the place where the hand holds it is not marked yet, so check how it sits in the hand.
+- Sword, dagger and axe used by a character are made by the neural route once and replace the library ones (grip and size copied from the code model). Bow, arrows and the others are still modelled by code; a weapon asked alone is code made unless `"way": "image"` is passed.
 - Generated pieces are drawn with flat light and get a floor of roughness (0.62, metal 0.35), but some painted shade stays in the color.
 - Code made pieces still use their own materials, not the same table.
