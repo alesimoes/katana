@@ -1,0 +1,111 @@
+/* ---------- body/rig_bust.c: a peca da cabeca e um busto (cabeca, cabelo, pescoco, trapezio, ombros e colo) cuja base fica por dentro da roupa (docs/body/models.md) ----------
+ * rf_bare separa a pele do cabelo; rf_tuck poe para dentro da roupa do corpo o que ficou para fora dela; rf_bust_weights faz o busto andar com a roupa. */
+/* a pele da peca da cabeca (1) contra o cabelo (0). As duas cores saem da propria peca: o meio do rosto e o alto da cabeca; careca: tudo e pele.
+ * Cada ponto escolhe a mais provavel e a malha alisa a escolha, para sombra e mecha fina nao virarem ilha */
+static char *rf_bare(const RfMesh *M, const char *tmp, double s, BdV t, BdV c, double top, double H) {
+    typedef float RfTone[3]; RfTone *f = BD_NEW(RfTone, M->nv); char *o = BD_NEW(char, M->nv);
+    for (int q = 0; q < M->np; q++) {      /* de cada ponto: verde e azul sobre o vermelho, e a claridade */
+        const int f0 = M->part[q].first; const BdJ *at = bj_get(M->part[q].prim, "attributes"); RgbaImg im; int nu = 0; if (!bj_get(at, "TEXCOORD_0") || !rf_texture(M->g, M->part[q].prim, tmp, &im)) continue;
+        double *uv = bd_acc_read(M->g, bj_i(at, "TEXCOORD_0", -1), 2, &nu);
+        for (int v = 0; v < nu && v < M->part[q].count; v++) {
+            const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *k = im.rgba + 4 * ((size_t)y * im.w + x); const double r = k[0] + 4;
+            f[f0 + v][0] = (float)((k[1] + 4) / r); f[f0 + v][1] = (float)((k[2] + 4) / r); f[f0 + v][2] = (float)log((.3 * k[0] + .6 * k[1] + .1 * k[2] + 4) / 255);
+        }
+        bd_free(uv); free(im.rgba);
+    }
+    static const double lo[3] = {.035, .045, .35}; double m[2][3] = {{0}}, d[2][3] = {{0}}; int n[2] = {0, 0}; char *ref = BD_NEW(char, M->nv);      /* 1: amostra de cabelo; 2: de pele */
+    for (int v = 0; v < M->nv; v++) {
+        const BdV p = bv_add(bv_mul(M->p[v], s), t); if (p.y > top - .012 * H) ref[v] = 1; else if (fabs(p.x - c.x) < .025 * H && p.y > top - .105 * H && p.y < top - .06 * H && p.z > c.z + .02 * H) ref[v] = 2; else continue;
+        const int k = ref[v] - 1; n[k]++; for (int e = 0; e < 3; e++) m[k][e] += f[v][e];
+    }
+    if (n[0] < 20 || n[1] < 20) { memset(o, 1, (size_t)M->nv); bd_free(ref); bd_free(f); return o; }
+    for (int k = 0; k < 2; k++) for (int e = 0; e < 3; e++) m[k][e] /= n[k];
+    for (int v = 0; v < M->nv; v++) if (ref[v]) for (int e = 0; e < 3; e++) d[ref[v] - 1][e] += pow(f[v][e] - m[ref[v] - 1][e], 2) / n[ref[v] - 1];
+    double apart = 0; for (int e = 0; e < 3; e++) { for (int k = 0; k < 2; k++) d[k][e] += lo[e] * lo[e]; apart += pow(m[0][e] - m[1][e], 2) / (d[0][e] + d[1][e]); }
+    if (apart < .5) { memset(o, 1, (size_t)M->nv); bd_free(ref); bd_free(f); return o; }
+    BdV *up = BD_NEW(BdV, M->nv); int nu = 0, *weld = rf_weld(M->p, M->nv, 1e-6, up, &nu), *deg = BD_NEW(int, nu); float *a = BD_NEW(float, nu), *b = BD_NEW(float, nu), *own = BD_NEW(float, nu); int *cnt = BD_NEW(int, nu);
+    for (int v = 0; v < M->nv; v++) { double l[2] = {0, 0}; for (int k = 0; k < 2; k++) for (int e = 0; e < 3; e++) l[k] += pow(f[v][e] - m[k][e], 2) / d[k][e] + log(d[k][e]); own[weld[v]] += (float)bd_clamp((l[0] - l[1]) / 4, -1, 1); cnt[weld[v]]++; }
+    for (int u = 0; u < nu; u++) a[u] = own[u] /= (float)cnt[u];
+    for (int it = 0; it < 30; it++) {
+        memset(b, 0, sizeof(float) * (size_t)nu); memset(deg, 0, sizeof(int) * (size_t)nu);
+        for (int i = 0; i < M->nt; i++) for (int e = 0; e < 3; e++) { const int x = weld[M->tri[3 * i + e]], y = weld[M->tri[3 * i + (e + 1) % 3]]; b[x] += a[y]; b[y] += a[x]; deg[x]++; deg[y]++; }
+        for (int u = 0; u < nu; u++) if (deg[u]) a[u] = .12f * own[u] + .88f * b[u] / (float)deg[u];
+    }
+    for (int v = 0; v < M->nv; v++) o[v] = a[weld[v]] > 0;
+    bd_free(ref); bd_free(f); bd_free(up); bd_free(weld); bd_free(deg); bd_free(a); bd_free(b); bd_free(own); bd_free(cnt); return o;
+}
+/* o volume do corpo em cubos: de cada cubo, a distancia ate a superficie de fora (positiva por dentro) e se ali ha roupa (ou o pescoco antigo, que sai) */
+typedef struct { int n[3]; double h; BdV o; float *d; char *cloth; } RfVol;
+static size_t rf_vid(const RfVol *w, int x, int y, int z) { return ((size_t)z * w->n[1] + y) * w->n[0] + x; }
+static RfVol rf_volume(const RfMesh *B, const char *kb, BdV c, double top, double H) {
+    RfVol w; memset(&w, 0, sizeof w); w.h = .002 * H; w.o = bv(c.x - .24 * H, top - .36 * H, c.z - .20 * H); w.n[0] = 240; w.n[1] = 190; w.n[2] = 200; const size_t N = (size_t)w.n[0] * w.n[1] * w.n[2];
+    enum { AIR = 1, WALL = 2, CLOTH = 4 }; char *k = BD_NEW(char, N);
+    for (int i = 0; i < B->nt; i++) {
+        const BdV a = B->p[B->tri[3 * i]], b = bv_sub(B->p[B->tri[3 * i + 1]], a), e = bv_sub(B->p[B->tri[3 * i + 2]], a); const double l = fmax(bv_len(b), fmax(bv_len(e), bv_dist(b, e))); const int m = (int)ceil(l / (.45 * w.h)) + 1; if (a.y + l < w.o.y || m > 4000) continue;
+        for (int x = 0; x <= m; x++) for (int y = 0; x + y <= m; y++) { const BdV p = bv_mul(bv_sub(bv_mad(bv_mad(a, b, (double)x / m), e, (double)y / m), w.o), 1 / w.h); const int X = (int)floor(p.x), Y = (int)floor(p.y), Z = (int)floor(p.z); if (X < 0 || Y < 0 || Z < 0 || X >= w.n[0] || Y >= w.n[1] || Z >= w.n[2]) continue; k[rf_vid(&w, X, Y, Z)] |= (char)(WALL | (kb[i] ? CLOTH : 0)); }
+    }
+    /* o ar entra por cima da cabeca e desce em volta; o que ele nao alcanca e dentro */
+    const int st[3] = {1, w.n[0], w.n[0] * w.n[1]}; int *q = BD_NEW(int, N); size_t qh = 0, qt = 0; for (int z = 0; z < w.n[2]; z++) for (int x = 0; x < w.n[0]; x++) { const size_t i = rf_vid(&w, x, w.n[1] - 1, z); if (!k[i]) { k[i] = AIR; q[qt++] = (int)i; } }
+#define RF_AROUND(i, body) { const int X_ = (int)((i) % (size_t)w.n[0]), Y_ = (int)((i) / (size_t)w.n[0] % (size_t)w.n[1]), Z_ = (int)((i) / (size_t)st[2]); const int P_[3] = {X_, Y_, Z_}; for (int a_ = 0; a_ < 3; a_++) for (int s_ = -1; s_ < 2; s_ += 2) { if (P_[a_] + s_ < 0 || P_[a_] + s_ >= w.n[a_]) continue; const size_t j = (size_t)((long)(i) + s_ * st[a_]); body } }
+    while (qh < qt) { const size_t i = (size_t)q[qh++]; RF_AROUND(i, { if (!k[j]) { k[j] = AIR; q[qt++] = (int)j; } }) }
+    /* a distancia: cada cubo herda do vizinho o ponto de superficie mais perto */
+    int *src = BD_NEW(int, N); for (size_t i = 0; i < N; i++) src[i] = -1; w.d = BD_NEW(float, N); w.cloth = BD_NEW(char, N); qh = qt = 0;
+    for (size_t i = 0; i < N; i++) if (k[i] & WALL) { int out = 0; RF_AROUND(i, { out |= k[j] == AIR; }) if (out) { src[i] = (int)i; q[qt++] = (int)i; } }
+#define RF_GAP(i, s) (pow((double)((i) % (size_t)w.n[0]) - (double)((s) % (size_t)w.n[0]), 2) + pow((double)((i) / (size_t)w.n[0] % (size_t)w.n[1]) - (double)((s) / (size_t)w.n[0] % (size_t)w.n[1]), 2) + pow((double)((i) / (size_t)st[2]) - (double)((s) / (size_t)st[2]), 2))
+    while (qh < qt) { const size_t i = (size_t)q[qh++]; RF_AROUND(i, { if (src[j] < 0) { src[j] = src[i]; q[qt++] = (int)j; } else if (src[j] != src[i] && RF_GAP(j, (size_t)src[i]) < RF_GAP(j, (size_t)src[j])) src[j] = src[i]; }) }
+    for (size_t i = 0; i < N; i++) { if (src[i] < 0) { w.d[i] = 1; continue; } w.d[i] = (float)((k[i] == AIR ? -1 : 1) * w.h * sqrt(RF_GAP(i, (size_t)src[i]))); w.cloth[i] = (k[src[i]] & CLOTH) != 0; }
+#undef RF_GAP
+#undef RF_AROUND
+    bd_free(k); bd_free(q); bd_free(src); return w;
+}
+static double rf_depth(const RfVol *w, BdV p) {
+    const BdV q = bv_mad(bv_mul(bv_sub(p, w->o), 1 / w->h), bv(1, 1, 1), -.5); const int x = (int)bd_clamp(floor(q.x), 0, w->n[0] - 2), y = (int)bd_clamp(floor(q.y), 0, w->n[1] - 2), z = (int)bd_clamp(floor(q.z), 0, w->n[2] - 2); const double a = bd_clamp(q.x - x, 0, 1), b = bd_clamp(q.y - y, 0, 1), c = bd_clamp(q.z - z, 0, 1); double r = 0;
+    for (int e = 0; e < 8; e++) r += (e & 1 ? a : 1 - a) * (e & 2 ? b : 1 - b) * (e & 4 ? c : 1 - c) * w->d[rf_vid(w, x + (e & 1), y + (e >> 1 & 1), z + (e >> 2))]; return r;
+}
+static int rf_is_cloth(const RfVol *w, BdV p) { const BdV q = bv_mul(bv_sub(p, w->o), 1 / w->h); return w->cloth[rf_vid(w, (int)bd_clamp(q.x, 0, w->n[0] - 1), (int)bd_clamp(q.y, 0, w->n[1] - 1), (int)bd_clamp(q.z, 0, w->n[2] - 1))]; }
+/* abaixo do queixo, a pele que fura a roupa (ou quase) vai para dentro dela; a malha acompanha para nao vincar. O que nem assim entra (skin 2) sai */
+static void rf_tuck(const RfMesh *B, const char *kb, RfMesh *C, char *skin, double s, BdV t, BdV c, double top, double cut, double H, char *note, size_t cap) {
+    RfVol w = rf_volume(B, kb, c, top, H); BdV *up = BD_NEW(BdV, C->nv); int nu = 0, *weld = rf_weld(C->p, C->nv, 1e-6, up, &nu), *deg = BD_NEW(int, nu); char *on = BD_NEW(char, nu); BdV *p0 = BD_NEW(BdV, nu), *mv = BD_NEW(BdV, nu), *sum = BD_NEW(BdV, nu); const double deep = .006 * H, g = 1.5 * w.h;
+    for (int v = 0; v < C->nv; v++) if (skin[v]) on[weld[v]] = 1; for (int u = 0; u < nu; u++) { p0[u] = bv_add(bv_mul(up[u], s), t); on[u] = on[u] && p0[u].y < cut; }
+    for (int it = 0; it < 46; it++) {
+        for (int u = 0; u < nu; u++) { if (!on[u]) continue; for (int r = 0; r < (it < 40 ? 1 : 3); r++) { const BdV p = bv_add(p0[u], mv[u]); const double d = rf_depth(&w, p); if (d >= deep || !rf_is_cloth(&w, p)) break; BdV n = bv(rf_depth(&w, bv_add(p, bv(g, 0, 0))) - rf_depth(&w, bv_add(p, bv(-g, 0, 0))), rf_depth(&w, bv_add(p, bv(0, g, 0))) - rf_depth(&w, bv_add(p, bv(0, -g, 0))), rf_depth(&w, bv_add(p, bv(0, 0, g))) - rf_depth(&w, bv_add(p, bv(0, 0, -g)))); if (bv_len(n) < 1e-9) break; mv[u] = bv_mad(mv[u], bv_norm(n), deep - d + .001 * H); } }
+        if (it >= 40) continue;      /* as ultimas voltas so empurram */
+        memset(sum, 0, sizeof(BdV) * (size_t)nu); memset(deg, 0, sizeof(int) * (size_t)nu); for (int i = 0; i < C->nt; i++) for (int e = 0; e < 3; e++) { const int a = weld[C->tri[3 * i + e]], b = weld[C->tri[3 * i + (e + 1) % 3]]; if (!on[a] && !on[b]) continue; sum[a] = bv_add(sum[a], mv[b]); sum[b] = bv_add(sum[b], mv[a]); deg[a]++; deg[b]++; }
+        for (int u = 0; u < nu; u++) if (on[u] && deg[u]) mv[u] = bv_lerp(mv[u], bv_mul(sum[u], 1.0 / deg[u]), .6);
+    }
+    int moved = 0, lost = 0; double most = 0; for (int u = 0; u < nu; u++) if (on[u]) { const double l = bv_len(mv[u]); moved += l > .001 * H; most = fmax(most, l); const BdV p = bv_add(p0[u], mv[u]); if (l > .09 * H || (rf_is_cloth(&w, p) && rf_depth(&w, p) < .3 * deep)) { on[u] = 2; lost++; } }
+    BdV *nn = BD_NEW(BdV, nu); for (int i = 0; i < C->nt; i++) { const int a = weld[C->tri[3 * i]], b = weld[C->tri[3 * i + 1]], d = weld[C->tri[3 * i + 2]]; const BdV A = bv_add(p0[a], mv[a]), x = bv_sub(bv_add(p0[b], mv[b]), A), y = bv_sub(bv_add(p0[d], mv[d]), A), z = bv(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x); nn[a] = bv_add(nn[a], z); nn[b] = bv_add(nn[b], z); nn[d] = bv_add(nn[d], z); }
+    for (int v = 0; v < C->nv; v++) { const int u = weld[v]; if (!on[u]) continue; C->p[v] = bv_mul(bv_sub(bv_add(p0[u], mv[u]), t), 1 / s); const double k = bd_clamp(bv_len(mv[u]) / (.004 * H), 0, 1); if (k > 0 && bv_len(nn[u]) > 0) C->n[v] = bv_norm(bv_lerp(C->n[v], bv_norm(nn[u]), k)); if (on[u] == 2) skin[v] = 2; }
+    int all = 0; for (int u = 0; u < nu; u++) all += on[u] != 0; snprintf(note, cap, "bust: %d points, %d tucked under the clothes (at most %.0f mm), %d cut off", all, moved, most * 1000, lost);
+    bd_free(w.d); bd_free(w.cloth); bd_free(up); bd_free(weld); bd_free(deg); bd_free(on); bd_free(p0); bd_free(mv); bd_free(sum); bd_free(nn);
+}
+static int rf_piece(const RfMesh *M, int q, const char *name) { return !strcmp(bj_s(bj_get(M->part[q].prim, "extras"), "piece", ""), name); }
+/* media dos pesos com os vizinhos, so dentro de uma parte */
+static void rf_even(const RfMesh *M, const int *weld, int nu, float *w, int nb, const char *piece, int times) {
+    char *in = BD_NEW(char, nu); for (int q = 0; q < M->np; q++) if (rf_piece(M, q, piece)) for (int v = M->part[q].first; v < M->part[q].first + M->part[q].count; v++) in[weld[v]] = 1;
+    float *sum = BD_NEW(float, (size_t)nu * (size_t)nb); int *deg = BD_NEW(int, nu);
+    for (int it = 0; it < times; it++) {
+        memset(sum, 0, sizeof(float) * (size_t)nu * (size_t)nb); memset(deg, 0, sizeof(int) * (size_t)nu);
+        for (int t = 0; t < M->nt; t++) for (int e = 0; e < 3; e++) { const int a = weld[M->tri[3 * t + e]], c = weld[M->tri[3 * t + (e + 1) % 3]]; if (a == c || !in[a] || !in[c]) continue; for (int i = 0; i < nb; i++) { sum[(size_t)a * nb + i] += w[(size_t)c * nb + i]; sum[(size_t)c * nb + i] += w[(size_t)a * nb + i]; } deg[a]++; deg[c]++; }
+        for (int u = 0; u < nu; u++) if (deg[u]) for (int i = 0; i < nb; i++) w[(size_t)u * nb + i] = .5f * w[(size_t)u * nb + i] + .5f * sum[(size_t)u * nb + i] / (float)deg[u];
+    }
+    bd_free(in); bd_free(sum); bd_free(deg);
+}
+/* o busto (pescoco, trapezio, ombros e colo da peca da cabeca) passa por dentro da roupa: perto dela copia os pesos da roupa, para andar junto e nao
+ * furar; no pescoco a mostra vai do osso do pescoco ao da cabeca conforme a altura, sem emenda com o rosto */
+static void rf_bust_weights(RfMesh *M, const int *weld, const BdV *up, int nu, float *acc, int nb, int head, int neck, const BdV *NA, double H) {
+    char *kind = BD_NEW(char, nu); int any = 0; for (int q = 0; q < M->np; q++) { const int k = rf_piece(M, q, "bust") ? 2 : rf_piece(M, q, "head") ? 0 : 1; for (int v = M->part[q].first; v < M->part[q].first + M->part[q].count; v++) if (k > kind[weld[v]]) kind[weld[v]] = (char)k; any |= k == 2; }
+    if (!any || head < 0 || neck < 0) { bd_free(kind); return; }
+    enum { NEAR = 8, HS = 1 << 16 }; const double cell = .015 * H; int *hd = BD_NEW(int, HS), *next = BD_NEW(int, nu); for (int i = 0; i < HS; i++) hd[i] = -1;
+    for (int u = 0; u < nu; u++) if (kind[u] == 1) { const unsigned c = rf_cell((int)floor(up[u].x / cell), (int)floor(up[u].y / cell), (int)floor(up[u].z / cell), HS - 1); next[u] = hd[c]; hd[c] = u; }
+    float *w = BD_NEW(float, (size_t)nu * (size_t)nb);
+    for (int u = 0; u < nu; u++) { if (kind[u] != 2) continue; const BdV p = up[u]; float *o = w + (size_t)u * nb; int id[NEAR], got = 0; double d2[NEAR], far_ = 1e9; const int ix = (int)floor(p.x / cell), iy = (int)floor(p.y / cell), iz = (int)floor(p.z / cell);
+        for (int r = 1; r <= 6 && got < NEAR; r++) { got = 0; for (int x = ix - r; x <= ix + r; x++) for (int y = iy - r; y <= iy + r; y++) for (int z = iz - r; z <= iz + r; z++) for (int v = hd[rf_cell(x, y, z, HS - 1)]; v >= 0; v = next[v]) { if ((int)floor(up[v].x / cell) != x || (int)floor(up[v].y / cell) != y || (int)floor(up[v].z / cell) != z) continue; const BdV d = bv_sub(up[v], p); const double q = bv_dot(d, d); if (got < NEAR) { id[got] = v; d2[got++] = q; } else { int m = 0; for (int i = 1; i < NEAR; i++) if (d2[i] > d2[m]) m = i; if (q < d2[m]) { id[m] = v; d2[m] = q; } } } }
+        for (int i = 0; i < got; i++) far_ = fmin(far_, sqrt(d2[i])); const double wh = bd_smooth(NA[neck].y + .004 * H, NA[head].y, p.y), wn = bd_smooth(NA[neck].y - .03 * H, NA[neck].y + .01 * H, p.y), by = got ? 1 - bd_smooth(.012 * H, .04 * H, far_) : 0, free_ = 1 - by;
+        double all = 0; for (int i = 0; i < got; i++) all += 1 / (d2[i] + 1e-5 * H * H); const float *own = acc + (size_t)u * nb; for (int i = 0; i < nb; i++) { double c = 0; for (int k = 0; k < got; k++) c += acc[(size_t)id[k] * nb + i] / (d2[k] + 1e-5 * H * H) / all; o[i] = (float)(by * c + free_ * (1 - wh) * (1 - wn) * own[i]); }
+        o[head] += (float)(free_ * wh); o[neck] += (float)(free_ * (1 - wh) * wn); }
+    /* alisa so no busto; o que encosta no rosto fica na cabeca */
+    rf_even(M, weld, nu, w, nb, "bust", 6);
+    for (int u = 0; u < nu; u++) { if (kind[u] != 2) continue; float *a = acc + (size_t)u * nb; double all = 0; const double top = bd_smooth(NA[head].y - .008 * H, NA[head].y + .004 * H, up[u].y); for (int i = 0; i < nb; i++) all += w[(size_t)u * nb + i]; if (all <= 0) continue; for (int i = 0; i < nb; i++) a[i] = (float)(w[(size_t)u * nb + i] / all * (1 - top)); a[head] += (float)top; }
+    bd_free(kind); bd_free(hd); bd_free(next); bd_free(w);
+}
