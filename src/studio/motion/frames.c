@@ -149,7 +149,7 @@ static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMo
     mvg_calm(r, B, h, n, dt, m->loop, c, o->f);
     if (h && h->hands == 2) { const int first = h->hand; for (int it = 0; it < 2; it++) { for (int e = 0; e < 2; e++) { mv_swivel(r, h, o, e ? !first : first); for (int i = 0; i < n; i++) { MvPose *f = o->f; f[i].ov = i ? 3 : 1; if (i) { f[i].tw[0] = f[i - 1].tw[0]; f[i].tw[1] = f[i - 1].tw[1]; f[i].away[0] = f[i - 1].away[0]; f[i].away[1] = f[i - 1].away[1]; } mv_solve(r, B, c[i], h, &f[i]); f[i].ov = 0; } } } }      /* a palma acalmada muda onde o punho fica: o cotovelo e escolhido de novo, com as palmas presas */
     mvg_clear(r, B, h, n, m->loop, c, o->f, 1); mvg_flop(r, B, h, n, dt, m->loop, c, o->f); mvg_turn(r, B, h, n, dt, m->loop, c, o->f); mvg_meet(r, B, h, n, m->loop, c, o->f);
-    if (m->rest) { mvg_lift(r, B, h, n, c, o->f); if (!h) mvg_slack(r, B, n, c, o->f); } if (!m->loop) mvg_cross(r, B, h, n, dt, m->rest, c, o->f); else if (!m->hasgait) mvg_close(r, n, o->f);
+    if (m->rest) { mvg_lift(r, B, h, n, c, o->f); if (!h) mvg_slack(r, B, n, c, o->f); } if (!m->loop) mvg_cross(r, B, h, n, dt, m->rest, c, o->f); else if (!m->hasgait) mvg_close(r, n, o->f); if (!m->hasgait) mvg_feet(r, B, n, m->loop, m->rest, o->f);
     if (m->side) mv_aside(r, B, o, m->side);
     if (m->hasgait) { o->speed = m->g.v; o->dir = m->g.dir; }
     else if (m->loop && m->speed > 0) o->speed = m->speed;
@@ -179,7 +179,7 @@ static void mv_retarget(const MvRig *r, const SiBone *B, const MvLib *l, const S
     free(N); free(S); mv_fixfeet(r, B, o, m->loop && m->speed != 0);
 }
 /* pe apoiado: acha quando a bola do pe esta no chao, mede a velocidade do chao e prende o pe a ela; a perna sai de novo por cinematica inversa */
-static void mv_relleg(const MvRig *r, const SiBone *B, MvPose *p, int s, SiV ankle) { const int a = r->map[s ? SH_RUL : SH_LUL], c = r->map[s ? SH_RFOOT : SH_LFOOT], t = r->map[s ? SH_RTOE : SH_LTOE]; const SiV cap = si_qrot(p->D[a], si_v(0, 0, 1)); const SiQ f = p->D[c], z = p->D[t]; mv_leg(r, p, s, p->P[a], ankle, cap); p->D[c] = f; p->D[t] = z; mv_walk(r, B, p); }
+static void mv_relleg(const MvRig *r, const SiBone *B, MvPose *p, int s, SiV ankle) { const int a = r->map[s ? SH_RUL : SH_LUL], c = r->map[s ? SH_RFOOT : SH_LFOOT], t = r->map[s ? SH_RTOE : SH_LTOE]; SiV cap = si_qrot(p->D[a], si_v(0, 0, 1)); { const SiV d = si_unit(si_sub(p->P[c], p->P[a])), k = si_sub(p->P[r->map[s ? SH_RLL : SH_LLL]], p->P[a]), o = si_sub(k, si_mul(d, si_dot(k, d))); if (si_len(o) > 0.02) cap = o; }      /* joelho muito dobrado: a frente da coxa ja aponta para tras, e o joelho saltava de lado */ const SiQ f = p->D[c], z = p->D[t]; mv_leg(r, p, s, p->P[a], ankle, cap); p->D[c] = f; p->D[t] = z; mv_walk(r, B, p); }
 static double mv_solelow(const MvRig *r, const MvPose *p, int s) { const int c = r->map[s ? SH_RFOOT : SH_LFOOT], t = r->map[s ? SH_RTOE : SH_LTOE]; return si_min(p->P[t].y - r->sole[s], p->P[c].y + si_qrot(p->D[c], r->heel[s]).y); }
 static void mv_fixfeet(const MvRig *r, const SiBone *B, MvClip *o, int moving) {
     const int n = o->n; const double dt = o->dur / (n - 1); double *y = xalloc((size_t)n * 2, sizeof *y); char *on = xalloc((size_t)n * 2, 1); double low = 1e9; for (int s = 0; s < 2; s++) for (int i = 0; i < n; i++) low = si_min(low, y[2 * i + s] = mv_solelow(r, &o->f[i], s));

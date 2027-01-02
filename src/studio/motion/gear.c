@@ -45,6 +45,9 @@ static void gu_cranks(const GrKind *g, double k, MvAt *at, double th, const MvPo
 }
 static void gu_leg(const MvRig *r, const SiModel *m, MvPose *p, int s, const MvAt *at, const GrKind *g, const GrSock *k, double z, double w, SiV ankle, int moved) {      /* o pe volta para onde estava, ou vai para o encaixe */
     const int ft = r->map[s ? SH_RFOOT : SH_LFOOT]; if (w > 0) { const SiV now = si_add(gu_sole(r, p, s), si_sub(ankle, p->P[ft])); ankle = si_add(ankle, si_mul(si_sub(gu_on(at, g, k, z), now), w)); } if (w > 0 || moved) mv_relleg(r, m->B, p, s, ankle);
+    if (w > 0.999) for (int it = 0; it < 4; it++) {      /* perna que nao chega no pedal: a ponta do pe desce o que falta, ate 15 graus, como quem pedala com o selim alto */
+        const SiV a = si_sub(gu_sole(r, p, s), p->P[ft]), b = si_sub(gu_on(at, g, k, z), p->P[ft]); if (si_len(si_sub(a, b)) < 0.003) break; const SiV ax = si_cross(a, b); const double an = atan2(si_len(ax), si_dot(a, b)); if (an < 1e-4) break; const SiQ q = si_qaxis(si_unit(ax), si_min(an, 15 * MV_DG)); const int te = r->map[s ? SH_RTOE : SH_LTOE]; p->D[ft] = si_qmul(q, p->D[ft]); p->D[te] = si_qmul(q, p->D[te]); mv_walk(r, m->B, p);
+        mv_relleg(r, m->B, p, s, si_add(p->P[ft], si_sub(gu_on(at, g, k, z), gu_sole(r, p, s)))); }
 }
 static double gu_spin(double way, double R, int sym, int loop) { double a = way / R; if (loop) { const double u = 2 * SI_PI / sym; a = u * floor(a / u + 0.5); } return a; }      /* quanto a roda gira no movimento: num ciclo, um numero inteiro de raios */
 static void gu_mount(const MvRig *r, const SiModel *m, const MvMove *mv, MvClip *c, GmPlay *o);

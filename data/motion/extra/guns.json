@@ -88,8 +88,18 @@
 {"name":"machinegun_aim","words":"mirar com a metralhadora","say":"from the hip, the muzzle ahead","group":"aim","base":"riflehip","weapon":"machinegun","loop":1,"style":"gun","time":2.0,"keys":[[1.0,{"+reachR.y":0.008,"+blade.el":0.6}]]},
 {"name":"machinegun_raise","words":"levantar a metralhadora","say":"brings it level at the hip","group":"aim","base":"rifle","end":"riflehip","weapon":"machinegun","style":"gun","time":0.34,"keys":[]},
 {"name":"machinegun_lower","words":"abaixar a metralhadora","say":"back to low ready","group":"aim","base":"riflehip","end":"rifle","weapon":"machinegun","style":"gun","time":0.36,"keys":[]},
-{"name":"machinegun_reload","words":"recarregar a metralhadora|trocar a caixa de municao","say":"opens the cover, a new box, closes it and pulls the bolt","group":"reload","base":"rifle","weapon":"machinegun","event":2.48,"style":"gun","time":3.4,"keys":[[0,{"two":1}],[0.24,{"two":0,"reachR":[-0.36,-0.62,0.34],"blade":[10,10],"head":[6,28,0],"freeL":1,"reachL":[-0.12,-0.3,0.44],"gripL":0.4,"palmL":100}],[0.44,{"reachL":[-0.02,-0.04,0.4]},"hit"],
- [0.8,{"reachL":[-0.06,-0.94,0.56],"palmL":60,"gripL":0.8}],[0.96,{"reachL":[0.1,-1.1,0.5]},"hit"],[1.36,{"freeL":0,"handL":[0.06,-0.84,-0.02],"gripL":0.6}],[1.84,{"freeL":1,"reachL":[-0.02,-1.04,0.54],"gripL":0.8}],
- [1.98,{"reachL":[-0.06,-0.92,0.56]},"hit"],[2.34,{"reachL":[-0.02,-0.04,0.42],"palmL":100,"gripL":0.3}],[2.48,{"reachL":[-0.12,-0.32,0.46]},"hit"],[2.74,{"reachL":[-0.1,-0.46,0.6],"gripL":0.7,"palmL":60}],
- [2.88,{"reachL":[-0.12,-0.48,0.4]},"hit"],[3.2,{"two":1}]]}
+{"name":"machinegun_reload","words":"recarregar a metralhadora|trocar a caixa de municao","say":"opens the cover, a new box, closes it and pulls the bolt","group":"reload","base":"rifle","weapon":"machinegun","event":2.48,"style":"gun","time":3.4,"keys":[
+ [0,{"two":1}],
+ [0.24,{"two":0,"reachR":[-0.36,-0.62,0.34],"blade":[10,10],"head":[6,28,0],"freeL":1,"reachL":[-0.106,-0.429,0.46],"gripL":0.4,"palmL":99.856}],
+ [0.44,{"reachL":[-0.024,-0.085,0.266]},"hit"],
+ [0.8,{"reachL":[-0.082,-0.939,0.572],"palmL":63.751,"gripL":0.8}],
+ [0.96,{"reachL":[0.055,-1.054,0.511]},"hit"],
+ [1.36,{"freeL":0,"handL":[0.06,-0.84,-0.02],"gripL":0.6}],
+ [1.84,{"freeL":1,"reachL":[-0.016,-1.026,0.553],"gripL":0.8}],
+ [1.98,{"reachL":[-0.065,-0.935,0.564]},"hit"],
+ [2.34,{"reachL":[-0.025,-0.035,0.415],"palmL":95.307,"gripL":0.3}],
+ [2.48,{"reachL":[-0.121,-0.346,0.455]},"hit"],
+ [2.74,{"reachL":[-0.105,-0.462,0.617],"gripL":0.7,"palmL":57.259}],
+ [2.88,{"reachL":[-0.135,-0.489,0.384]},"hit"],
+ [3.2,{"two":1}]]}
 ]}

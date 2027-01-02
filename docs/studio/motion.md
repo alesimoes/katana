@@ -204,6 +204,7 @@ Chains: `cape_c_e` (from the chest), `skirt_c_e` (from the pelvis), `hair_c_e` (
 
 - Every step (120 a second, at most 4 per frame): weight, drag against the air (which is how running, stopping, turning, falling and wind get in), a pull towards the animated pose, distances along and across the net, no folding in half (`fold`), body, floor.
 - The body is capsules on the head, trunk, arms and legs. Each point of the cloth stops at the capsule, or where it already was in the rest pose if that was closer, so cloth does not start inside it. No capsule joins the two shoulders: hair came to rest on it and stayed up. The skirt is kept outside the outline of both legs seen from above.
+- In the baked clips a braid also stops at the neck and the head, each joint and the middle of each link, whatever the clothes push: in a fall the throat went through it faster than the cloth could carry it. The real time versions do not have this yet.
 - The person moving more than `jump` metres in a frame carries the cloth along; a person seen again starts from the animation.
 - Numbers are in `rules.json`, `sway`: `shape` is the pull to the animated pose (more = stiffer), `top` the speed limit of the cloth against the body, `wide` how far the columns may open, `calm` how fast neighbouring points take the same speed (less flutter), `fold` how far a chain may bend back on itself (0.7 of two links), `wind` the wind of each weather in m/s, `far` and `people` how far from the camera and for how many people it runs. `"on": false` leaves the baked swing.
 - What is between two bones is skinned and not simulated, garments do not collide with each other, and the wind has no obstacles.
@@ -259,9 +260,10 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - Poses were judged by eye, by the assistant, on sheets and on films of the game. No athlete, fencer or capoeirista looked at them, and no person has played the fight yet.
 - The stirrup of the crossbow enters the floor a little while it is spanned.
 - No grappling and no fight on the ground. A thing of a movement is an animation, not physics: the ball flies the same way every time, and the motorcycle is not one the player drives.
-- `life check` is clean on the three bodies used here (two dressed people of different build and the grey figure). Another body, with much longer or shorter arms, may still go past a limit by a little.
+- `life check` is clean on the dressed woman with braids used as the reference. Other bodies still go past a limit in some movements: 4 of 335 on the grey figure (the full draw of the bow), 14 on a dressed man, 43 on a modern dressed figure (gun and crossbow poses, shoulder twist in `dive` and the keeper dives, floor in `roll` and `die`).
 - Palm skin up to 15 mm inside a handle passes the check: it is the flesh pressed by the grip, and closer hands looked worse.
-- The second hand still has fingers 25 to 40 mm away from the handle in `pole_low`, `pole_sweep`, `heavy_swing`, `heavy_smash` and `blade2_draw`: the wrist limit leaves the hand across it.
+- `pole_sweep` turns about 130 degrees, not a full circle: a wider one opens the second hand or makes it jump. `heavy_swing` passes the front with the head of the weapon raised, not level.
+- `surrender_kneel` ends with the hands beside the head, 5 to 10 cm from it, not clasped behind.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
 - `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.
