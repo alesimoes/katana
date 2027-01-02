@@ -2,7 +2,7 @@
  * A peca vem em pe, a boca para cima e a frente para +Z. O lugar sai do corpo: a boca atras do ombro direito, onde a mao busca a flecha, inclinada para o
  * quadril esquerdo, encostada no ponto mais saliente das costas (gola de pele, armadura) sem entrar nele. O cabelo que balanca desvia dela (swing.c). */
 enum { MQV_N = 128 };      /* celulas de 1 cm no plano das costas */
-typedef struct { SiModel g; int on, bone; SiV o; SiQ q; double deep, rad, y0, y1, gap; char worst[24]; double in; int many; } MvQuiver;      /* o, q: lugar no modelo, na pose de ligacao; deep: do osso ate a face de fora; rad, y0, y1: o tubo, no espaco da peca; gap: folga media ate as costas */
+typedef struct { SiModel g; int on, bone; SiV o; SiQ q; double deep, rad, y0, y1, gap; char worst[24]; double in, top, frad, limb; char worstl[24]; int many, manyl; } MvQuiver;      /* o, q: lugar no modelo, na pose de ligacao; deep: do osso ate a face de fora; rad, y0, y1: o tubo, no espaco da peca; gap: folga media ate as costas; top, frad: fim e raio das penas; in, limb: quanto o tronco e os membros entram */
 /* de que parte do corpo e cada osso: 0 tronco, 1 cabeca, 2 membros e dedos, 3 cabelo e pano que balancam */
 static void mqv_parts(const SiModel *m, const MvRig *r, char *k) {
     for (int i = 0; i < m->nb; i++) { const char *n = m->B[i].name; k[i] = 0; if (!strncmp(n, "hair_", 5) || !strncmp(n, "cape_", 5) || !strncmp(n, "skirt_", 6)) { k[i] = 3; continue; }
@@ -23,7 +23,7 @@ static void mqv_shape(SiModel *g, double L, double k, double *rad, double *rim) 
 }
 static int mqv_fit(MvQuiver *u, const char *file, const MvRig *r, const SiModel *m) {
     memset(u, 0, sizeof *u); SiModel *g = &u->g; if (!si_load(file, g)) return 0; SiV lo, hi; si_box(g, &lo, &hi); const double k = si_clamp(r->H / 1.75, .4, 1.5), L = (hi.y - lo.y) * k; if (!g->nv || L < .2 || L > 1.3) { si_free(g); return si_fail("katana studio make-object aljava --way image --size 0.74 --axis height", "%.300s is not a standing quiver", file); }
-    si_xform(g, (SiQ){0, 0, 0, 1}, k, si_mul(si_mix(lo, hi, .5), -k)); double rim; mqv_shape(g, L, k, &u->rad, &rim); u->y0 = -L / 2 + u->rad; u->y1 = si_max(rim, u->y0 + .01); u->bone = r->map[r->map[SH_UCHEST] >= 0 ? SH_UCHEST : r->map[SH_CHEST] >= 0 ? SH_CHEST : SH_SPINE];
+    si_xform(g, (SiQ){0, 0, 0, 1}, k, si_mul(si_mix(lo, hi, .5), -k)); double rim; mqv_shape(g, L, k, &u->rad, &rim); u->y0 = -L / 2 + u->rad; u->y1 = si_max(rim, u->y0 + .01); u->top = L / 2; for (int i = 0; i < g->nv; i++) if (g->V[i].p[1] > .7 * L / 2) u->frad = si_max(u->frad, .9 * hypot(g->V[i].p[0], g->V[i].p[2])); u->bone = r->map[r->map[SH_UCHEST] >= 0 ? SH_UCHEST : r->map[SH_CHEST] >= 0 ? SH_CHEST : SH_SPINE];
     char *part = xalloc((size_t)m->nb, 1); mqv_parts(m, r, part); float *B = xalloc(MQV_N * MQV_N, sizeof *B), *Q = xalloc(MQV_N * MQV_N, sizeof *Q); const SiV sh = si_add(r->J[r->map[SH_RUA]], si_v(0, r->gy, 0)), mouth = si_v(r->J[u->bone].x + .5 * (sh.x - r->J[u->bone].x), sh.y - .01 * k, 0); const double side = sh.x < r->J[u->bone].x ? -1 : 1; double best = 1e9;
 #define MQV_AT(a) ((int)floor((a) * 100 + MQV_N / 2.))
     for (int p = -30; p <= 30; p += 2) {      /* quanto o tubo acompanha a inclinacao das costas: fica o que encosta melhor */
@@ -42,7 +42,7 @@ static void mqv_swing(const MvQuiver *u, const SiModel *m) { SiM *G = xalloc((si
 /* quanto o corpo entra na aljava, em 5 instantes de cada movimento */
 static void mqv_check(MvQuiver *u, const SiModel *m, const MvRig *r) {
     SiM *G = xalloc((size_t)m->nb, sizeof *G), *N = xalloc((size_t)m->nb, sizeof *N); SiV *p = xalloc((size_t)m->nv, sizeof *p); char *part = xalloc((size_t)m->nb, 1); mqv_parts(m, r, part); si_globals(m, G); const SiM iv = si_minv(G[u->bone]); const SiV o = si_mp(&iv, u->o), y = si_sub(si_mp(&iv, si_add(u->o, si_qrot(u->q, si_v(0, 1, 0)))), o);
-    for (int c = 0; c < m->nc; c++) { double most = 0; for (int e = 0; e < 5; e++) { si_pose(m, &m->C[c], m->C[c].dur * e / 5, N); si_skin(m, G, N, p, NULL); const SiV O = si_mp(&N[u->bone], o), Y = si_sub(si_mp(&N[u->bone], si_add(o, y)), O), a = si_add(O, si_mul(Y, u->y0)), b = si_add(O, si_mul(Y, u->y1));
-        for (int i = 0; i < m->nv; i += 2) { if (part[mqv_main(&m->V[i])] == 2) continue; SiV d; const double in = u->rad - swg_seg(p[i], a, b, &d); most = si_max(most, in); if (in > u->in) { u->in = in; snprintf(u->worst, sizeof u->worst, "%.23s", m->C[c].name); } } } u->many += most > .01; }
+    for (int c = 0; c < m->nc; c++) { double most = 0, mostl = 0; for (int e = 0; e < 5; e++) { si_pose(m, &m->C[c], m->C[c].dur * e / 5, N); si_skin(m, G, N, p, NULL); const SiV O = si_mp(&N[u->bone], o), Y = si_sub(si_mp(&N[u->bone], si_add(o, y)), O), a = si_add(O, si_mul(Y, u->y0)), b = si_add(O, si_mul(Y, u->y1)); double ml = 0;
+        for (int i = 0; i < m->nv; i += 2) { const int limb = part[mqv_main(&m->V[i])] == 2; SiV d = si_sub(p[i], O); const double y = si_dot(d, Y), f = (y - u->y1) / si_max(u->top - u->y1, .01), in = f > 0 && f < 1 ? u->rad + (u->frad - u->rad) * f - si_len(si_sub(d, si_mul(Y, y))) : u->rad - swg_seg(p[i], a, b, &d);      /* acima da boca, o cone das penas */ if (limb) { ml = si_max(ml, in); if (in > u->limb) { u->limb = in; snprintf(u->worstl, sizeof u->worstl, "%.23s", m->C[c].name); } continue; } most = si_max(most, in); if (in > u->in) { u->in = in; snprintf(u->worst, sizeof u->worst, "%.23s", m->C[c].name); } } mostl = si_max(mostl, ml); } u->many += most > .01; u->manyl += mostl > .01; }
     free(G); free(N); free(p); free(part);
 }

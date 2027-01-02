@@ -198,7 +198,7 @@ static int ob_asks(const ObJob *j, const char *list) {
 /* a aljava com flechas: uma peca a parte, feita pela rede uma vez e guardada em ~/.katana/motion/gear; studio life a prende nas costas */
 static int ob_quiver(ObJob *j, char *lib, size_t cap) {
     const char *home = getenv("HOME"); if (!home || !ob_asks(j, "aljava|quiver|arco|bow|longbow|arrow|flecha|archer|arqueiro|arqueira")) return 0; snprintf(lib, cap, "%s/.katana/motion/gear/quiver.glb", home); if (ob_have(lib)) return 1;
-    char dir[1400], made[1500]; snprintf(dir, sizeof dir, "%s/work/gear_quiver", j->dir); snprintf(made, sizeof made, "%s/quiver.glb", dir); ob_say(j, "quiver: made once by the 3D network, for every character (about 8 minutes)");
+    char dir[1400], made[1500]; snprintf(dir, sizeof dir, "%s/work/gear_quiver", j->dir); snprintf(made, sizeof made, "%s/quiver_lod1.glb", dir);      /* 2048 px em 74 cm ja e mais fino que os 4096 px do corpo inteiro, com um terco do peso */ ob_say(j, "quiver: made once by the 3D network, for every character (about 8 minutes)");
     const char *const a[] = {"studio", "make-object", "aljava", "--way", "image", "--size", "0.74", "--axis", "height", "--class", "bag", "--name", "quiver", "-o", dir, "--look", OB_QUIVER, NULL}; size_t n; char *t = render_have(1) && !ob_run(j, "quiver.log", NULL, a) ? stu_slurp(made, &n) : NULL;
     if (t) mkdir_parents(lib); const int ok = t && stu_save(lib, t, n); free(t); if (!ok) printf("NOT DONE (tell the user): the quiver could not be made, the figure is without it (log: %s)\n", ob_path(j, "quiver.log")); return ok;
 }
