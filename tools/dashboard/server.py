@@ -22,10 +22,12 @@ def state():
 def carrasco():
     """o que o carrasco viu: quem esta trabalhando, quantas chicotadas cada um levou e a lista do servico"""
     who = {}; last = None
+    try: names = json.loads(rd(HOME + '/.katana/dashboard/names.json', '{}'))
+    except ValueError: names = {}
     for l in rd(HOME + '/.katana/dashboard/carrasco.jsonl').splitlines()[-500:]:
         try: j = json.loads(l)
         except ValueError: continue
-        a = who.setdefault(j['who'], {'id': j['who'][:8], 'kind': j['kind'], 'whips': 0, 'state': 'work', 't': j['t']}); a['t'] = j['t']
+        a = who.setdefault(j['who'], {'id': j['who'][:8], 'kind': names.get(j['who'], j['kind']), 'whips': 0, 'state': 'work', 't': j['t']}); a['t'] = j['t']
         if j['ev'] == 'whip': a['whips'] += 1; a['state'] = 'work'; last = {'t': j['t'], 'id': a['id']}
         else: a['state'] = 'work' if j['ev'] == 'start' else 'stop'
     work = [[m[0], m[1]] for m in re.findall(r'^- \[(.)\] (.+)$', rd(HOME + '/.katana/dashboard/work.md'), re.M)]
