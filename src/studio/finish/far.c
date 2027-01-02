@@ -62,6 +62,13 @@ static void smf_far_split(const GeoMesh *a, int nm, const int *grp, GeoMesh **ou
     for (int i = 0; i < nm; i++) { int any = 0; uint8_t *c = GEO_NEW(uint8_t, a->nt); for (int t = 0; t < a->nt; t++) any |= c[t] = a->mat[t] / 4 == i; if (any) { GeoMesh *b = geo_copy(a); geo_keep(b, c); geo_compact(b); if (!out[grp[i]]) out[grp[i]] = geo_new(); geo_append(out[grp[i]], b, NULL); geo_free(b); } free(c); }
 }
 static void smf_far_tidy(GeoMesh *a, double D) { geo_compact(a); geo_weld(a, 1e-5 * D); geo_drop_bad(a, NULL, NULL); geo_split_nonmanifold(a); }
+/* o grupo g fica na cabeca? So ali ha camadas (rosto, cabelo por cima, pele do pescoco); camisa e calca presas na mesma imagem sao pano aberto, e
+ * embrulhadas como camadas ficavam mais pesadas que a copia anterior */
+static int smf_far_head(const SiModel *m, const int *grp, int g) {
+    uint8_t *up = xalloc((size_t)m->nb + 1, 1); for (int b = 0; b < m->nb; b++) for (int q = b, n = 0; q >= 0 && n < 99; q = m->B[q].parent, n++) up[b] |= !strcasecmp(m->B[q].name, "head");
+    double in = 0, all = 0; for (int t = 0; t < m->nt; t++) if (grp[m->T[t].mat] == g) for (int c = 0; c < 3; c++) for (int e = 0; e < 4; e++) { const SiVx *v = &m->V[m->T[t].v[c]]; if (v->w[e] <= 0 || v->j[e] >= m->nb) continue; all += v->w[e]; in += up[v->j[e]] ? v->w[e] : 0; }
+    free(up); return in > .5 * all;
+}
 /* a copia l (0 = a mais perto). lay, por grupo: 1 = camadas, que de longe viram uma superficie so; 2 = cabelo de fios, que vira em todas */
 static void smf_far_mesh(const SmfHigh *h, int l, const int *set, int ns, const int *grp, const int *lay, GeoMesh **out) {
     const SiModel *m = &h->m; const int nm = m->nm; GeoMesh *all = geo_new(); geo_reserve(all, m->nv, m->nt); for (int i = 0; i < m->nv; i++) geo_vert(all, gv(m->V[i].p[0], m->V[i].p[1], m->V[i].p[2])); for (int t = 0; t < m->nt; t++) geo_tri(all, m->T[t].v[0], m->T[t].v[1], m->T[t].v[2], h->code[t]);
@@ -71,7 +78,8 @@ static void smf_far_mesh(const SmfHigh *h, int l, const int *set, int ns, const 
     for (int s = 0; s < ns; s++) {
         if (!n[s] || !one[s]) continue; const int want = one[s] == 2 ? SMF_FAR_HAIR[l] : (int)si_max((double)most * n[s] / body, SMF_FAR_LEAST[l]); if (one[s] != 2) left -= want; for (int t = 0; t < all->nt; t++) k[t] = set[all->mat[t] / 4] == s; GeoMesh *a = geo_copy(all); geo_keep(a, k); smf_far_tidy(a, D);
         const int c = a->mat[0]; double shut; int open = 0; for (int t = 0; t < a->nt; t++) a->mat[t] = 0; if (smf_shell(&a, 1, 256, 1, want, &shut, 1)) smf_far_open(a, 0), open = 1; else g_si_err[0] = 0; for (int t = 0; t < a->nt; t++) a->mat[t] = c;
-        smf_far_cut(a, want, D); if (open) smf_far_open(a, 1); smf_far_split(a, nm, grp, out); geo_free(a);
+        smf_far_cut(a, want, D); if (one[s] == 1 && a->nt > 2 * want) { for (int t = 0; t < all->nt; t++) if (set[all->mat[t] / 4] == s) stay[t] = 0; left += want; geo_free(a); continue; }      /* a casca nao desceu ao peso: vai com o resto, sem ela */
+        if (open) smf_far_open(a, 1); smf_far_split(a, nm, grp, out); geo_free(a);
     }
     int rest = 0; if (l > 0) smf_far_seen(all, stay, k, 0); else memset(k, 1, (size_t)all->nt); for (int t = 0; t < all->nt; t++) rest += k[t] = k[t] && !stay[t];      /* a pele por baixo da roupa e os dentes nao gastam triangulos de longe */
     if (rest) { SmfSpot *s = smf_far_grow(m, all); geo_keep(all, k); smf_far_tidy(all, D); smf_far_cut(all, left > SMF_FAR_LEAST[l] ? left : SMF_FAR_LEAST[l], D); smf_far_shrink(all, s, m->nv); free(s); smf_far_split(all, nm, grp, out); }
@@ -92,7 +100,7 @@ static int smf_far(const char *in, const char *base) {
     if (hair >= 0 && grp[hair] < 0) { grp[hair] = ng; lay[ng] = 2; lead[ng++] = hair; }      /* fios: uma imagem propria, com a cor de cada um */
     if (!ng) { for (int i = 0; i < nm; i++) if (A[i] > A[lead[0]]) lead[0] = i; ng = 1; } { int b = 0; for (int g = 1; g < ng; g++) if (m->M[lead[g]].alpha == 0 && (m->M[lead[b]].alpha || A[lead[g]] > A[lead[b]])) b = g; for (int i = 0; i < nm; i++) if (grp[i] < 0) grp[i] = b; }
     if (!m->nt) { si_fail("export the model again", "nothing can be seen"); goto end; }
-    for (int g = 0; g < ng; g++) { int k = 0; if (lay[g]) continue; for (int i = 0; i < nm; i++) k += grp[i] == g && A[i] > 0 && smf_tex(&h, m->M[i].tb) != NULL; if (k > 1) { lay[g] = 1; for (int t = 0; t < m->nt; t++) if (grp[m->T[t].mat] == g && smf_tex(&h, m->M[m->T[t].mat].tb)) h.code[t] = 4 * lead[g]; const int x = smf_far_hidden(&h, grp, g); if (x) printf("%s: %d triangles inside, which nobody sees, are not in the copies\n", m->M[lead[g]].name, x); } } tr = smf_tree(&h);
+    for (int g = 0; g < ng; g++) { int k = 0; if (lay[g]) continue; for (int i = 0; i < nm; i++) k += grp[i] == g && A[i] > 0 && smf_tex(&h, m->M[i].tb) != NULL; if (k > 1 && smf_far_head(m, grp, g)) { lay[g] = 1; for (int t = 0; t < m->nt; t++) if (grp[m->T[t].mat] == g && smf_tex(&h, m->M[m->T[t].mat].tb)) h.code[t] = 4 * lead[g]; const int x = smf_far_hidden(&h, grp, g); if (x) printf("%s: %d triangles inside, which nobody sees, are not in the copies\n", m->M[lead[g]].name, x); } } tr = smf_tree(&h);
     for (int l = 0; l < 3; l++) {
         GeoMesh **L = xalloc((size_t)ng, sizeof *L); SiModel c; memset(&c, 0, sizeof c); c.B = m->B; c.nb = m->nb; c.unit = m->unit; c.up = m->up; c.has_uv = c.has_n = 1; c.O = m->O; c.no = 1; c.M = xalloc((size_t)ng, sizeof *c.M); c.I = xalloc(4 * (size_t)ng, sizeof *c.I); int most = 0; ok = 1; smf_far_mesh(&h, l, set, ns, grp, lay, L);
         for (int g = 0; g < ng && ok; g++) {
