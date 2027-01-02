@@ -150,4 +150,4 @@ surface, panel seams and a closed helmet (`src/body/human_armor.c`). `metal_colo
 `repulsors`, `wrist_blasters`, `shoulder_cannon`, `missile_pods`. Medieval armor is a wardrobe set (`outfit` `armor`) and is not affected. Flying itself
 is game logic: there is no flight animation yet.
 
-`body rig` also replaces the hands of a network figure when they are skin colored: the old triangles around the hand are removed and the hands of the donor body are added in the same place and pose, with the skin color read from the piece.
+`body rig` also replaces the hands of a network figure when they are skin colored: the old triangles around the hand are removed and the hands of the donor body are added in the same place and pose, with the skin tone of the character's own face (median of the skin on the front of the head); when the face shows no skin (closed helmet, mask), the color is read from the old hands of the piece.

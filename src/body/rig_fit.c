@@ -90,6 +90,18 @@ static char *rf_skins(const RfMesh *M, const char *tmp) {      /* quais pontos t
         bd_free(uv); free(im.rgba); }
     return o;
 }
+/* o tom da pele da personagem: a mediana da pele na frente do rosto (bochechas e nariz). A textura das maos da rede sai mais rosada que o rosto, e
+ * maos e rosto tem que ser a mesma pele. 0 quando o rosto nao mostra pele (elmo, mascara): quem chama fica com a cor das maos da peca */
+static int rf_byte_cmp(const void *x, const void *y) { return (int)*(const uint8_t *)x - (int)*(const uint8_t *)y; }
+static int rf_face_tone(const RfMesh *M, const char *tmp, BdV head, double H, double rgb[3]) {
+    uint8_t *px = BD_NEW(uint8_t, 3 * (size_t)M->nv); int n = 0;
+    for (int q = 0; q < M->np; q++) { const int f = M->part[q].first; const BdJ *at = bj_get(M->part[q].prim, "attributes"); RgbaImg im; int nu = 0; if (!bj_get(at, "TEXCOORD_0") || !rf_texture(M->g, M->part[q].prim, tmp, &im)) continue; double *uv = bd_acc_read(M->g, bj_i(at, "TEXCOORD_0", -1), 2, &nu);
+        for (int v = 0; v < nu && v < M->part[q].count; v++) { const BdV p = M->p[f + v]; if (p.y < head.y || p.y > head.y + .055 * H || fabs(p.x - head.x) > .03 * H || p.z < head.z || M->n[f + v].z < .5) continue;
+            const int x = (int)(bd_clamp(uv[2 * v], 0, .9999) * im.w), y = (int)(bd_clamp(uv[2 * v + 1], 0, .9999) * im.h); const uint8_t *c = im.rgba + 4 * ((size_t)y * im.w + x); if (!rf_skin(c)) continue; for (int k = 0; k < 3; k++) px[(size_t)k * M->nv + n] = c[k]; n++; }
+        bd_free(uv); free(im.rgba); }
+    const int ok = n > 60; for (int k = 0; ok && k < 3; k++) { qsort(px + (size_t)k * M->nv, (size_t)n, 1, rf_byte_cmp); rgb[k] = px[(size_t)k * M->nv + n / 2] / 255.; }
+    bd_free(px); return ok;
+}
 /* tira os triangulos de mao da peca e poe as maos do doador na parte 0; devolve quantas maos trocou */
 static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *acc, const HuBone *B, int nb, const HbObj *base, const BdV *dp, const int *J, const double *W, int nd, const BdV *NA, double H) {
     int done = 0; double rgb[2][3]; char swap[2] = {0, 0}; char *gone = BD_NEW(char, M->nt);
@@ -110,6 +122,7 @@ static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *ac
         if (total > 60 && skin > total / 3) { swap[s] = 1; done++; for (int k = 0; k < 3; k++) rgb[s][k] = sum[k] / skin / 255; for (int t = 0; t < M->nt; t++) gone[t] |= cand[t]; }
         bd_free(under); bd_free(cand); bd_free(hv); }
     if (!done) { bd_free(gone); return 0; }
+    { const int head_ = rf_bone(B, nb, "head", -1); double tone[3]; if (head_ >= 0 && rf_face_tone(M, tmp, NA[head_], H, tone)) for (int s = 0; s < 2; s++) memcpy(rgb[s], tone, sizeof tone); }      /* a cor das maos e a do rosto */
     /* a peca sem as maos antigas: indices novos, mesmos pontos */
     BdGlb *g = M->g;
     for (int q = 0; q < M->np; q++) { const int f = M->part[q].first, n = M->part[q].count; double *ix = BD_NEW(double, 3 * M->nt); int ni = 0; for (int t = 0; t < M->nt; t++) if (!gone[t] && M->tri[3 * t] >= f && M->tri[3 * t] < f + n) for (int e = 0; e < 3; e++) ix[ni++] = M->tri[3 * t + e] - f; if (ni) bj_set(M->part[q].prim, "indices", bj_num(bd_acc_add(g, ix, ni, "SCALAR", 5125, 34963, 0))); bd_free(ix); }
@@ -301,7 +314,7 @@ static void rf_head(const char *body, const char *head, const char *out, char *n
     rf_braids(B, kb, C, skin, s, t, c, cut, H);
     char left[160]; rf_tuck(B, kb, C, skin, s, t, c, top, cut, H, left, sizeof left);
     for (int i = 0; i < C->nt; i++) { int n = 0, lost = 0; double y = 0; for (int e = 0; e < 3; e++) { const int v = C->tri[3 * i + e]; n += skin[v] == 1; lost |= skin[v] == 2; y += (C->p[v].y * s + t.y) / 3; } ks[i] = !lost && n == 3 && y < cut; kh[i] = !lost && !ks[i] && (y >= cut - .01 * H || !n); }      /* abaixo do queixo o cabelo se solta da pele: um balanca, a outra anda com a roupa */
-    int *from = rf_nape(C, skin, &tn, s, t, c, top, H); char *nh = BD_NEW(char, C->nt), *ns_ = BD_NEW(char, C->nt); for (int i = 0; i < C->nt; i++) if (from[i] >= 0) { nh[i] = kh[i]; ns_[i] = ks[i]; kh[i] = ks[i] = 0; }
+    int *from = rf_nape(C, skin, &tn, s, t, c, top, H); char *fh = BD_NEW(char, C->nt), *fb = BD_NEW(char, C->nt); for (int i = 0; i < C->nt; i++) if (from[i] >= 0) { fh[i] = kh[i]; fb[i] = ks[i]; kh[i] = ks[i] = 0; }
     /* um arquivo so: o binario, os acessos e o material da cabeca vao atras dos do corpo */
     BdGlb *g = B->g, *hg = C->g; BdJ *prims = bj_new(BJ_ARR); const int nmat = bj_need(g->root, "materials", BJ_ARR)->nv, ntex = bj_need(g->root, "textures", BJ_ARR)->nv, nimg = bj_need(g->root, "images", BJ_ARR)->nv, nsmp = bj_need(g->root, "samplers", BJ_ARR)->nv;
     BdJ *himg = bj_need(hg->root, "images", BJ_ARR);
@@ -312,7 +325,7 @@ static void rf_head(const char *body, const char *head, const char *out, char *n
     for (int i = 0; i < hmt->nv; i++) { rf_offset(hmt->v[i], ntex); bj_push(bj_need(g->root, "materials", BJ_ARR), hmt->v[i]); }
     const int nape = bj_need(g->root, "materials", BJ_ARR)->nv; { BdJ *m = bj_new(BJ_OBJ), *pb = bj_new(BJ_OBJ); const BdJ *bt = bj_get(bj_get(bj_at(bj_get(g->root, "materials"), nmat), "pbrMetallicRoughness"), "baseColorTexture"); bj_set(m, "name", bj_str("nape_skin")); bj_set(m, "doubleSided", bj_bool(1)); if (bt) { BdJ *x = bj_new(BJ_OBJ); bj_set(x, "index", bj_num(bj_i(bt, "index", 0))); bj_set(pb, "baseColorTexture", x); } bj_set(pb, "metallicFactor", bj_num(0)); bj_set(pb, "roughnessFactor", bj_num(.6)); bj_set(m, "pbrMetallicRoughness", pb); bj_push(bj_need(g->root, "materials", BJ_ARR), m); }
     for (int q = 0; q < B->np; q++) rf_part(g, B->g, B, q, kb, 1, bv(0, 0, 0), bj_i(B->part[q].prim, "material", -1), NULL, prims);
-    for (int q = 0; q < C->np; q++) { const int mt = bj_i(C->part[q].prim, "material", 0) + nmat; rf_part(g, hg, C, q, kh, s, t, mt, "head", prims); rf_part(g, hg, C, q, ks, s, t, mt, "bust", prims); rf_flat(g, hg, C, q, from, nh, s, t, nape, "head", prims); rf_flat(g, hg, C, q, from, ns_, s, t, nape, "bust", prims); }
+    for (int q = 0; q < C->np; q++) { const int mt = bj_i(C->part[q].prim, "material", 0) + nmat; rf_part(g, hg, C, q, kh, s, t, mt, "head", prims); rf_part(g, hg, C, q, ks, s, t, mt, "bust", prims); rf_flat(g, hg, C, q, from, fh, s, t, nape, "head", prims); rf_flat(g, hg, C, q, from, fb, s, t, nape, "bust", prims); }
     BdJ *ms = bj_new(BJ_ARR), *me = bj_new(BJ_OBJ), *no = bj_new(BJ_OBJ), *ns = bj_new(BJ_ARR), *scs = bj_new(BJ_ARR), *sc = bj_new(BJ_OBJ), *rn = bj_new(BJ_ARR);
     bj_set(me, "name", bj_str("body")); bj_set(me, "primitives", prims); bj_push(ms, me); bj_set(g->root, "meshes", ms); bj_set(no, "name", bj_str("body")); bj_set(no, "mesh", bj_num(0)); bj_push(ns, no); bj_set(g->root, "nodes", ns); bj_push(rn, bj_num(0)); bj_set(sc, "nodes", rn); bj_push(scs, sc); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
     bd_glb_save(g, out); snprintf(note, cap, "head fitted: scale %.3f, %.1f mm from the old one, %d triangles of the old head removed; %s", s, 1000 * best, gone, left);
