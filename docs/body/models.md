@@ -20,6 +20,7 @@ movement and pictures, use `StudioCharacter` ([generate.md](../studio/generate.m
 
 - skin and hair are told apart by the two colors of the piece itself (middle of the face, top of the head);
 - below the chin, skin that is outside the clothes, or less than 0.6% of the height under them, is moved inside; what cannot be moved is cut off and counted in the note;
+- the nape and the back of the bust, which the drawing does not show, take the color of the skin in front at the same height (their own material, `nape_skin`);
 - below the chin the hair is a separate part (`extras.piece`: `head` or `bust`), so that it swings while the skin stays with the clothes.
 
 ## A skeleton on a figure without one

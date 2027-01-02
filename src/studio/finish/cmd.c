@@ -96,6 +96,7 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
     /* lugar, direcao, tamanho, partes */
     if (m->nb) { si_dropbones(m); si_note(m, "the skeleton was left out: a person or animal goes through StudioModel"); } m->nmo = 0;
     si_upright(m, o->up); si_clean(m, 1); { const int k = smf_dust(m); if (k) si_rep(rep, 0, "%d loose specks around the object were dropped", k); } if (!m->nt) { si_fail("export the model again", "nothing was left after cleaning"); goto end; }
+    if (o->opaque) { const int k = smf_unclear(m); if (k) si_rep(rep, 0, "%d points the network made see-through by mistake took the color around them", k); }
     if (car) {
         if (!o->up) { SiV a, b; si_box(m, &a, &b); const SiV d = si_sub(b, a); if (d.y > .95 * si_max(d.x, d.z) && d.z < .8 * si_max(d.x, d.y)) { si_xform(m, si_qarc(si_v(0, 0, 1), si_v(0, 1, 0)), 1, si_v(0, 0, 0)); si_note(m, "the file had the vehicle standing on its end: Z was taken as up; --up changes it"); } }
         if (!(o->front && *o->front)) smf_square(m); const char k = o->parts ? o->parts[0] : 'a';

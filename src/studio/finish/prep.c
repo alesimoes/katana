@@ -90,6 +90,22 @@ static void smf_look(SmfHigh *h) {
     m->nt = k; for (int i = 0; i < m->nv; i++) if (turn[i]) for (int e = 0; e < 3; e++) m->V[i].n[e] = -m->V[i].n[e];
     for (int g = 0; g < 3; g++) h->two[g] = gb[g] > .03 * ga[g]; free(turn); free(A); free(V); free(F); free(B); free(pid); free(pc); free(p); free(t); free(gl); free(s.front); free(s.back);
 }
+/* peca opaca: onde a rede disse "transparente" por engano (manchas na testa, nas bochechas) a cor sai preta, e nao e tinta. A cor ali vem dos vizinhos
+ * opacos, camada por camada, e depois se alisa. Sem isto o rosto fica manchado, e a tabela de cor da foto aprende que preto e pele. Devolve quantos pontos mudou */
+static int smf_unclear(SiModel *m) {
+    if (!m->has_c) return 0; const float K = .93f; int np, *pid = si_posid(m, &np); float (*c)[6] = xalloc((size_t)np + 1, sizeof *c), (*s)[6] = xalloc((size_t)np + 1, sizeof *s); int *n = xalloc((size_t)np + 1, sizeof *n); uint8_t *ok = xalloc((size_t)np + 1, 1); long low = 0;      /* ok: 1 opaco, 2 preenchido */
+    for (int i = 0; i < m->nv; i++) { float *q = c[pid[i]]; const float a = (float)m->V[i].c[3] / 65535; if (!n[pid[i]]++ || a > q[3]) { for (int e = 0; e < 3; e++) q[e] = (float)m->V[i].c[e]; q[3] = a; for (int e = 0; e < 2; e++) q[4 + e] = (float)m->V[i].mr[e]; } }      /* cor, alfa, metal e rugosidade */
+    for (int i = 0; i < np; i++) { ok[i] = c[i][3] >= K; low += !ok[i]; }
+    if (!low || low > np / 2) { free(pid); free(c); free(s); free(n); free(ok); return 0; }      /* quase toda transparente: nao ha de onde tirar a cor */
+    for (int it = 0, fill = 1; it < 400 || fill; it++) {
+        memset(s, 0, sizeof *s * (size_t)np); memset(n, 0, sizeof *n * (size_t)np); int any = 0;
+        for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) { const int a = pid[m->T[t].v[k]], b = pid[m->T[t].v[(k + 1) % 3]]; for (int z = 0; z < 2; z++) { const int x = z ? b : a, y = z ? a : b; if (ok[x] == 1 || !ok[y] || (fill && ok[x])) continue; for (int e = 0; e < 6; e++) s[x][e] += c[y][e]; n[x]++; } }
+        for (int i = 0; i < np; i++) if (n[i]) { for (int e = 0; e < 6; e++) c[i][e] = s[i][e] / (float)n[i]; if (!ok[i]) { ok[i] = 2; any = 1; } }
+        if (fill && !any) { fill = 0; it = 340; }      /* mais 60 voltas so alisando o que foi preenchido */
+    }
+    int done = 0; for (int i = 0; i < m->nv; i++) { const int q = pid[i]; if (ok[q] == 2) { for (int e = 0; e < 3; e++) m->V[i].c[e] = (uint16_t)(c[q][e] + .5f); for (int e = 0; e < 2; e++) m->V[i].mr[e] = (uint16_t)(c[q][4 + e] + .5f); done++; } m->V[i].c[3] = 65535; }
+    free(pid); free(c); free(s); free(n); free(ok); return done;
+}
 /* farelo solto que a rede deixa em volta do objeto (so em malha de rede: metal e rugosidade por ponto): peca miuda e afastada das grandes.
  * Sai antes de medir o objeto, senao entra no tamanho e no pivo. Devolve quantas */
 static int smf_dust(SiModel *m) {
