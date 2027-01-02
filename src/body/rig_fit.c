@@ -230,6 +230,7 @@ static int rf_hands(RfMesh *M, const char *tmp, const int *weld, const float *ac
     bd_free(gone); return done;
 }
 #include "body/rig_bust.c"      /* o busto por dentro da roupa */
+#include "body/rig_arm.c"      /* manga e tronco perto da axila */
 static int rf_rig(const char *in, const char *out, int woman, char *note, size_t cap) {
     char err[400]; if (!hb_need(err, sizeof err)) bd_fail("connect to the internet once: the body files are downloaded", "%s", err);
     /* a peca */
@@ -304,9 +305,10 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
       for (int it = 0; it < 8; it++) { memset(sum, 0, sizeof(float) * (size_t)nu * (size_t)nb); memset(deg, 0, sizeof(int) * (size_t)nu); for (int t = 0; t < M->nt; t++) for (int e = 0; e < 3; e++) { const int a = weld[M->tri[3 * t + e]], c = weld[M->tri[3 * t + (e + 1) % 3]]; if (a == c) continue; for (int i = 0; i < nb; i++) { sum[(size_t)a * nb + i] += acc[(size_t)c * nb + i]; sum[(size_t)c * nb + i] += acc[(size_t)a * nb + i]; } deg[a]++; deg[c]++; }
           for (int u = 0; u < nu; u++) if (deg[u] && (!finger[u] || !it)) for (int i = 0; i < nb; i++) acc[(size_t)u * nb + i] = .5f * acc[(size_t)u * nb + i] + .5f * sum[(size_t)u * nb + i] / (float)deg[u]; }
       bd_free(sum); bd_free(deg); }
+    char *mine = rf_arms(M, weld, up, nu, acc, B, nb, dp, J, W, nd, NA, T.top, T.H);
     /* antebraco e mao so puxam o que esta neles: a mao parada fica junto da saia e da tunica, e sem isto elas iriam junto */
     { char *cut = BD_NEW(char, nu), *limb = BD_NEW(char, nu); int *root = BD_NEW(int, nu), *own = BD_NEW(int, nu), *other = BD_NEW(int, nu); for (int u = 0; u < nu; u++) { const float *a = acc + (size_t)u * nb; root[u] = u;
-        for (int s = 0; s < 2; s++) { const int ua = rf_bone(B, nb, "upper_arm", s), fa = rf_bone(B, nb, "forearm", s), ha = rf_bone(B, nb, "hand", s); if (ua < 0 || fa < 0 || ha < 0) continue; double w = 0, wu = 0; for (int i = 0; i < nb; i++) if (a[i] > 0) { if (rf_under(B, i, fa)) w += a[i]; if (rf_under(B, i, ua)) wu += a[i]; } if (wu > .3) limb[u] = 1; if (w <= 0) continue;
+        for (int s = 0; s < 2; s++) { const int ua = rf_bone(B, nb, "upper_arm", s), fa = rf_bone(B, nb, "forearm", s), ha = rf_bone(B, nb, "hand", s); if (ua < 0 || fa < 0 || ha < 0) continue; double w = 0, wu = 0; for (int i = 0; i < nb; i++) if (a[i] > 0) { if (rf_under(B, i, fa)) w += a[i]; if (rf_under(B, i, ua)) wu += a[i]; } if (wu > .3) limb[u] = 1; if (w <= 0 || mine[u] >> s & 1) continue;
             const BdV tip = bv_mad(NA[ha], bv_norm(bv_sub(T.hand[s], NA[ha])), .12 * T.H), P[3] = {NA[fa], NA[ha], tip}; double best = 1e9, in = 0;
             for (int q3 = 0; q3 < 2; q3++) { const BdV d = bv_sub(P[q3 + 1], P[q3]); const double t = bd_clamp(bv_dot(bv_sub(up[u], P[q3]), d) / fmax(bv_dot(d, d), 1e-9), 0, 1); const BdV c = bv_mad(P[q3], d, t); const double r = bv_dist(up[u], c); if (r < best) { best = r; in = (c.x - up[u].x) * (s ? -1 : 1); } }
             if (best > .055 * T.H || (in > .024 * T.H && best > .03 * T.H)) cut[u] |= 1 << s; } }
@@ -319,7 +321,7 @@ static int rf_rig(const char *in, const char *out, int woman, char *note, size_t
       for (int u = 0; u < nu; u++) { if (!cut[u]) continue; int r = u; RF_ROOT(r) if (own[r] >= other[r] && own[r]) continue; float *a = acc + (size_t)u * nb; for (int s = 0; s < 2; s++) if (cut[u] >> s & 1) { const int fa = rf_bone(B, nb, "forearm", s); for (int i = 0; i < nb; i++) if (rf_under(B, i, fa)) a[i] = 0; }
           double all = 0; for (int i = 0; i < nb; i++) all += a[i]; if (all > .05) { for (int i = 0; i < nb; i++) a[i] /= (float)all; } else { memset(a, 0, sizeof(float) * (size_t)nb); const double t = bd_smooth(NA[pv].y, NA[sp].y, up[u].y); a[pv] = (float)(1 - t); a[sp] += (float)t; } }
       #undef RF_ROOT
-      bd_free(cut); bd_free(limb); bd_free(root); bd_free(own); bd_free(other); }
+      bd_free(cut); bd_free(mine); bd_free(limb); bd_free(root); bd_free(own); bd_free(other); }
     if (head_b >= 0) { const double y0 = NA[head_b].y + .012 * T.H; for (int u = 0; u < nu; u++) { const double t = bd_smooth(y0 - .02 * T.H, y0 + .01 * T.H, up[u].y); if (t <= 0 || fabs(up[u].x - T.cx) > .14 * T.H) continue; float *a = acc + (size_t)u * nb; for (int i = 0; i < nb; i++) a[i] *= (float)(1 - t); a[head_b] += (float)t; } }
     /* a cabeca gerada a parte e um bloco so, com o osso da cabeca (rosto, orelhas e cabelo nao se separam nem borram); so a base do pescoco acompanha o pescoco */
     { const int neck = rf_bone(B, nb, "neck_1", -1);
