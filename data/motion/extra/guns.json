@@ -8,7 +8,7 @@
 "riflehip": {"from":"rifle","hip":[-0.01,-0.11,0.06],"chest":[-6,12,0],"reachR":[-0.42,-0.92,0.26],"blade":[2,0],"elbowR":10,"elbowL":10,"head":[0,4,0]},
 "riflecrouch": {"from":"rifleaim","footL":[0.1,0,0.42],"footR":[-0.16,0,-0.3],"turnL":[-4,0,0],"turnR":[-30,46,0],"hip":[0,-0.47,0.02],"pelvis":[-26,8,0],"chest":[-4,14,0]},
 "rifleprone": {"from":"prone","hip":[0,-0.9,0.4],"pelvis":[-6,90,0],"chest":[0,-28,0],"head":[0,6,-12],"tuck":0,"reachR":[-0.2,-0.04,0.43],"blade":[0,0],"elbowR":50,"elbowL":0,"kickL":[14,-173,0.95],"kickR":[-20,-173,0.95],"armed":1,"two":1,"freeR":1,"gripR":0.9,"gripL":0.75},
-"rifleport": {"from":"rifle","reachR":[-0.34,-0.66,0.42],"blade":[62,34],"pelvis":[-6,2,0],"chest":[-4,4,0]}
+"rifleport": {"from":"rifle","gripL":0.62,"reachR":[-0.34,-0.66,0.42],"blade":[62,34],"pelvis":[-6,2,0],"chest":[-4,4,0]}
 },
 "weapons": [
 {"name":"pistol","thick":0.0165,"thick2":0.037,"length":0.134,"words":"pistola|pistol|arma|arma de fogo|semiautomatica","second":0.0,"attacks":[],"damage":1.0,"kind":"gun","hand":"R","hands":2,"tilt":78,"block":"block","ready":"pistol_ready","walk":"pistol_walk","run":"pistol_run","aimwalk":"pistol_aimwalk","draw":"pistol_draw","sheathe":"pistol_sheathe","nock":"pistol_reload","aim":"pistol_raise","hold":"pistol_aim","shoot":"pistol_shoot","cancel":"pistol_lower","rounds":15,"projectile":{"speed":370,"gravity":9.8,"drag":0.0004,"damage":34,"spin":0},"holster":{"bone":"hips","at":[-0.18,0.0,0.02],"tip":[-0.04,-1,0.05]}},
