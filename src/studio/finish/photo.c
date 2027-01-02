@@ -43,13 +43,14 @@ static void smf_pose_fill(const SmfPoseTry *t, SmfPose *q, const double *bx) {  
 }
 typedef struct { SmfPose q; double v; } SmfCand;
 typedef struct { const SmfToy *m; const SmfShot *lo, *mid; double klo, kmid; const double *bx; SmfCand *c; int n; int fine, front; } SmfHunt;      /* front: pessoa desenhada de frente; o contorno de uma cabeca a 45 graus tambem casa, e a foto iria para a bochecha */
+static double smf_ahead(const SmfPose *q) { const double y = fmod(fmod(q->yaw, 360) + 540, 360) - 180; return .004 * (fabs(y) + fabs(q->pitch) + fabs(q->roll)); }      /* na duvida, de frente */
 static int smf_sideways(const SmfPose *q) { const double y = fmod(fmod(q->yaw, 360) + 540, 360) - 180; return fabs(y) > 20 || fabs(q->pitch) > 20 || fabs(q->roll) > 10; }
 static void smf_hunt_job(void *p, int i) {
     SmfHunt *h = p; const SmfShot *s = h->fine ? h->mid : h->lo; const size_t N = (size_t)s->w * s->h; SmfPoseTry t = {h->m, s, h->fine ? h->kmid : h->klo, xalloc(N, 4), xalloc(N, 12), xalloc((size_t)h->m->nv, 12)}; const int a = h->fine ? i : h->n * i / 32, b = h->fine ? i + 1 : h->n * (i + 1) / 32;
     for (int k = a; k < b; k++) {
-        SmfCand *c = &h->c[k]; if (!h->fine && h->front && smf_sideways(&c->q)) { c->v = -1e9; continue; } if (!h->fine) { smf_pose_fill(&t, &c->q, h->bx); c->v = smf_pose_score(&t, &c->q, NULL); continue; }
-        double st[7] = {5, 5, 2, .08, .03 * c->q.s, .02 * c->q.s, .02 * c->q.s}; c->v = smf_pose_score(&t, &c->q, NULL);
-        for (int it = 0; it < 60; it++) { int any = 0; for (int e = 0; e < 7; e++) for (int g = -1; g < 2; g += 2) { SmfPose q = c->q; (&q.yaw)[e] += g * st[e]; if (q.per < 0 || q.per > .9 || (h->front && smf_sideways(&q))) continue; if (e < 4) { SmfPose f = q; smf_pose_fill(&t, &f, h->bx); const double w = smf_pose_score(&t, &f, NULL); if (w > c->v + 1e-6) { c->v = w; c->q = f; any = 1; continue; } } const double v = smf_pose_score(&t, &q, NULL); if (v > c->v + 1e-6) { c->v = v; c->q = q; any = 1; } } if (!any) { if (st[0] < .1) break; for (int e = 0; e < 7; e++) st[e] *= .5; } }
+        SmfCand *c = &h->c[k]; if (!h->fine && h->front && smf_sideways(&c->q)) { c->v = -1e9; continue; } if (!h->fine) { smf_pose_fill(&t, &c->q, h->bx); c->v = smf_pose_score(&t, &c->q, NULL) - (h->front ? smf_ahead(&c->q) : 0); continue; }
+        double st[7] = {5, 5, 2, .08, .03 * c->q.s, .02 * c->q.s, .02 * c->q.s}; c->v = smf_pose_score(&t, &c->q, NULL) - (h->front ? smf_ahead(&c->q) : 0);
+        for (int it = 0; it < 60; it++) { int any = 0; for (int e = 0; e < 7; e++) for (int g = -1; g < 2; g += 2) { SmfPose q = c->q; (&q.yaw)[e] += g * st[e]; if (q.per < 0 || q.per > .9 || (h->front && smf_sideways(&q))) continue; if (e < 4) { SmfPose f = q; smf_pose_fill(&t, &f, h->bx); const double w = smf_pose_score(&t, &f, NULL) - (h->front ? smf_ahead(&f) : 0); if (w > c->v + 1e-6) { c->v = w; c->q = f; any = 1; continue; } } const double v = smf_pose_score(&t, &q, NULL) - (h->front ? smf_ahead(&q) : 0); if (v > c->v + 1e-6) { c->v = v; c->q = q; any = 1; } } if (!any) { if (st[0] < .1) break; for (int e = 0; e < 7; e++) st[e] *= .5; } }
     }
     free(t.z); free(t.rgb); free(t.X);
 }

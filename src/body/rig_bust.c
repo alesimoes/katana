@@ -1,5 +1,11 @@
 /* ---------- body/rig_bust.c: a peca da cabeca e um busto (cabeca, cabelo, pescoco, trapezio, ombros e colo) cuja base fica por dentro da roupa (docs/body/models.md) ----------
  * rf_bare separa a pele do cabelo; rf_tuck poe para dentro da roupa do corpo o que ficou para fora dela; rf_bust_weights faz o busto andar com a roupa. */
+/* altura do queixo abaixo do topo: descendo pelo meio do rosto, onde a frente recua para o pescoco. 0: nao achou */
+static double rf_chin(const RfMesh *M, double s, BdV t, double cx, double top, double H) {
+    enum { N = 35 }; const double a = .06 * H, d = .004 * H; double f[N], m = -1e9; for (int i = 0; i < N; i++) f[i] = -1e9;
+    for (int v = 0; v < M->nv; v++) { const BdV p = bv_add(bv_mul(M->p[v], s), t); const int k = (int)floor((top - p.y - a) / d); if (k >= 0 && k < N && fabs(p.x - cx) < .012 * H) f[k] = fmax(f[k], p.z); }
+    for (int i = 3; i < 16; i++) m = fmax(m, f[i]); for (int i = 9; i < N; i++) if (f[i] > -1e8 && f[i] < m - .03 * H) return a + i * d; return 0;
+}
 /* a pele da peca da cabeca (1) contra o cabelo (0). As duas cores saem da propria peca: o meio do rosto e o alto da cabeca; careca: tudo e pele.
  * Cada ponto escolhe a mais provavel e a malha alisa a escolha, para sombra e mecha fina nao virarem ilha */
 typedef float RfTone[3];
@@ -177,11 +183,11 @@ static void rf_tuck(const RfMesh *B, const char *kb, RfMesh *C, char *skin, doub
         for (int u = 0; u < nu; u++) if (on[u] && deg[u]) { mv[u] = bv_lerp(mv[u], bv_mul(sum[u], 1.0 / deg[u]), .6); const double l = bv_len(mv[u]); if (l > room[u]) mv[u] = bv_mul(mv[u], room[u] / l); }
     }
     for (int u = 0; u < nu; u++) if (on[u]) { const double l = bv_len(mv[u]); if (l > room[u]) mv[u] = bv_mul(mv[u], room[u] / l); }
-    int moved = 0, lost = 0; double most = 0; for (int u = 0; u < nu; u++) if (on[u]) { const double l = bv_len(mv[u]); moved += l > .001 * H; most = fmax(most, l); const BdV p = bv_add(p0[u], mv[u]); if (room[u] > .03 * H && rf_is_cloth(&w, p) && rf_depth(&w, p) < .3 * deep) { on[u] = 2; lost++; } }
+    int moved = 0, lost = 0; double most = 0; for (int u = 0; u < nu; u++) if (on[u]) { const double l = bv_len(mv[u]); moved += l > .001 * H; most = fmax(most, l); const BdV p = bv_add(p0[u], mv[u]); if (room[u] > .012 * H && rf_is_cloth(&w, p) && rf_depth(&w, p) < .3 * deep) { on[u] = 2; lost++; } }
     for (int i = 0; i < C->nt; i++) {      /* ombro que amassou ao entrar (o triangulo virou): sai, a roupa o cobre */
-        const int a = weld[C->tri[3 * i]], b = weld[C->tri[3 * i + 1]], d = weld[C->tri[3 * i + 2]]; if (!on[a] || !on[b] || !on[d] || fmin(room[a], fmin(room[b], room[d])) < .02 * H) continue;
+        const int a = weld[C->tri[3 * i]], b = weld[C->tri[3 * i + 1]], d = weld[C->tri[3 * i + 2]]; if (!on[a] || !on[b] || !on[d] || fmin(room[a], fmin(room[b], room[d])) < .009 * H) continue;
         const BdV x0 = bv_sub(p0[b], p0[a]), y0 = bv_sub(p0[d], p0[a]), A = bv_add(p0[a], mv[a]), x1 = bv_sub(bv_add(p0[b], mv[b]), A), y1 = bv_sub(bv_add(p0[d], mv[d]), A), n0 = bv(x0.y * y0.z - x0.z * y0.y, x0.z * y0.x - x0.x * y0.z, x0.x * y0.y - x0.y * y0.x), n1 = bv(x1.y * y1.z - x1.z * y1.y, x1.z * y1.x - x1.x * y1.z, x1.x * y1.y - x1.y * y1.x);
-        if (n0.x * n1.x + n0.y * n1.y + n0.z * n1.z < .3 * bv_len(n0) * bv_len(n1)) { lost += (on[a] != 2) + (on[b] != 2) + (on[d] != 2); on[a] = on[b] = on[d] = 2; }
+        if (n0.x * n1.x + n0.y * n1.y + n0.z * n1.z < .5 * bv_len(n0) * bv_len(n1)) { lost += (on[a] != 2) + (on[b] != 2) + (on[d] != 2); on[a] = on[b] = on[d] = 2; }
     }
     BdV *nn = BD_NEW(BdV, nu); for (int i = 0; i < C->nt; i++) { const int a = weld[C->tri[3 * i]], b = weld[C->tri[3 * i + 1]], d = weld[C->tri[3 * i + 2]]; const BdV A = bv_add(p0[a], mv[a]), x = bv_sub(bv_add(p0[b], mv[b]), A), y = bv_sub(bv_add(p0[d], mv[d]), A), z = bv(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x); nn[a] = bv_add(nn[a], z); nn[b] = bv_add(nn[b], z); nn[d] = bv_add(nn[d], z); }
     for (int v = 0; v < C->nv; v++) { const int u = weld[v]; if (!on[u]) continue; C->p[v] = bv_mul(bv_sub(bv_add(p0[u], mv[u]), t), 1 / s); const double k = bd_clamp(bv_len(mv[u]) / (.004 * H), 0, 1); if (k > 0 && bv_len(nn[u]) > 0) C->n[v] = bv_norm(bv_lerp(C->n[v], bv_norm(nn[u]), k)); if (on[u] == 2) skin[v] = 2; }
