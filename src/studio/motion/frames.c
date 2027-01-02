@@ -10,19 +10,19 @@ static SiV mv_com(const MvRig *r, const MvPose *o) {
     static const struct { int a, b; double m, k; } S[] = {{SH_HIPS, SH_NECK, 0.497, 0.45}, {SH_HEAD, -1, 0.081, 0}, {SH_LUA, SH_LLA, 0.028, 0.436}, {SH_LLA, SH_LHAND, 0.022, 0.682}, {SH_RUA, SH_RLA, 0.028, 0.436}, {SH_RLA, SH_RHAND, 0.022, 0.682}, {SH_LUL, SH_LLL, 0.1, 0.433}, {SH_LLL, SH_LFOOT, 0.061, 0.606}, {SH_RUL, SH_RLL, 0.1, 0.433}, {SH_RLL, SH_RFOOT, 0.061, 0.606}};
     SiV c = {0, 0, 0}; const int *q = r->map; for (size_t i = 0; i < sizeof S / sizeof *S; i++) { int b = S[i].b < 0 ? -1 : q[S[i].b]; if (S[i].b == SH_NECK && b < 0) b = q[SH_HEAD]; SiV p = o->P[q[S[i].a]]; if (b >= 0) p = si_mix(p, o->P[b], S[i].k); else p = si_add(p, si_qrot(o->D[q[S[i].a]], si_v(0, 0.045 * r->H, 0.01 * r->H))); c = si_add(c, si_mul(p, S[i].m)); } return c;
 }
-/* ---- o que um braco faz ---- no espaco do peito: quanto o cotovelo vai para tras do ombro (abaixado 60 graus; aberto ou erguido 35) e quanto passa disso, quanto
- * cruza o peito (55), quanto o umero torce em volta de si desde o descanso (100), e quanto gira de um quadro ao outro (1500 graus por segundo) */
+/* ---- o que um braco faz ---- no espaco do peito: quanto o cotovelo vai para tras do ombro (abaixado 60 graus; aberto 35; erguido por cima do ombro, so 8: dai ele nao da a volta por tras da cabeca) e quanto passa disso, quanto
+ * cruza o peito (55; erguido 20, que e encostar na cabeca), quanto o umero torce em volta de si desde o descanso (100), e quanto gira de um quadro ao outro (1500 graus por segundo) */
 enum { MVQ_BACK, MVQ_CROSS, MVQ_TWIST, MVQ_SNAP, MVQ_N };
 static const double MVQ_LIM[MVQ_N] = {0, 55, 100, 1500};
-static void mv_armuse(SiQ q, SiV rest, double sg, double *x) {
-    const SiV u = si_qrot(q, rest); const double lim = u.y < -0.75 ? 60 : u.y > -0.4 ? 35 : 35 + 25 * (-0.4 - u.y) / 0.35; const SiQ tw = si_qmul(si_qinv(si_qarc(rest, u)), q); double t = 2 * atan2(tw.x * rest.x + tw.y * rest.y + tw.z * rest.z, tw.w); t -= 2 * SI_PI * floor(t / (2 * SI_PI) + 0.5);
-    x[MVQ_BACK] = asin(si_clamp(-u.z, -1, 1)) / MV_DG - lim; x[MVQ_CROSS] = asin(si_clamp(-sg * u.x, -1, 1)) / MV_DG; x[MVQ_TWIST] = fabs(t) / MV_DG;
+static void mv_armuse(SiQ q, SiV rest, SiV d, double sg, double *x) {      /* d: do ombro para a mao, no peito. Mao por cima e atras do ombro (aljava, arma nas costas): o cotovelo fica na frente dela, nunca atras do ombro tambem */
+    const SiV u = si_qrot(q, rest); const double over = si_clamp((u.y - 0.10) / 0.60, 0, 1), hb = si_max(over, si_clamp((d.y - 0.30) / 0.30, 0, 1) * si_clamp((0.35 - d.z) / 0.35, 0, 1)), lim = u.y < -0.75 ? 60 : u.y > -0.4 ? 35 - 27 * hb : 35 + 25 * (-0.4 - u.y) / 0.35; const SiQ tw = si_qmul(si_qinv(si_qarc(rest, u)), q); double t = 2 * atan2(tw.x * rest.x + tw.y * rest.y + tw.z * rest.z, tw.w); t -= 2 * SI_PI * floor(t / (2 * SI_PI) + 0.5);
+    x[MVQ_BACK] = asin(si_clamp(-u.z, -1, 1)) / MV_DG - lim; x[MVQ_CROSS] = asin(si_clamp(-sg * u.x, -1, 1)) / MV_DG + 35 * over; x[MVQ_TWIST] = fabs(t) / MV_DG;
 }
 typedef struct { double v[MVQ_N], t[MVQ_N]; char side[MVQ_N]; } MvArmCheck;
 static void mv_armcheck(const MvRig *r, const MvClip *c, MvArmCheck *o) {
     memset(o, 0, sizeof *o); const int top = r->spine[r->ns - 1]; const double dt = c->dur / (c->n - 1);
     for (int s = 0; s < 2; s++) { SiQ was = {0, 0, 0, 1}; const int a = r->map[s ? SH_RUA : SH_LUA]; const SiV rest = si_unit(si_sub(r->J[r->map[s ? SH_RLA : SH_LLA]], r->J[a]));
-        for (int i = 0; i < c->n; i++) { const SiQ q = si_qnorm(si_qmul(si_qinv(c->f[i].D[top]), c->f[i].D[a])); double x[MVQ_N]; mv_armuse(q, rest, s ? -1 : 1, x); x[MVQ_SNAP] = i ? mv_angle(si_qmul(si_qinv(was), q)) / MV_DG / dt : 0; was = q; for (int k = 0; k < MVQ_N; k++) if (x[k] > o->v[k] || (!i && !s)) { o->v[k] = x[k]; o->t[k] = i * dt; o->side[k] = s ? 'R' : 'L'; } } }
+        for (int i = 0; i < c->n; i++) { const SiQ q = si_qnorm(si_qmul(si_qinv(c->f[i].D[top]), c->f[i].D[a])); double x[MVQ_N]; mv_armuse(q, rest, si_unit(si_qrot(si_qinv(c->f[i].D[top]), si_sub(c->f[i].P[r->map[s ? SH_RHAND : SH_LHAND]], c->f[i].P[a]))), s ? -1 : 1, x); x[MVQ_SNAP] = i ? mv_angle(si_qmul(si_qinv(was), q)) / MV_DG / dt : 0; was = q; for (int k = 0; k < MVQ_N; k++) if (x[k] > o->v[k] || (!i && !s)) { o->v[k] = x[k]; o->t[k] = i * dt; o->side[k] = s ? 'R' : 'L'; } } }
 }
 /* quanto o umero u aponta para dentro do corpo alem do que a mao pede: d, direcao da mao, no peito. Mao do seu lado ou no meio do corpo: o cotovelo nao passa do ombro; mao
  * que cruza leva o cotovelo ate perto da linha dela */
@@ -44,7 +44,7 @@ static void mv_swivel(const MvRig *r, const MvHold *h0, MvClip *o, int s) {
     const SiV r0 = si_sub(r->J[b], r->J[a]), rest = si_unit(r0), Z = {0, 0, -1}; SiQ (*q)[MV_SW] = xalloc((size_t)n, sizeof *q); SiV (*pl)[MV_SW] = xalloc((size_t)n, sizeof *pl); float (*tw)[MV_SW] = xalloc((size_t)n, sizeof *tw), (*own)[MV_SW] = xalloc((size_t)n, sizeof *own), *cost = xalloc(MV_SW * 2, sizeof *cost); uint8_t (*from)[MV_SW] = xalloc((size_t)N, sizeof *from);
     for (int i = 0; i < n; i++) {
         const MvPose *p = &o->f[i]; const SiQ iv = si_qinv(p->D[top]); const SiV t = si_qrot(iv, si_sub(p->tg[s], p->sh[s])), d = si_unit(t), p0 = mv_orth(p->pole[s], d);
-        for (int k = 0; k < MV_SW; k++) { const double an = 2 * SI_PI * k / MV_SW, off = (k > MV_SW / 2 ? MV_SW - k : k) * 360.0 / MV_SW; const SiV po = si_qrot(si_qaxis(d, an), p0); SiV e; const SiV u = si_unit(mv_ik(si_v(0, 0, 0), t, l1, l2, po, 0.97, 0.22, &e)); q[i][k] = mv_align(r0, Z, u, mv_bendside(u, d, po)); pl[i][k] = po; double x[MVQ_N]; mv_armuse(q[i][k], rest, sg, x);
+        for (int k = 0; k < MV_SW; k++) { const double an = 2 * SI_PI * k / MV_SW, off = (k > MV_SW / 2 ? MV_SW - k : k) * 360.0 / MV_SW; const SiV po = si_qrot(si_qaxis(d, an), p0); SiV e; const SiV u = si_unit(mv_ik(si_v(0, 0, 0), t, l1, l2, po, 0.97, mv_fold(h0), &e)); q[i][k] = mv_align(r0, Z, u, mv_bendside(u, d, po)); pl[i][k] = po; double x[MVQ_N]; mv_armuse(q[i][k], rest, d, sg, x);
             double w = off * off / 4900.0; for (int e2 = 0; e2 < MVQ_SNAP; e2++) { const double z = si_max(0, x[e2] - MVQ_LIM[e2] + 6) / 12.0; w += 3 * z * z; } { const double um = x[MVQ_TWIST] / 75; w += 0.5 * um * um; }      /* sem osso de torcao, umero torcido estraga a pele do ombro */
             { double at; const SiV E = si_add(p->sh[s], si_qrot(p->D[top], si_mul(u, l1))), K = p->P[h]; const double z = mvg_inpos(r, p, s, E, K, K, 2, &at, NULL); w += 2.0 * si_min(z / 0.02, 6) * si_min(z / 0.02, 6); }      /* o cotovelo nao entra na roupa */
             if (p->dead > 0 && p->low) { const double up = p->sh[s].y + si_qrot(p->D[top], si_mul(u, l1)).y - 0.07, near = si_clamp((0.24 * r->H - p->sh[s].y) / (0.08 * r->H), 0, 1); if (up > 0) w += 2.5 * p->dead * near * si_min(up / 0.08, 3) * si_min(up / 0.08, 3); }      /* sem vida o cotovelo nao fica em pe */
@@ -142,7 +142,7 @@ static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMo
         for (int i = 0; i < n; i++) { double sx = 0, sz = 0, sw = 0; for (int e = -6; e <= 6; e++) { int q = i + e; if (m->loop) q = ((q % (n - 1)) + n - 1) % (n - 1); if (q < 0 || q >= n) continue; const double w = 1 + cos(SI_PI * e / 7.0); sx += w * ex[2 * q]; sz += w * ex[2 * q + 1]; sw += w; } double edge = 1; if (!m->loop) edge = si_min(1, si_min(i, n - 1 - i) / 4.0); if (m->fly[1] > m->fly[0] && i * dt >= m->fly[0] && i * dt <= m->fly[1]) edge = 0; c[i][MV_HIP] += 0.55 * edge * sx / sw / r->L; c[i][MV_HIP + 2] += 0.55 * edge * sz / sw / r->L; for (int k = 0; k < 2; k++) c[i][MV_HIP + 2 * k] = si_clamp(c[i][MV_HIP + 2 * k], was[i][k] - 0.14, was[i][k] + 0.14); mv_solve(r, B, c[i], h, &o->f[i]); }
         free(ex);
     }
-    if (!m->rest && !m->hasgait && !m->loop) mvg_over(r, B, h, n, c, o->f);
+    if (!m->rest && !m->hasgait) mvg_over(r, B, h, n, m->loop, c, o->f);
     if (!m->hasgait || !(m->g.arms > 0) || h) { const int first = h ? h->hand : 1; for (int e = 0; e < 2; e++) { mv_swivel(r, h, o, e ? !first : first); for (int i = 0; i < n; i++) mv_solve(r, B, c[i], h, &o->f[i]); } }      /* a outra mao pode seguir a arma: vem depois */
     mv_trail(r, m, n, dt, c, o->f); for (int i = 0; i < n; i++) mv_solve(r, B, c[i], h, &o->f[i]);
     if (mvg_clear(r, B, h, n, m->loop, c, o->f, 0)) for (int e = 0; e < 2; e++) mv_swivel(r, h, o, e), ({ for (int i = 0; i < n; i++) mv_solve(r, B, c[i], h, &o->f[i]); });
