@@ -235,7 +235,8 @@ static int smf_burrs(GeoMesh *m, double high, double wide) {
     for (int v = 0; v < n; v++) if (on[v]) { const int r = uf_find(u, v); const GV3 p = m->p[v]; lo[r] = gv(fmin(lo[r].x, p.x), fmin(lo[r].y, p.y), fmin(lo[r].z, p.z)); hi[r] = gv(fmax(hi[r].x, p.x), fmax(hi[r].y, p.y), fmax(hi[r].z, p.z)); }
     for (int v = 0; v < n; v++) if (on[v]) { const int r = uf_find(u, v); if (gv_len(gv_sub(hi[r], lo[r])) > wide) on[v] = 0; else out += r == v; }
     for (int g = 0; g < 4; g++) { for (int t = 0; t < m->nt; t++) { const int *v = m->t[t]; if (on[v[0]] == 1 || on[v[1]] == 1 || on[v[2]] == 1) for (int k = 0; k < 3; k++) if (!on[v[k]]) on[v[k]] = 2; } for (int v = 0; v < n; v++) on[v] = on[v] != 0; }
-    for (int it = 0; it < 2 * turns && out; it++) { SMF_RING(m->p) for (int v = 0; v < n; v++) if (on[v] && d[v]) m->p[v] = gv_mul(q[v], 1. / d[v]); }
+    for (int v = 0; v < n; v++) if (on[v]) m->p[v] = s[v];      /* so ate a superficie alisada: relaxar mais encolhe e come a borda da gola */
+    for (int it = 0; it < 4 && out; it++) { SMF_RING(m->p) for (int v = 0; v < n; v++) if (on[v] && d[v]) m->p[v] = gv_lerp(m->p[v], gv_mul(q[v], 1. / d[v]), .5); }
 #undef SMF_RING
     free(s); free(q); free(nn); free(d); free(u); free(on); free(lo); free(hi); return out;
 }
