@@ -6,7 +6,7 @@ typedef struct { double yaw, pitch, roll, per, s, cx, cy; } SmfPose;      /* gra
 typedef struct { int nv, nt; GV3 *p; const int (*t)[3]; float (*c)[3]; } SmfToy;      /* posicao com o centro em 0 e tamanho 1; cor sRGB */
 typedef struct { int w, h; float *rgb; uint8_t *in; float bg[3]; int plain; } SmfShot;      /* cor sRGB 0..1; in: dentro do objeto; bg: a cor do fundo, quando ele e liso */
 enum { SMF_LUT = 17 };
-typedef struct { int w, h; GV3 ctr, eye; double D; SmfPose q; GV3 r, u, d; float *z, *px; float lut[SMF_LUT * SMF_LUT * SMF_LUT][3]; int mx, mz; double fit; } SmfPhoto;      /* px: cor linear e peso por ponto da foto; mx, mz: o objeto e o seu espelho em X, em Z */
+typedef struct { int w, h; GV3 ctr, eye; double D; SmfPose q; GV3 r, u, d; float *z, *px; float lut[SMF_LUT * SMF_LUT * SMF_LUT][3]; int mx, mz; double fit, moved; } SmfPhoto;      /* px: cor linear e peso por ponto da foto; mx, mz: o objeto e o seu espelho em X, em Z */
 static void smf_photo_free(SmfPhoto *f) { if (f) { free(f->z); free(f->px); free(f); } }
 static void smf_pose_axes(const SmfPose *q, GV3 *r, GV3 *u, GV3 *d) {
     const double y = q->yaw * GEO_PI / 180, p = q->pitch * GEO_PI / 180, a = q->roll * GEO_PI / 180; *d = gv(sin(y) * cos(p), sin(p), cos(y) * cos(p)); const GV3 r0 = gv(cos(y), 0, -sin(y)), u0 = gv_cross(*d, r0);
@@ -42,13 +42,15 @@ static void smf_pose_fill(const SmfPoseTry *t, SmfPose *q, const double *bx) {  
     q->s = sqrt((bx[2] - bx[0]) * (bx[3] - bx[1]) / fmax(1e-9, (x1 - x0) * (y1 - y0))); q->cx = (bx[0] + bx[2]) / 2 - q->s * (x0 + x1) / 2; q->cy = (bx[1] + bx[3]) / 2 - q->s * (y0 + y1) / 2;
 }
 typedef struct { SmfPose q; double v; } SmfCand;
-typedef struct { const SmfToy *m; const SmfShot *lo, *mid; double klo, kmid; const double *bx; SmfCand *c; int n; int fine; } SmfHunt;
+typedef struct { const SmfToy *m; const SmfShot *lo, *mid; double klo, kmid; const double *bx; SmfCand *c; int n; int fine, front; } SmfHunt;      /* front: pessoa desenhada de frente; o contorno de uma cabeca a 45 graus tambem casa, e a foto iria para a bochecha */
+static double smf_ahead(const SmfPose *q) { const double y = fmod(fmod(q->yaw, 360) + 540, 360) - 180; return .004 * (fabs(y) + fabs(q->pitch) + fabs(q->roll)); }      /* na duvida, de frente */
+static int smf_sideways(const SmfPose *q) { const double y = fmod(fmod(q->yaw, 360) + 540, 360) - 180; return fabs(y) > 20 || fabs(q->pitch) > 20 || fabs(q->roll) > 10; }
 static void smf_hunt_job(void *p, int i) {
     SmfHunt *h = p; const SmfShot *s = h->fine ? h->mid : h->lo; const size_t N = (size_t)s->w * s->h; SmfPoseTry t = {h->m, s, h->fine ? h->kmid : h->klo, xalloc(N, 4), xalloc(N, 12), xalloc((size_t)h->m->nv, 12)}; const int a = h->fine ? i : h->n * i / 32, b = h->fine ? i + 1 : h->n * (i + 1) / 32;
     for (int k = a; k < b; k++) {
-        SmfCand *c = &h->c[k]; if (!h->fine) { smf_pose_fill(&t, &c->q, h->bx); c->v = smf_pose_score(&t, &c->q, NULL); continue; }
-        double st[7] = {5, 5, 2, .08, .03 * c->q.s, .02 * c->q.s, .02 * c->q.s}; c->v = smf_pose_score(&t, &c->q, NULL);
-        for (int it = 0; it < 60; it++) { int any = 0; for (int e = 0; e < 7; e++) for (int g = -1; g < 2; g += 2) { SmfPose q = c->q; (&q.yaw)[e] += g * st[e]; if (q.per < 0 || q.per > .9) continue; if (e < 4) { SmfPose f = q; smf_pose_fill(&t, &f, h->bx); const double w = smf_pose_score(&t, &f, NULL); if (w > c->v + 1e-6) { c->v = w; c->q = f; any = 1; continue; } } const double v = smf_pose_score(&t, &q, NULL); if (v > c->v + 1e-6) { c->v = v; c->q = q; any = 1; } } if (!any) { if (st[0] < .1) break; for (int e = 0; e < 7; e++) st[e] *= .5; } }
+        SmfCand *c = &h->c[k]; if (!h->fine && h->front && smf_sideways(&c->q)) { c->v = -1e9; continue; } if (!h->fine) { smf_pose_fill(&t, &c->q, h->bx); c->v = smf_pose_score(&t, &c->q, NULL) - (h->front ? smf_ahead(&c->q) : 0); continue; }
+        double st[7] = {5, 5, 2, .08, .03 * c->q.s, .02 * c->q.s, .02 * c->q.s}; c->v = smf_pose_score(&t, &c->q, NULL) - (h->front ? smf_ahead(&c->q) : 0);
+        for (int it = 0; it < 60; it++) { int any = 0; for (int e = 0; e < 7; e++) for (int g = -1; g < 2; g += 2) { SmfPose q = c->q; (&q.yaw)[e] += g * st[e]; if (q.per < 0 || q.per > .9 || (h->front && smf_sideways(&q))) continue; if (e < 4) { SmfPose f = q; smf_pose_fill(&t, &f, h->bx); const double w = smf_pose_score(&t, &f, NULL) - (h->front ? smf_ahead(&f) : 0); if (w > c->v + 1e-6) { c->v = w; c->q = f; any = 1; continue; } } const double v = smf_pose_score(&t, &q, NULL) - (h->front ? smf_ahead(&q) : 0); if (v > c->v + 1e-6) { c->v = v; c->q = q; any = 1; } } if (!any) { if (st[0] < .1) break; for (int e = 0; e < 7; e++) st[e] *= .5; } }
     }
     free(t.z); free(t.rgb); free(t.X);
 }
@@ -80,22 +82,64 @@ static void smf_learn_job(void *q, int b) {
 }
 /* o objeto e igual ao seu espelho no eixo ax? */
 static int smf_mirror(const GeoMesh *l, const GeoBvh *b, GV3 c, int ax, double D) { double s = 0; int n = 0; for (int i = 0; i < l->nv; i += l->nv / 1500 + 1) { GV3 p = l->p[i]; if (ax) p.z = 2 * c.z - p.z; else p.x = 2 * c.x - p.x; const double d = geo_nearest(b, p, .05 * D, NULL); s += d < 0 ? .05 * D : d; n++; } return n && s / n < .004 * D; }
+/* a rede poe olhos, nariz e boca um pouco fora de onde a foto os tem, e a camera so acerta o contorno: a foto projetada assim pinta a boca no bigode.
+ * Aqui a foto e puxada para cima do desenho da propria rede: uma grade de nos, cada um acha o deslocamento em que o pedaco da foto mais se parece com o
+ * pedaco do objeto (correlacao, que nao liga para a claridade), do grosso para o fino, e os vizinhos alisam o campo; onde nao ha desenho vale o deles */
+enum { SMF_STEP = 8 };
+typedef struct { const float *R, *F; const uint8_t *M, *in; int W, H, gw, gh, rad, far; float (*d)[2], (*nd)[2], *conf; } SmfAlign;
+static void smf_align_px(const float *F, int W, int H, float x, float y, float *o) { x = fminf(fmaxf(x, 0), (float)W - 1.01f); y = fminf(fmaxf(y, 0), (float)H - 1.01f); const int X = (int)x, Y = (int)y; const float u = x - (float)X, v = y - (float)Y; const float *a = F + 3 * ((size_t)Y * W + X), *b = a + 3 * (size_t)W; for (int e = 0; e < 3; e++) o[e] = (1 - v) * ((1 - u) * a[e] + u * a[3 + e]) + v * ((1 - u) * b[e] + u * b[3 + e]); }
+static void smf_align_job(void *q, int j) {
+    SmfAlign *a = q; const int r = a->rad, n = 2 * r + 1; float *w = xalloc((size_t)n * n, 4), *t = xalloc((size_t)n * n, 12);
+    for (int i = 0; i < a->gw; i++) {
+        const size_t k = (size_t)j * a->gw + i; const int cx = (i + 1) * SMF_STEP, cy = (j + 1) * SMF_STEP; a->nd[k][0] = a->d[k][0]; a->nd[k][1] = a->d[k][1]; a->conf[k] = 0; if (!a->M[(size_t)cy * a->W + cx] || !a->in[(size_t)cy * a->W + cx]) continue;
+        double sw = 0, m[3] = {0}, va = 0; for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) { const int X = cx + x, Y = cy + y, p = (y + r) * n + x + r; w[p] = 0; if (X < 0 || Y < 0 || X >= a->W || Y >= a->H || !a->M[(size_t)Y * a->W + X]) continue; w[p] = expf(-(float)(x * x + y * y) * 2 / (float)(r * r)); sw += w[p]; for (int e = 0; e < 3; e++) m[e] += w[p] * (t[3 * p + e] = a->R[3 * ((size_t)Y * a->W + X) + e]); }
+        for (int p = 0; p < n * n; p++) for (int e = 0; e < 3 && w[p] > 0; e++) { t[3 * p + e] -= (float)(m[e] / sw); va += w[p] * t[3 * p + e] * t[3 * p + e]; } if (va / sw < .0006) continue;
+        double best = -1e9; for (int dy = -a->far; dy <= a->far; dy++) for (int dx = -a->far; dx <= a->far; dx++) {
+            double b1[3] = {0}, bb = 0, ab = 0; for (int p = 0; p < n * n; p++) { if (!(w[p] > 0)) continue; float c[3]; smf_align_px(a->F, a->W, a->H, (float)(cx + p % n - r + dx) + a->d[k][0], (float)(cy + p / n - r + dy) + a->d[k][1], c); for (int e = 0; e < 3; e++) { b1[e] += w[p] * c[e]; bb += w[p] * c[e] * c[e]; ab += w[p] * t[3 * p + e] * c[e]; } }
+            for (int e = 0; e < 3; e++) bb -= b1[e] * b1[e] / sw; const double v = ab / sqrt(va * fmax(bb, 0) + 1e-9) - .0006 * (dx * dx + dy * dy); if (v > best) { best = v; a->nd[k][0] = a->d[k][0] + (float)dx; a->nd[k][1] = a->d[k][1] + (float)dy; }
+        }
+        a->conf[k] = (float)(fmax(0, best - .3) * fmin(1, va / sw / .004) * 1.2);
+    }
+    free(w); free(t);
+}
+/* muda sh no lugar; devolve o deslocamento medio, em pontos da foto */
+static double smf_align(const SmfToy *m, const SmfPose *q, SmfShot *sh, int k) {
+    SmfShot md = smf_shot_half(sh, k); const size_t N = (size_t)md.w * md.h; float *z = xalloc(N, 4), *R = xalloc(N, 12), *X = xalloc((size_t)m->nv + 1, 12); smf_toy_draw(m, q, md.w, md.h, 1. / k, z, R, X); free(X);
+    uint8_t *M = xalloc(N, 1); for (size_t i = 0; i < N; i++) { M[i] = z[i] > -1e29f; if (!M[i]) R[3 * i] = R[3 * i + 1] = R[3 * i + 2] = 0; } free(z);
+    SmfAlign a = {R, md.rgb, M, md.in, md.w, md.h, (md.w - 1) / SMF_STEP, (md.h - 1) / SMF_STEP, 0, 0, NULL, NULL, NULL}; if (a.gw < 4 || a.gh < 4) { free(R); free(M); free(md.rgb); free(md.in); return 0; }
+    const size_t G = (size_t)a.gw * a.gh; a.d = xalloc(G, 8); a.nd = xalloc(G, 8); a.conf = xalloc(G, 4); float (*t)[2] = xalloc(G, 8); static const int lv[3][2] = {{22, 12}, {14, 6}, {9, 4}};
+    for (int l = 0; l < 3; l++) {
+        a.rad = lv[l][0]; a.far = lv[l][1]; smf_each(a.gh, smf_align_job, &a);
+        for (int it = 0; it < 60; it++) {      /* cada no fica entre o que mediu e a media dos vizinhos */
+            for (int y = 0; y < a.gh; y++) for (int x = 0; x < a.gw; x++) { const size_t i = (size_t)y * a.gw + x, n[4] = {y ? i - (size_t)a.gw : i, y < a.gh - 1 ? i + (size_t)a.gw : i, x ? i - 1 : i, x < a.gw - 1 ? i + 1 : i}; for (int e = 0; e < 2; e++) t[i][e] = (a.conf[i] * a.nd[i][e] + .25f * (a.d[n[0]][e] + a.d[n[1]][e] + a.d[n[2]][e] + a.d[n[3]][e])) / (a.conf[i] + 1); }
+            memcpy(a.d, t, G * 8);
+        }
+    }
+    const int W = sh->w, H = sh->h; float *o = xalloc((size_t)W * H, 12); uint8_t *in = xalloc((size_t)W * H, 1); double sum = 0; size_t ns = 0;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        const float gx = fminf(fmaxf(((float)x + .5f) / (float)(k * SMF_STEP) - 1, 0), (float)a.gw - 1.01f), gy = fminf(fmaxf(((float)y + .5f) / (float)(k * SMF_STEP) - 1, 0), (float)a.gh - 1.01f); const int X0 = (int)gx, Y0 = (int)gy; const float u = gx - (float)X0, v = gy - (float)Y0; const float (*c)[2] = (const float (*)[2])a.d + (size_t)Y0 * a.gw + X0; float d[2]; for (int e = 0; e < 2; e++) d[e] = (float)k * ((1 - v) * ((1 - u) * c[0][e] + u * c[1][e]) + v * ((1 - u) * c[a.gw][e] + u * c[a.gw + 1][e]));
+        const size_t i = (size_t)y * W + x; const int sx = (int)lroundf((float)x + d[0]), sy = (int)lroundf((float)y + d[1]); in[i] = sx >= 0 && sy >= 0 && sx < W && sy < H && sh->in[(size_t)sy * W + sx]; smf_align_px(sh->rgb, W, H, (float)x + d[0], (float)y + d[1], o + 3 * i); if (in[i]) { sum += hypotf(d[0], d[1]); ns++; }
+    }
+    free(sh->rgb); free(sh->in); sh->rgb = o; sh->in = in; free(R); free(M); free(md.rgb); free(md.in); free(a.d); free(a.nd); free(a.conf); free(t); return ns ? sum / (double)ns : 0;
+}
 /* NULL: a foto nao serve ou a camera nao foi achada; l: a malha final, no lugar */
 static SmfPhoto *smf_photo(const SmfHigh *h, const GeoBvh *b, const int *map, const GeoMesh *l, const char *path, double *fit) {
     SmfShot sh = {0}; double bx[4]; *fit = 0; if (!smf_photo_open(path, &sh, bx)) { free(sh.rgb); free(sh.in); return NULL; }
     SmfPhoto *f = xalloc(1, sizeof *f); const SiModel *m = &h->m; GV3 lo, hi; geo_bounds(l, &lo, &hi); f->ctr = gv_mul(gv_add(lo, hi), .5); f->D = gv_dist(lo, hi); f->w = sh.w; f->h = sh.h; const size_t N = (size_t)sh.w * sh.h;
-    GeoMesh *s = geo_copy(l); geo_drop(s, GEO_UV | GEO_NR | GEO_TG); for (int t = 0; t < s->nt; t++) s->mat[t] = 0; geo_weld(s, 1e-6 * f->D); if (s->nt > 6000) { GeoSimplify o = {6000, 0, 0}; geo_simplify(s, &o, NULL); }
+    GeoMesh *s = geo_copy(l); geo_drop(s, GEO_UV | GEO_NR | GEO_TG); for (int t = 0; t < s->nt; t++) s->mat[t] = 0; geo_weld(s, 1e-6 * f->D); if (s->nt > 6000 && !h->solid) {      /* pessoa: a malha inteira, a simplificada perde orelha e ombro e o contorno engana */
+        GeoSimplify o = {6000, 0, 0}; geo_simplify(s, &o, NULL); }
     SmfToy toy[2]; const GeoMesh *src[2] = {s, l}; 
     for (int k = 0; k < 2; k++) { const GeoMesh *a = src[k]; toy[k] = (SmfToy){a->nv, a->nt, GEO_NEW(GV3, a->nv), (const int (*)[3])a->t, xalloc((size_t)a->nv + 1, 12)}; for (int i = 0; i < a->nv; i++) { toy[k].p[i] = gv_mul(gv_sub(a->p[i], f->ctr), 1 / f->D); GeoHit q; if (geo_nearest(b, a->p[i], 0, &q) < 0) continue; const SiT *T = &m->T[map[q.tri]]; const double w[3] = {1 - q.u - q.v, q.u, q.v}; for (int e = 0; e < 3; e++) { double c = 0; for (int j = 0; j < 3; j++) c += w[j] * (m->has_c ? m->V[T->v[j]].c[e] / 65535. : 1); toy[k].c[i][e] = smf_enc1((float)(c * m->M[T->mat].base[e])); } } }
     /* a camera: volta inteira em pe; se a silhueta nao casa, qualquer direcao (o acabamento deita espadas e tacos) */
     const int big = sh.w > sh.h ? sh.w : sh.h, k1 = big / 72 > 1 ? big / 72 : 1, k2 = big / 256 > 1 ? big / 256 : 1; SmfShot lo1 = smf_shot_half(&sh, k1), md = smf_shot_half(&sh, k2); SmfCand *c = NULL, best = {{0}, -1}; double iou = 0;
-    for (int pass = 0; pass < 2 && iou < .90; pass++) {
+    for (int pass = 0; pass < (h->solid ? 1 : 2) && iou < .90; pass++) {
         const int n = pass ? 400 * 24 * 1 : 72 * 9 * 2; c = realloc(c, (size_t)n * sizeof *c); if (!c) die("out of memory"); for (int i = 0; i < n; i++) { SmfPose q = {0}; if (!pass) { q.yaw = 5 * (i % 72); q.pitch = -10 + 7.5 * (i / 72 % 9); q.per = i / 648 ? .45 : .15; } else { const int j = i / 24; q.pitch = asin(1 - 2 * (j + .5) / 400) * 180 / GEO_PI; q.yaw = fmod(j * 137.50776, 360); q.roll = 15 * (i % 24); q.per = .3; } c[i].q = q; }
-        SmfHunt H = {&toy[0], &lo1, &md, 1. / k1, 1. / k2, bx, c, n, 0}; smf_each(32, smf_hunt_job, &H); qsort(c, (size_t)n, sizeof *c, smf_cand_cmp); int kept = 0; for (int i = 0; i < n && kept < 12; i++) { int near = 0; for (int j = 0; j < kept; j++) { GV3 r1, u1, d1, r2, u2, d2; smf_pose_axes(&c[i].q, &r1, &u1, &d1); smf_pose_axes(&c[j].q, &r2, &u2, &d2); near |= gv_dot(d1, d2) > .985 && gv_dot(u1, u2) > .985; } if (!near) c[kept++] = c[i]; }
+        SmfHunt H = {&toy[0], &lo1, &md, 1. / k1, 1. / k2, bx, c, n, 0, h->solid != 0}; smf_each(32, smf_hunt_job, &H); qsort(c, (size_t)n, sizeof *c, smf_cand_cmp); int kept = 0; for (int i = 0; i < n && kept < 12; i++) { int near = 0; for (int j = 0; j < kept; j++) { GV3 r1, u1, d1, r2, u2, d2; smf_pose_axes(&c[i].q, &r1, &u1, &d1); smf_pose_axes(&c[j].q, &r2, &u2, &d2); near |= gv_dot(d1, d2) > .985 && gv_dot(u1, u2) > .985; } if (!near) c[kept++] = c[i]; }
         H.n = kept; H.fine = 1; smf_each(kept, smf_hunt_job, &H); for (int i = 0; i < kept; i++) if (c[i].v > best.v) best = c[i]; const size_t M = (size_t)md.w * md.h; SmfPoseTry t = {&toy[0], &md, 1. / k2, xalloc(M, 4), xalloc(M, 12), xalloc((size_t)toy[0].nv, 12)}; smf_pose_score(&t, &best.q, &iou); free(t.z); free(t.rgb); free(t.X);
     }
     free(c); free(lo1.rgb); free(lo1.in); free(md.rgb); free(md.in); *fit = f->fit = iou; f->q = best.q; smf_pose_axes(&f->q, &f->r, &f->u, &f->d); f->eye = gv_mad(f->ctr, f->d, f->D / fmax(f->q.per, .02)); int ok = iou > .86;
     if (ok) {
+        if (h->solid) f->moved = smf_align(&toy[1], &f->q, &sh, k2);      /* pessoa: os tracos do rosto no lugar */
         f->z = xalloc(N, 4); f->px = xalloc(N, 16); float *R = xalloc(N, 12), *X = xalloc((size_t)l->nv + 1, 12), *far = xalloc(N, 4); smf_toy_draw(&toy[1], &f->q, sh.w, sh.h, 1, f->z, R, X); free(X); const int W = sh.w, Ht = sh.h; const float full = (float)big / 768;
         {   /* ponto solto atras de uma fresta da malha: vale a profundidade do meio dos vizinhos */
             float *z = xalloc(N, 4); memcpy(z, f->z, 4 * N); for (int y = 1; y < Ht - 1; y++) for (int x = 1; x < W - 1; x++) { float v[9]; int n = 0; for (int j = -1; j < 2; j++) for (int i = -1; i < 2; i++) { const float q = z[(size_t)(y + j) * W + x + i]; int k = n++; while (k && v[k - 1] > q) { v[k] = v[k - 1]; k--; } v[k] = q; } const size_t i = (size_t)y * W + x; if (fabsf(z[i] - v[4]) > .015f) f->z[i] = v[4]; } free(z);

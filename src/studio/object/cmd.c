@@ -130,13 +130,21 @@ static int ob_edit(ObJob *j, const char *from, const char *to, const char *promp
     char sd[24]; snprintf(sd, sizeof sd, "%ld", j->o.seed); if (ob_have(to)) return 1;
     const char *const a[] = {"render", "generate", "--engine", "flux", "--init", from, "--size", "1024x1024", "--steps", "4", "--seed", sd, "--out", to, "--prompt", prompt, NULL}; return !ob_run(j, "parts.log", NULL, a) && ob_have(to);
 }
-/* o retrato costuma trazer os ombros: abaixo do ponto mais fino (o pescoco), onde a largura volta a crescer, apaga */
-static void ob_neck(const char *path) {
-    RgbaImg im; memset(&im, 0, sizeof im); if (!rgba_load(path, &im)) return; int y0 = -1, y1 = 0; int *wid = xalloc((size_t)im.h, sizeof *wid); long sx = 0, sn = 0; for (int y = 0; y < im.h / 2; y++) for (int x = 0; x < im.w; x++) if (im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127) { sx += x; sn++; } const int mid = sn ? (int)(sx / sn) : im.w / 2;      /* largura so do que passa pelo meio: trancas ao lado nao contam */
-    for (int y = 0; y < im.h; y++) { int c = 0; for (int x = mid; x >= 0 && im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127; x--) c++; for (int x = mid + 1; x < im.w && im.rgba[4 * ((size_t)y * im.w + x) + 3] > 127; x++) c++; wid[y] = c; if (c > 4) { if (y0 < 0) y0 = y; y1 = y; } }
-    if (y0 >= 0) { const int h = y1 - y0; int neck = -1; for (int y = y0 + h / 2; y < y1 - h / 20; y++) if (neck < 0 || wid[y] < wid[neck]) neck = y; int cut = -1; for (int y = neck; neck >= 0 && y <= y1 && cut < 0; y++) if (wid[y] > wid[neck] * 1.3) cut = y;
-        if (cut >= 0) { for (size_t i = (size_t)cut * (size_t)im.w; i < (size_t)im.w * (size_t)im.h; i++) { const uint8_t *c = im.rgba + 4 * i; if (c[0] > c[1] && c[1] < .82 * c[0] && c[2] > .55 * c[0] && c[0] > 110) im.rgba[4 * i + 3] = 0; }      /* so a pele dos ombros; o cabelo claro fica */ rgba_png_write(path, im.rgba, im.w, im.h); } }
-    free(wid); free(im.rgba);
+/* a cabeca vem num busto curto: pescoco, trapezio, alto dos ombros e clavicula, que entram por dentro da roupa (body/rig_bust.c). O pedido fala so
+ * da cabeca e do pescoco: o modelo ja deixa o alto dos ombros e a clavicula, e pedir ombros, busto ou colo faz ele desenhar o tronco */
+static const char OB_BUST[] = "Keep the head, the face and the hair exactly as they are in the reference image, every braid and strand unchanged, same framing. Remove the clothes, the armor, the straps, the weapons and the shoulders: replace them with plain pure white background, leaving only the head, the bare neck ending in a straight cut, and the hair. Flat shadowless even lighting, matte, no glare.";
+/* 1 se o busto acaba na clavicula. No recorte da cabeca (ob_parts) ela fica a uns 58% da altura; um tronco encheria a faixa logo abaixo de
+ * ponta a ponta; barba comprida e trancas nao enchem */
+static int ob_short(const char *path) {
+    RgbaImg im; memset(&im, 0, sizeof im); if (!rgba_load(path, &im)) return 0; long in = 0, all = 0;
+    for (int y = im.h * 67 / 100; y < im.h * 76 / 100; y++) for (int x = im.w * 33 / 100; x < im.w * 67 / 100; x++) { const uint8_t *c = im.rgba + 4 * ((size_t)y * im.w + x); all++; in += c[3] > 127 && (c[0] < 232 || c[1] < 232 || c[2] < 232); }
+    free(im.rgba); return all && in < all * 7 / 10;
+}
+/* o busto, com ate 3 sementes; desenho que desce do colo e apagado na hora e nunca vira peca */
+static int ob_bust(ObJob *j, const char *crop, const char *por) {
+    const long seed = j->o.seed; int ok = 0;
+    for (int k = 0; k < 3 && !ok; k++) { j->o.seed = seed + 100L * k; if (!ob_edit(j, crop, por, OB_BUST)) break; if (!(ok = ob_short(por))) remove(por); }
+    j->o.seed = seed; return ok;
 }
 static int ob_parts(ObJob *j) {
     char full[1400], cut[1400], crop[1400], por[1400], hcut[1400], body[1400], bcut[1400], why[200] = ""; snprintf(full, sizeof full, "%s", ob_path(j, "full.png")); snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); snprintf(crop, sizeof crop, "%s", ob_path(j, "head_crop.png")); snprintf(por, sizeof por, "%s", ob_path(j, "head_portrait.png")); snprintf(hcut, sizeof hcut, "%s", ob_path(j, "head_cut.png")); snprintf(body, sizeof body, "%s", ob_path(j, "body.png")); snprintf(bcut, sizeof bcut, "%s", ob_path(j, "body_cut.png"));
@@ -149,10 +157,9 @@ static int ob_parts(ObJob *j) {
             const double all = 1.15 * (x1 - x0 > H ? x1 - x0 : H); if (!ob_zoom(cut, full, (x0 + x1) / 2.0 - all / 2, (y0 + y1) / 2.0 - all / 2, all, 1024)) return 0;      /* a figura inteira, desenhada ou da foto */
         }
         ob_say(j, "parts: the head with all its hair, and the body without it, drawn apart (a few minutes)");
-        if (!ob_edit(j, crop, por, "Keep the head, the face and the hair exactly as they are in the reference image, every braid and strand unchanged, same framing. Remove the clothes, the armor, the straps, the weapons and the shoulders: replace them with plain pure white background, leaving only the head, the bare neck ending in a straight cut, and the hair. Flat shadowless even lighting, matte, no glare.")) return 0;
+        if (!ob_bust(j, crop, por)) return 0;
         if (!ob_edit(j, full, body, "The same character, same face, same hair color, same clothes and armor, standing upright, seen exactly from the front, the whole figure from head to feet, in a wide A-pose: both arms straight and stretched out to the sides and down at 45 degrees, with a wide band of background between each arm and the torso. The hair is cropped very short like a buzz cut: no braids, no ponytail, no hair on the neck, shoulders, chest or back. Remove the quiver, the arrows, all weapons and the diagonal strap across the chest. Empty open hands. Flat shadowless even lighting, matte surfaces, no glare, no highlights, no reflections. Perfectly plain pure white background.")) return 0;
         if (!ob_cut(por, hcut, 1, why, sizeof why) || !ob_cut(body, bcut, 1, why, sizeof why)) { remove(hcut); remove(bcut); return 0; }
-        ob_neck(hcut);
     }
     { FILE *f = fopen(bcut, "rb"), *g = f ? fopen(cut, "wb") : NULL; if (!g) { if (f) fclose(f); return 0; } char b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, f))) fwrite(b, 1, n, g); fclose(f); fclose(g); }      /* a figura em 3D e o corpo sem as outras pecas */
     return 1;

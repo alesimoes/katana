@@ -16,11 +16,19 @@ movement and pictures, use `StudioCharacter` ([generate.md](../studio/generate.m
 
 ## A head made on its own
 
-`katana body head body.glb head.glb out.glb`: the network that makes a whole figure gives its face few points. A head made from a close portrait is scaled and placed over the head of the body (closest points, no rotation: both face +Z), the old head above the chin is cut away, and both go into one file with their own textures. The seam is a flat cut under the chin.
+`katana body head body.glb head.glb out.glb`: the network that makes a whole figure gives its face few points. A head made from a close portrait is scaled and placed over the head of the body (closest points, no rotation: both face +Z), the old head, neck and bare skin of the neckline are cut away, and both go into one file with their own textures. The head piece is a short bust (`rig_bust.c`): head, all the hair, neck, trapezius, tops of the shoulders and collarbones. Its base hides inside the clothes, so there is no seam on the neck:
+
+- skin and hair are told apart by the two colors of the piece itself (middle of the face, top of the head); a braid that hangs below the bust is followed as a tube up to the chin, and the tip of a shoulder that touches it is told from it by color, measured on the loose part of the braid;
+- below the chin, skin that is outside the clothes, or less than 0.6% of the height under them, is moved inside; what cannot be moved, or stays just over the clothes at the shoulders, is cut off and counted in the note;
+- at the bottom of an open neckline the chest slopes forward until it touches the clothes from inside, so that no gap shows from above;
+- a braid that runs into the clothes is lifted over them, slice by slice, by the mean depth of each slice;
+- a standing collar higher than the cut stays on the body; loose chips of the old hair and neck above the cut are left out;
+- the nape and the back of the bust, which the drawing does not show, take the color of the skin in front at the same height (their own material, `nape_skin`); bare specks surrounded by dark hair take the color of the nearest hair;
+- below the chin the hair is a separate part (`extras.piece`: `head` or `bust`), so that it swings while the skin stays with the clothes.
 
 ## A skeleton on a figure without one
 
-`katana body rig piece.glb out.glb` puts the 68 bone skeleton of the human generator on a standing figure made elsewhere (TRELLIS.2, or any static `.glb`): Y up, facing +Z, arms away from the body. A body of ours is posed to the measures of the piece (hands, elbows, crotch, knees) and each point of the piece copies its weights. Mesh, textures and materials stay. Above the neck everything follows the head; the hand is turned and sized to the hand of the piece, and each finger has its own bones (fingers fused in the mesh bend together).
+`katana body rig piece.glb out.glb` puts the 68 bone skeleton of the human generator on a standing figure made elsewhere (TRELLIS.2, or any static `.glb`): Y up, facing +Z, arms away from the body. A body of ours is posed to the measures of the piece (hands, elbows, crotch, knees) and each point of the piece copies its weights. Mesh, textures and materials stay. Above the neck everything follows the head; a bust copies the weights of the clothes over it, and the bare neck goes from the neck bone to the head bone by height; the hand is turned and sized to the hand of the piece, and each finger has its own bones (fingers fused in the mesh bend together).
 
 ## People
 
