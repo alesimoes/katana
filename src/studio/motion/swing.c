@@ -32,15 +32,16 @@ static void swg_over(SiV *p, const SiV *A, const SiV *B, const SwgCap *c, int n,
 }
 /* ---- a roupa de verdade para a tranca: amostras da superficie de fora do corpo, que andam com a pele. As capsulas dos ossos nao sabem da gola de pele nem da
  * ombreira, e a tranca sumia dentro delas quando a cabeca virava ou o braco subia ---- */
+#define SWG_SIDE .25
 enum { SWG_NEAR = 96, SWG_MID = 3, SWG_LEAD = 30 };      /* amostras olhadas por ponto; pontos da tranca testados entre um no e outro; quadros da pose de descanso ate o comeco do movimento */
 typedef struct { SiV p, n; int j[4]; double w[4]; } SwgPt;
-static struct { SwgPt *s; int n; double rad[SWG_C][SWG_L + 1], on[SWG_C][SWG_L + 1]; } swg_coat;      /* rad: grossura da tranca em cada no; on: 1 = o no descansa sobre a roupa */
+static struct { SwgPt *s; int n; double rad[SWG_C][SWG_L + 1], on[SWG_C][SWG_L + 1]; SiV up[SWG_C][SWG_L + 1]; } swg_coat;      /* rad: grossura da tranca em cada no; on: 1 = o no descansa sobre a roupa; up: o lado da roupa em que ele descansa */
 static void swg_coat_free(void) { free(swg_coat.s); memset(&swg_coat, 0, sizeof swg_coat); }
 typedef struct { int x, y, z, v; } SwgCell;
 static int swg_cell_cmp(const void *a, const void *b) { const SwgCell *p = a, *q = b; return p->x != q->x ? (p->x < q->x ? -1 : 1) : p->y != q->y ? (p->y < q->y ? -1 : 1) : p->z != q->z ? (p->z < q->z ? -1 : 1) : (p->v > q->v) - (p->v < q->v); }
-/* distancia de q ate a superficie feita pelas amostras perto dele (negativa: dentro) e o lado de fora ali; 9: nada perto */
-static double swg_face(SiV q, const SiV *p, const SiV *n, const int *id, int k, double R, SiV *out) {
-    double best = 1e9; int at = -1; for (int i = 0; i < k; i++) { const SiV d = si_sub(q, p[id ? id[i] : i]); const double l = si_dot(d, d); if (l < best) { best = l; at = id ? id[i] : i; } } if (at < 0 || best > R * R) return 9;
+/* distancia de q ate a superficie feita pelas amostras perto dele (negativa: dentro) e o lado de fora ali; 9: nada perto. side: so conta a roupa virada para esse lado, senao a face de dentro da gola joga a tranca na garganta */
+static double swg_face(SiV q, const SiV *p, const SiV *n, const int *id, int k, double R, const SiV *side, SiV *out) {
+    double best = 1e9; int at = -1; for (int i = 0; i < k; i++) { if (side && si_dot(n[id ? id[i] : i], *side) < SWG_SIDE) continue; const SiV d = si_sub(q, p[id ? id[i] : i]); const double l = si_dot(d, d); if (l < best) { best = l; at = id ? id[i] : i; } } if (at < 0 || best > R * R) return 9;
     R = si_max(.03, 2 * sqrt(best)); SiV m = {0, 0, 0}; double d = 0, all = 0; for (int i = 0; i < k; i++) { const int a = id ? id[i] : i; const SiV v = si_sub(q, p[a]); const double l = si_dot(v, v) / (R * R); if (l >= 1 || si_dot(n[a], n[at]) < .2) continue; const double w = (1 - l) * (1 - l); d += w * si_dot(v, n[a]); m = si_add(m, si_mul(n[a], w)); all += w; }
     if (all <= 0 || si_len(m) < 1e-6) return 9; *out = si_unit(m); return d / all;
 }
@@ -63,7 +64,7 @@ static void swg_coat_make(const SiModel *m) {
     }
     char *in = xalloc((size_t)n + 1, 1); for (int i = 0; i < n; i++) for (int q = 0; q < n && !in[i]; q++) { const SiV d = si_sub(s[q].p, s[i].p); const double l = si_len(d); in[i] = l > .004 && l < .05 && si_dot(d, s[i].n) > .85 * l && si_dot(s[q].n, s[i].n) > .3; }      /* forro: tem outra camada logo por cima */
     int o = 0; for (int i = 0; i < n; i++) if (!in[i]) s[o++] = s[i]; n = o; swg_coat.s = s; swg_coat.n = n; SiV *P = xalloc((size_t)n + 1, sizeof *P), *N = xalloc((size_t)n + 1, sizeof *N); for (int i = 0; i < n; i++) { P[i] = s[i].p; N[i] = s[i].n; }
-    for (int q = 0; q < w.nc; q++) for (int e = 0; e <= w.nl; e++) { const double r = num[q][e] > 5 ? si_clamp(near_[q][e] / num[q][e], .006, .035) : .012; SiV u; const double d = swg_face(w.r[q][e], P, N, NULL, n, .12, &u); swg_coat.rad[q][e] = si_clamp(d, .6 * r, r); swg_coat.on[q][e] = d < r + .04; }
+    for (int q = 0; q < w.nc; q++) for (int e = 0; e <= w.nl; e++) { const double r = num[q][e] > 5 ? si_clamp(near_[q][e] / num[q][e], .006, .035) : .012; SiV u; const double d = swg_face(w.r[q][e], P, N, NULL, n, .12, NULL, &u); swg_coat.up[q][e] = d < 8 ? u : si_v(0, 0, 0); swg_coat.rad[q][e] = si_clamp(d, .6 * r, r); swg_coat.on[q][e] = d < r + .04; }
     free(P); free(N); free(in); free(c); free(k); free(G);
 }
 /* corre a rede pelo movimento e grava os giros. N: poses do corpo, nb por quadro; way: por onde o corpo anda */
@@ -86,6 +87,7 @@ static void swg_run(const SiModel *m, const SiM *G, const SwgNet *w, const SiM *
             for (int i = 0; i < coat; i++) { const SiV d = si_sub(S[i], a); const double l = si_dot(d, d); if (l > .12 * .12 || (k0 == SWG_NEAR && l >= d2[fa])) continue; const int at = k0 < SWG_NEAR ? k0++ : fa; id[at] = i; d2[at] = l; if (k0 == SWG_NEAR) { fa = 0; for (int z = 1; z < SWG_NEAR; z++) if (d2[z] > d2[fa]) fa = z; } } nn[c][q] = k0;
         }
         const SiM HR[2] = {si_mm(U0[w->up], iv), si_mm(U1[w->up], iv)}, CR[2] = {si_mm(U0[ch], ic), si_mm(U1[ch], ic)};
+        const SiQ tw = si_qmul(si_qinv(si_mrot(&HR[1])), si_mrot(&CR[1])); const double yaw = 2 * acos(si_clamp(fabs(tw.w), 0, 1)) / MV_DG;      /* quantos graus a cabeca esta virada em relacao ao peito */
         for (int s = 1; s <= SWG_SUB; s++) {
             const double t = (double)s / SWG_SUB; const SiV go = si_mix(w0, w1, t); SiV goal[SWG_C][SWG_L + 1], A[12], B[12]; const SiV ce = si_add(si_mix(si_col(&U0[w->up], 3), si_col(&U1[w->up], 3), t), go); for (int c = 0; c < nc; c++) for (int e = 0; e <= nl; e++) goal[c][e] = si_add(si_mix(si_mp(&U0[w->up], L[c][e]), si_mp(&U1[w->up], L[c][e]), t), go); for (int i = 0; i < nk; i++) { A[i] = si_add(si_mix(si_mp(&U0[cap[i].a], cap[i].pa), si_mp(&U1[cap[i].a], cap[i].pa), t), go); B[i] = si_add(si_mix(si_mp(&U0[cap[i].b], cap[i].pb), si_mp(&U1[cap[i].b], cap[i].pb), t), go); }
             if (coat) {      /* a parte de baixo da tranca cai como no peito, e nao gira com a cabeca: cada elo aponta para onde um ou outro manda, e o comprimento fica */
@@ -102,11 +104,11 @@ static void swg_run(const SiModel *m, const SiM *G, const SwgNet *w, const SiM *
                 for (int c = 0; c < nc; c++) for (int e = 1; !hair && e <= nl; e++) for (int z = 0; z < 2; z++) for (int y = 1; y < 4; y++) { if ((!z && c + !ring >= nc) || (!ring && y != 2)) continue; SiV *a = &p[c][e], *b = z ? &p[c][e - 1] : &p[(c + 1) % nc][e], q = si_mix(*a, *b, y * .25), q0 = q; if (ring) swg_over(&q, A, B, cap, nk, ce); else swg_out(&q, A, B, cap, nk); const SiV d = si_sub(q, q0); *a = si_add(*a, si_mul(d, y > 2 ? .5 : 1)); if (!z || e > 1) *b = si_add(*b, si_mul(d, y < 2 ? .5 : 1)); }      /* o pano entre dois nos tambem fica fora do corpo */
                 if (coat) for (int c = 0; c < nc; c++) for (int e = 0; e + 2 <= nl; e++) {      /* a tranca e grossa: nao dobra ao meio */
                     const double lo = si_min(.93 * (w->len[c][e] + w->len[c][e + 1]), .97 * si_len(si_sub(w->r[c][e + 2], w->r[c][e]))); const SiV d = si_sub(p[c][e + 2], p[c][e]); const double l = si_max(si_len(d), 1e-6), x = (lo - l) / l; if (x <= 0) continue; if (e) p[c][e] = si_sub(p[c][e], si_mul(d, .25 * x)); p[c][e + 2] = si_add(p[c][e + 2], si_mul(d, (e ? .45 : .7) * x)); }
-                if (coat) for (int c = 0; c < nc; c++) for (int e = 0; e < nl; e++) {      /* nenhum elo vira mais que o cone em volta do descanso dele: presa no queixo ou na gola, a tranca ficava de pe. A raiz dobra mais, porque a cabeca vira */
-                    const double co = e < 2 ? -.17 : .34, si = sqrt(1 - co * co); const SiV g = si_unit(si_sub(goal[c][e + 1], goal[c][e])), d = si_sub(p[c][e + 1], p[c][e]); const double l = si_len(d), x = si_dot(d, g); if (x >= co * l) continue; const SiV a = si_sub(d, si_mul(g, x)); if (si_len(a) < 1e-6) { p[c][e + 1] = si_add(p[c][e], si_mul(g, l)); continue; }
+                if (coat) for (int c = 0; c < nc; c++) for (int e = 0; e < nl; e++) {      /* nenhum elo vira mais que o cone em volta do descanso dele: presa no queixo ou na gola, a tranca ficava de pe. A raiz dobra mais quanto mais a cabeca vira */
+                    const double co = cos(si_min(e == 0 ? 40 + 1.3 * yaw : e == 1 ? 50 + 1.2 * yaw : 70, 105) * MV_DG), si = sqrt(1 - co * co); const SiV g = si_unit(si_sub(goal[c][e + 1], goal[c][e])), d = si_sub(p[c][e + 1], p[c][e]); const double l = si_len(d), x = si_dot(d, g); if (x >= co * l) continue; const SiV a = si_sub(d, si_mul(g, x)); if (si_len(a) < 1e-6) { p[c][e + 1] = si_add(p[c][e], si_mul(g, l)); continue; }
                     p[c][e + 1] = si_add(p[c][e], si_mul(si_add(si_mul(g, co), si_mul(si_unit(a), si)), l)); }
                 if (touch) for (int c = 0; c < nc; c++) for (int e = 0; e < nl; e++) for (int y = it < 5 ? SWG_MID : 0; y <= SWG_MID; y++) {
-                    const double x = (y + 1.) / (SWG_MID + 1), r = swg_coat.rad[c][e] * (1 - x) + swg_coat.rad[c][e + 1] * x; if (!e && y < 1) continue; const int q = e * (SWG_MID + 1) + y; SiV u; const double d = swg_face(si_mix(p[c][e], p[c][e + 1], x), cp, cn, near_ + ((size_t)c * SWG_L * (SWG_MID + 1) + q) * SWG_NEAR, nn[c][q], .10, &u); if (d >= r) continue;
+                    const double x = (y + 1.) / (SWG_MID + 1), r = swg_coat.rad[c][e] * (1 - x) + swg_coat.rad[c][e + 1] * x; if (!e && y < 1) continue; const int q = e * (SWG_MID + 1) + y; SiV u; const SiV side = si_md(&CR[1], si_mix(swg_coat.up[c][e], swg_coat.up[c][e + 1], x)); const double d = swg_face(si_mix(p[c][e], p[c][e + 1], x), cp, cn, near_ + ((size_t)c * SWG_L * (SWG_MID + 1) + q) * SWG_NEAR, nn[c][q], .10, si_len(side) > .1 ? &side : NULL, &u); if (d >= r) continue;
                     const SiV go1 = si_mul(u, si_min(r - d, .02)); const double a = e ? 1 - x : 0, g = a * a + x * x; if (a > 0) { p[c][e] = si_add(p[c][e], si_mul(go1, a / g)); hit[c][e] = si_add(hit[c][e], si_mul(u, a)); } p[c][e + 1] = si_add(p[c][e + 1], si_mul(go1, x / g)); hit[c][e + 1] = si_add(hit[c][e + 1], si_mul(u, x)); }
             }
             const double top = (ring ? 2.2 : coat ? 2 : 3.5) * h;
