@@ -51,6 +51,7 @@ static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
 #include "studio/object/shape.c"
 #include "studio/motion/human.c"
 #include "studio/motion/ground.c"
+#include "studio/motion/grip.c"
 #include "studio/motion/keys.c"
 #include "studio/motion/frames.c"
 #include "studio/motion/arms.c"

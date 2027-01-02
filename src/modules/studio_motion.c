@@ -12,6 +12,7 @@
 #include "studio/object/shape.c"      /* as armas por codigo */
 #include "studio/motion/human.c"
 #include "studio/motion/ground.c"
+#include "studio/motion/grip.c"
 #include "studio/motion/keys.c"
 #include "studio/motion/frames.c"
 #include "studio/motion/twist.c"

@@ -240,8 +240,8 @@ static int mvl_held_glb(MvLife *l, SiModel *m, const MvHeld *at, int na, const c
     int put = 0;
     for (int w = 0; w < l->na; w++) {
         const MvArm *a = l->arm[w]; const char *p = mvl_weapon(a->name, (MvArm *)a); static SiModel g; if (!p || !si_load(p, &g)) continue;
-        const MvRig *r = &l->r; const int s = a->h.hand, hb = r->map[s ? SH_RHAND : SH_LHAND]; const double t = a->h.tilt * MV_DG; const SiV y = si_add(si_mul(r->th[s], cos(t)), si_mul(r->hd[s], sin(t))), z = si_sub(si_mul(r->hd[s], cos(t)), si_mul(r->th[s], sin(t))); const SiQ q0 = si_qcols(si_cross(y, z), y, z);
-        const SiV o = si_add(si_add(r->J[hb], mv_palm(r, s, a->h.thick)), si_v(0, r->gy, 0));      /* o mesmo lugar de mv_weapon_at, na pose de ligacao */
+        const MvRig *r = &l->r; const int s = a->h.hand, hb = r->map[s ? SH_RHAND : SH_LHAND]; static MvPose p0; memset(&p0, 0, sizeof p0); for (int i = 0; i < r->nb; i++) { p0.D[i] = (SiQ){0, 0, 0, 1}; p0.P[i] = r->J[i]; } const MvAt w0 = mv_weapon_at(r, &p0, &a->h); const SiQ q0 = w0.q;
+        const SiV o = si_add(w0.p, si_v(0, r->gy, 0));      /* o mesmo lugar de mv_weapon_at, na pose de ligacao */
         const int bone = mvl_stick(m, &g, a->name, hb, o, q0); si_free(&g); put++;
         for (int c = 0; c < m->nc; c++) { int on = 0; for (int k = 0; k < na; k++) if (!strcmp(at[k].clip, m->C[c].name)) { on = at[k].a && (at[k].a == a || !strcmp(at[k].a->with, a->name)); break; }
             m->C[c].tr = realloc(m->C[c].tr, (size_t)(m->C[c].n + 1) * sizeof *m->C[c].tr); if (!m->C[c].tr) die("out of memory"); SiTrack *tr = &m->C[c].tr[m->C[c].n++]; memset(tr, 0, sizeof *tr); tr->bone = bone; tr->path = 2; tr->n = 1; tr->step = 1; tr->tm = xalloc(1, sizeof *tr->tm); tr->val = xalloc(3, sizeof *tr->val); tr->val[0] = tr->val[1] = tr->val[2] = on ? 1.f : 0.f; }

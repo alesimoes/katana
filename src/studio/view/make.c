@@ -30,7 +30,7 @@ static uint8_t *vw_focus(const VwScene *s, const VwGeo *g, const char *q) {
     if (best < 0) for (int a = 0; a < s->nord; a++) { const int i = s->order[a]; if (vw_has_ci(s->node[i].name, q)) { best = i; break; } }      /* o mais perto da raiz */
     if (best < 0) return NULL;
     uint8_t *in = xalloc((size_t)s->nnode + 1, 1), *v = xalloc((size_t)g->nv + 1, 1); long n = 0; in[best] = 1;
-    for (int a = 0; a < s->nord; a++) { const int i = s->order[a], p = s->node[i].parent; if (p >= 0 && in[p]) in[i] = 1; }
+    for (int a = 0; a < s->nord; a++) { const int i = s->order[a], p = s->node[i].parent; if (p >= 0 && in[p] && strncmp(s->node[i].name, "prop_", 5)) in[i] = 1; }      /* a arma na mao nao conta: o foco na mao mostra a mao de perto */
     for (int k = 0; k < g->ninst; k++) {
         const VwInst *I = &g->inst[k]; const VwPrim *p = &s->prim[I->prim]; const int sk = s->node[I->node].skin;
         for (int i = 0; i < p->nv; i++) {
