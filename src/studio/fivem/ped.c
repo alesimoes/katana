@@ -8,7 +8,7 @@ static int fv_isname(const char *s); static int fv_end(FvSay *s, const char *nex
 #define PD_BUDGET 64000      /* triangulos de uma pessoa vestida, com cabelo */
 #define PD_WEAR 18000        /* de uma peca de roupa */
 typedef struct { const char *slot, *sex, *only, *bone, *fit, *label; int two; } PdOpt;
-typedef struct { int slot; char key[16]; FvSrc g; FvLod lod[4]; FvUse *u; FvTexs tx; int main; long tris; } PdPart;
+typedef struct { int slot; char key[16]; FvSrc g; FvLod lod[4], far[4]; FvUse *u; FvTexs tx; int main; long tris; } PdPart;
 static const struct { const char *k; int v; const char *of; } PD_SLOT[] = {{"head", 0, "head"}, {"berd", 1, "mask"}, {"hair", 2, "hair"}, {"uppr", 3, "arms and torso"}, {"lowr", 4, "legs"}, {"hand", 5, "bag"}, {"feet", 6, "shoes"}, {"teef", 7, "scarf, chain"}, {"accs", 8, "undershirt"}, {"task", 9, "armour, vest"}, {"decl", 10, "decal"}, {"jbib", 11, "top"},
     {"p_head", PD_PROP, "hat, helmet"}, {"p_eyes", PD_PROP + 1, "glasses"}, {"p_ears", PD_PROP + 2, "earring"}, {"p_lwrist", PD_PROP + 6, "left wrist"}, {"p_rwrist", PD_PROP + 7, "right wrist"}};
 #define PD_NSLOT ((int)(sizeof PD_SLOT / sizeof *PD_SLOT))
@@ -25,20 +25,26 @@ static int pd_region(int bone) { const char *n = FK_GTA[bone].n; if (strstr(n, "
 static int pd_named(const char *list, const char *a, const char *b) {      /* a ou b contem uma das palavras da lista separada por virgula */
     char w[80]; while (*list) { size_t n = strcspn(list, ","); if (n && n < sizeof w) { memcpy(w, list, n); w[n] = 0; if (strcasestr(a, w) || strcasestr(b, w)) return 1; } list += n; if (*list) list++; } return 0;
 }
-static void pd_drop(PdPart *p, int n) { for (int i = 0; i < n; i++) { for (int L = 0; L < 4; L++) fdl_free(&p[i].lod[L]); free(p[i].g.p); free(p[i].g.m); free(p[i].u); ft_free(&p[i].tx); } free(p); }
+static void pd_drop(PdPart *p, int n) { for (int i = 0; i < n; i++) { for (int L = 0; L < 4; L++) { fdl_free(&p[i].lod[L]); fdl_free(&p[i].far[L]); } free(p[i].g.p); free(p[i].g.m); free(p[i].u); ft_free(&p[i].tx); } free(p); }
 static void pd_rename(PdPart *p, char *field, size_t off, const char *to) {      /* a textura principal com o nome que o jogo procura */
     char old[64]; snprintf(old, sizeof old, "%s", field); const int t = old[0] ? ft_find(&p->tx, old) : -1; if (t < 0) return; snprintf(p->tx.t[t].name, 64, "%s", to); for (int m = 0; m < p->g.nm; m++) { char *f = (char *)&p->u[m] + off; if (!strcmp(f, old)) snprintf(f, 64, "%s", to); }
 }
 static void pd_cap(FvTexs *t) { for (int i = 0; i < t->n; i++) { FvTex *x = &t->t[i]; const int max = x->linear ? 1024 : 2048; int w = x->w, h = x->h; while (w > max || h > max) { w /= 2; h /= 2; } if (w == x->w && h == x->h) continue; if (w < 4) w = 4; if (h < 4) h = 4; uint8_t *p = malloc((size_t)w * (size_t)h * 4); if (!p) abort(); ft_scale(x->px, x->w, x->h, p, w, h, x->linear); free(x->px); x->px = p; x->w = w; x->h = h; } }
 /* corta o modelo em pecas. ped: a pessoa inteira; senao so roupa. at: lugar de cada osso na lista do arquivo; one: tudo preso nesse osso */
 static PdPart *pd_parts(SkSrc *S, int ped, const PdOpt *q, int slot, int one, const int *at, int *np, FvSay *s) {
-    const FvSrc *g = &S->g; int *base = malloc(((size_t)g->np + 1) * sizeof *base), **tri = calloc((size_t)g->np + 1, sizeof *tri); uint8_t (**w)[8] = calloc((size_t)g->np + 1, sizeof *w); if (!base || !tri || !w) abort(); StB left = {0}; PdPart *P = calloc((size_t)PD_NSLOT, sizeof *P); if (!P) abort(); *np = 0;
+    const FvSrc *g = &S->g; int *base = malloc(((size_t)g->np + 1) * sizeof *base), **tri = calloc((size_t)g->np + 1, sizeof *tri); uint8_t (**w)[8] = calloc((size_t)g->np + 1, sizeof *w); if (!base || !tri || !w) abort(); GeoMesh *near = NULL; GeoBvh *bvh = NULL; int *cls = NULL; StB left = {0}; PdPart *P = calloc((size_t)PD_NSLOT, sizeof *P); if (!P) abort(); *np = 0;
     for (int i = 0; i < g->np; i++) {
+        if (g->p[i].level) {      /* copia para longe: cada triangulo vai com a peca da malha de perto que esta ali; o material dela e um so para varias */
+            const FvPrim *p = &g->p[i]; if (!near) { near = geo_new(); int n = 0; for (int j = 0; j < i; j++) n += (int)(g->p[j].ni / 3); cls = malloc(((size_t)n + 1) * sizeof *cls); if (!cls) abort(); for (int j = 0; j < i; j++) { if (!tri[j]) continue; const FvPrim *o = &g->p[j]; const int b = near->nv; for (uint32_t v = 0; v < o->nv; v++) geo_vert(near, (GV3){o->v[v].p[0], o->v[v].p[1], o->v[v].p[2]}); for (uint32_t t = 0; t < o->ni / 3; t++) { cls[near->nt] = tri[j][t]; geo_tri(near, b + (int)o->ix[3 * t], b + (int)o->ix[3 * t + 1], b + (int)o->ix[3 * t + 2], 0); } } bvh = near->nt ? geo_bvh(near) : NULL; }
+            if (!bvh) continue; w[i] = malloc(((size_t)p->nv + 1) * 8); tri[i] = malloc(((size_t)p->ni / 3 + 1) * sizeof **tri); if (!w[i] || !tri[i]) abort(); for (uint32_t v = 0; v < p->nv; v++) sk_pack(S, i, v, at, one, w[i][v]);
+            for (uint32_t t = 0; t < p->ni / 3; t++) { GV3 q = {0, 0, 0}; for (int e = 0; e < 3; e++) { const float *x = p->v[p->ix[3 * t + (uint32_t)e]].p; q.x += x[0] / 3.; q.y += x[1] / 3.; q.z += x[2] / 3.; } GeoHit h; tri[i][t] = geo_nearest(bvh, q, 0, &h) >= 0 ? cls[h.tri] : 11; } continue;
+        }
         const FvPrim *p = &g->p[i]; const char *mn = g->m[p->mat].name, *no = S->m.n[p->node].name; int c = pd_class(mn), in = 1; if (c == -1) c = pd_class(no); const int skin = c == PD_SKIN || c == 0 || c == 2;
         if (q->only) in = pd_named(q->only, mn, no); else if (!ped && skin && S->skinned) in = 0; if (!in) { if (!strstr(left.p ? left.p : "", mn)) sb_f(&left, " %s", mn); continue; } if (ped && c >= PD_PROP) c = 0; if (slot >= 0) c = slot;
         w[i] = malloc(((size_t)p->nv + 1) * 8); tri[i] = malloc(((size_t)p->ni / 3 + 1) * sizeof **tri); uint8_t *top = malloc((size_t)p->nv + 1); if (!w[i] || !tri[i] || !top) abort(); for (uint32_t v = 0; v < p->nv; v++) top[v] = (uint8_t)sk_pack(S, i, v, at, one, w[i][v]);
         for (uint32_t t = 0; t < p->ni / 3; t++) { int k = c; if (k < 0) { int n0 = 0, r[3]; for (int e = 0; e < 3; e++) n0 += !(r[e] = pd_region(top[p->ix[3 * t + (uint32_t)e]])); const int hd = n0 > 1; k = c == PD_SKIN ? hd ? 0 : 3 : hd ? ped ? 0 : 11 : r[0] ? r[0] : 11;      /* so roupa: a gola presa no pescoco nao e uma cabeca nova */ } tri[i][t] = k; } free(top);
     }
+    geo_bvh_free(bvh); if (near) geo_free(near); free(cls);
     if (left.n) fv_say(s, 0, "left out (not clothing; --only takes names):%s", left.p); free(left.p);
     for (int z = 0; z < PD_NSLOT; z++) {
         const int sl = PD_SLOT[z].v; PdPart *o = &P[*np]; o->g = *g; o->g.np = 0; o->g.p = calloc((size_t)g->np + 1, sizeof *o->g.p); o->g.m = malloc(((size_t)g->nm + 1) * sizeof *o->g.m); double *area = calloc((size_t)g->nm + 1, sizeof *area); if (!o->g.p || !o->g.m || !area) abort(); memcpy(o->g.m, g->m, (size_t)g->nm * sizeof *g->m); memset(&o->tx, 0, sizeof o->tx);
@@ -47,9 +53,9 @@ static PdPart *pd_parts(SkSrc *S, int ped, const PdOpt *q, int slot, int one, co
             for (int i = 0; i < g->np; i++) {
                 const FvPrim *p = &g->p[i]; if (!tri[i] || p->mat != m) continue; int any = 0; for (uint32_t t = 0; t < p->ni / 3 && !any; t++) any = tri[i][t] == sl; if (!any) continue; o->g.p[o->g.np++] = *p; const size_t tn = ((size_t)p->nv + 1) * 4; uint32_t *to = malloc(tn); if (!to) abort();
                 memset(to, 255, tn);
-                    for (uint32_t t = 0; t < p->ni / 3; t++) { if (tri[i][t] != sl) continue; if (!e || e->nv + 3 > 65535) { e = fdl_new(&o->lod[0], m, 0, 65535, need); e->w = malloc(65536 * sizeof *e->w); if (!e->w) abort(); memset(to, 255, tn); }
-                        const FvVx *a = p->v; const uint32_t *x = p->ix + 3 * t; float u[3], v[3], n[3]; for (int k = 0; k < 3; k++) { u[k] = a[x[1]].p[k] - a[x[0]].p[k]; v[k] = a[x[2]].p[k] - a[x[0]].p[k]; } f3_cross(u, v, n); area[m] += sqrtf(f3_dot(n, n));
-                        for (int c = 0; c < 3; c++) { const uint32_t j = x[c]; if (to[j] == UINT32_MAX) { to[j] = e->nv; e->v[e->nv] = p->v[j]; memcpy(e->w[e->nv], w[i][j], 8); e->bone[e->nv++] = 0; } e->ix[e->ni++] = to[j]; } need -= 3; o->tris++; }
+                    for (uint32_t t = 0; t < p->ni / 3; t++) { if (tri[i][t] != sl) continue; if (!e || e->nv + 3 > 65535) { e = fdl_new(p->level ? &o->far[p->level - 1] : &o->lod[0], m, 0, 65535, need); e->w = malloc(65536 * sizeof *e->w); if (!e->w) abort(); memset(to, 255, tn); }
+                        const FvVx *a = p->v; const uint32_t *x = p->ix + 3 * t; float u[3], v[3], n[3]; for (int k = 0; k < 3; k++) { u[k] = a[x[1]].p[k] - a[x[0]].p[k]; v[k] = a[x[2]].p[k] - a[x[0]].p[k]; } f3_cross(u, v, n); if (!p->level) area[m] += sqrtf(f3_dot(n, n));
+                        for (int c = 0; c < 3; c++) { const uint32_t j = x[c]; if (to[j] == UINT32_MAX) { to[j] = e->nv; e->v[e->nv] = p->v[j]; memcpy(e->w[e->nv], w[i][j], 8); e->bone[e->nv++] = 0; } e->ix[e->ni++] = to[j]; } need -= 3; o->tris += !p->level; }
                 free(to);
             }
         }
@@ -62,10 +68,24 @@ static PdPart *pd_parts(SkSrc *S, int ped, const PdOpt *q, int slot, int one, co
     }
     for (int i = 0; i < g->np; i++) { free(tri[i]); free(w[i]); } free(tri); free(w); free(base); return P;
 }
+static void pd_same(const FvLod *a, FvLod *o) {
+    memset(o, 0, sizeof *o); for (int i = 0; i < a->n; i++) { const FvGeo *g = &a->g[i]; FvGeo *e = sl_new(o, g->mat, g->nv, g->ni, g->w != NULL); e->use = g->use; e->nv = g->nv; e->ni = g->ni; memcpy(e->v, g->v, g->nv * sizeof *g->v); memcpy(e->bone, g->bone, g->nv); if (g->w) memcpy(e->w, g->w, (size_t)g->nv * 8); memcpy(e->ix, g->ix, g->ni * sizeof *g->ix); }
+}
+/* as copias que vieram com o modelo tomam o lugar das feitas aqui: a malha daqui e reduzida sem nova textura, e numa figura assada, cortada em milhares de
+ * recortes, a mao sumia e o resto nao descia de peso. So entra a que e mais leve que a de antes; a ultima vale ate o fim. Uma peca que ela nao tem fica com a daqui */
+static void pd_levels(PdPart *P, int np, int back) {
+    long prev = 0; int k = 1; for (int i = 0; i < np; i++) prev += sl_tris(&P[i].lod[0]);
+    for (int c = 0; c < 4 && k < 4; c++) {
+        long n = 0; for (int i = 0; i < np; i++) n += sl_tris(&P[i].far[c]); if (!n || n > .75 * (double)prev) continue; prev = n;
+        FvLod (*t)[4] = calloc((size_t)np + 1, sizeof *t), **l = malloc(((size_t)np + 1) * sizeof *l); if (!t || !l) abort(); for (int i = 0; i < np; i++) { l[i] = t[i]; t[i][0] = P[i].far[c]; memset(&P[i].far[c], 0, sizeof P[i].far[c]); } if (back) sl_inside(l, np, n / 8);
+        for (int i = 0; i < np; i++) if (t[i][0].n) { fdl_free(&P[i].lod[k]); P[i].lod[k] = t[i][0]; } free(t); free(l); k++;
+    }
+    for (; k > 1 && k < 4; k++) for (int i = 0; i < np; i++) { fdl_free(&P[i].lod[k]); pd_same(&P[i].lod[k - 1], &P[i].lod[k]); }
+}
 /* deixa as pecas juntas com no maximo `total` triangulos, contando o cabelo em faixas, que ja sai no peso certo. A cabeca se ve de perto e conta mais */
 static void pd_slim(PdPart *P, int np, long total, int two, int back, FvSay *s) {      /* back: o avesso que se ve de fora ganha triangulos, dentro do mesmo total */
     FvLod *l[PD_NSLOT]; int nm[PD_NSLOT], far = 0; double k[PD_NSLOT]; long fix = 0, was = 0, now = 0, c[4] = {0}; for (int i = 0; i < np; i++) { PdPart *o = &P[i]; l[i] = o->lod; nm[i] = o->g.nm; k[i] = o->slot == 0 ? 1.5 : 1; was += o->tris; for (int g = 0; g < o->lod[0].n; g++) if (sl_cards(&o->lod[0].g[g])) fix += o->lod[0].g[g].ni / 3; }
-    const double err = sl_levels(l, nm, k, np, (long)fmax((double)(total - fix), .5 * (double)total) - (back ? total / 8 : 0)); const long in = back && was > 2000 ? sl_inside(l, np, total / 8) : 0; for (int i = 0; i < np; i++) { PdPart *o = &P[i]; const long n0 = o->tris; if (two) for (int L = 0; L < 4; L++) sl_two(&o->lod[L]); o->tris = sl_tris(&o->lod[0]); now += o->tris; far |= o->lod[1].n; if (o->tris < n0) fv_say(s, 0, "%s: %ld triangles became %ld", o->key, n0, o->tris); }
+    const double err = sl_levels(l, nm, k, np, (long)fmax((double)(total - fix), .5 * (double)total) - (back ? total / 8 : 0)); const long in = back && was > 2000 ? sl_inside(l, np, total / 8) : 0; pd_levels(P, np, back); for (int i = 0; i < np; i++) { PdPart *o = &P[i]; const long n0 = o->tris; if (two) for (int L = 0; L < 4; L++) sl_two(&o->lod[L]); o->tris = sl_tris(&o->lod[0]); now += o->tris; far |= o->lod[1].n; if (o->tris < n0) fv_say(s, 0, "%s: %ld triangles became %ld", o->key, n0, o->tris); }
     for (int i = 0; i < np; i++) for (int L = 0; L < 4; L++) c[L] += sl_tris(&P[i].lod[P[i].lod[L].n ? L : 0]); if (in) fv_say(s, 0, "inside: %ld triangles for the back of open plates and cloth that can be seen", in); if (far) fv_say(s, 0, "weight: %ld triangles in the model, %ld in the game, at most %.1f mm from the original, and copies for distance with %ld (from %.0f m), %ld (%.0f m) and %ld (%.0f m)", was, now, 1000 * err, c[1], SL_DIST[0], c[2], SL_DIST[1], c[3], SL_DIST[2]);
 }
 /* o cabelo de uma pessoa daqui e em curvas e fica num arquivo ao lado (.kgroom): o modulo do cabelo o refaz em triangulos, e ele entra preso na cabeca;
@@ -84,6 +104,21 @@ static void pd_hair(SkSrc *S, const char *glb, const char *out, FvSay *s) {
     uint8_t *face = calloc((size_t)H.g.np + 1, 1); if (!face) abort(); for (int i = 0; i < H.g.np; i++) face[i] = pd_class(H.g.m[H.g.p[i].mat].name) == 0; if (nd[1] >= 0 && nd[2] >= 0) fy_hair(S, &H, face); free(face);      /* o comprido balanca */
     for (int i = 0; i < H.g.np; i++) { S->w[S->g.np + i] = H.w[i]; H.w[i] = NULL; }
     fs_join(&S->g, &H.g, 0); sk_free(&H); fv_say(s, 0, "hair: %ld triangles made from the curves of %s: an inner mass and strips with strands, eyebrows, lashes and beard with the head", n, strrchr(g, '/') ? strrchr(g, '/') + 1 : g);
+}
+/* as copias para longe ao lado do modelo (<m>_lod1.glb...). Os pesos vem do ponto mais perto da malha inteira, que ja esta com a capa, a saia e o cabelo nos
+ * ossos que balancam. Os materiais ganham nome proprio: a imagem das copias e outra, com outra UV */
+static void pd_far(SkSrc *S, const char *glb, FvSay *s) {
+    SkSrc X[4]; int n = 0; char p[4400]; while (n < 4 && stu_far(glb, n + 1, p, sizeof p)) { FvSay q = {{0}, 0, 0}; const int ok = sk_load(p, &X[n], &q); free(q.out.p); if (!ok || !X[n].g.np) { fv_say(s, 1, "%s does not open: it is left out", p); sk_free(&X[n]); break; } n++; }
+    if (!n) { fv_say(s, 1, "no copies for distance beside the model: they are made here from the near one, and hands and face get rough far away (katana studio finish lods <model.glb> <folder/name> makes good ones)"); return; }
+    GeoMesh *m = geo_new(); size_t all = 0; for (int i = 0; i < S->g.np; i++) all += S->g.p[i].nv; int (*of)[2] = malloc((all + 1) * sizeof *of); if (!of) abort(); const int node = S->g.np ? S->g.p[0].node : 0;
+    for (int i = 0; i < S->g.np; i++) { const FvPrim *o = &S->g.p[i]; const int b = m->nv; for (uint32_t v = 0; v < o->nv; v++) { of[m->nv][0] = i; of[m->nv][1] = (int)v; geo_vert(m, (GV3){o->v[v].p[0], o->v[v].p[1], o->v[v].p[2]}); } for (uint32_t t = 0; t + 2 < o->ni; t += 3) geo_tri(m, b + (int)o->ix[t], b + (int)o->ix[t + 1], b + (int)o->ix[t + 2], 0); }
+    GeoBvh *b = m->nt ? geo_bvh(m) : NULL; long c[4] = {0};
+    for (int L = 0; L < n; L++) {
+        FvSrc *g = &X[L].g; for (int i = 0; i < g->nm; i++) { char w[64]; snprintf(w, sizeof w, "far%d_%.50s", L + 1, g->m[i].name); memcpy(g->m[i].name, w, sizeof w); }
+        for (int i = 0; i < g->np; i++) { FvPrim *o = &g->p[i]; o->node = node; c[L] += o->ni / 3; for (uint32_t v = 0; b && v < o->nv; v++) { const GV3 q = {o->v[v].p[0], o->v[v].p[1], o->v[v].p[2]}; GeoHit h; if (geo_nearest(b, q, 0, &h) < 0) continue; int a = m->t[h.tri][0]; for (int e = 1; e < 3; e++) if (gv_dist(m->p[m->t[h.tri][e]], q) < gv_dist(m->p[a], q)) a = m->t[h.tri][e]; X[L].w[i][v] = S->w[of[a][0]][of[a][1]]; } }
+        S->w = realloc(S->w, (size_t)(S->g.np + g->np + 1) * sizeof *S->w); if (!S->w) abort(); for (int i = 0; i < g->np; i++) { S->w[S->g.np + i] = X[L].w[i]; X[L].w[i] = NULL; } fs_join(&S->g, g, L + 1); sk_free(&X[L]);
+    }
+    geo_bvh_free(b); geo_free(m); free(of); fv_say(s, 0, "copies for distance beside the model: %d, with %ld, %ld, %ld, %ld triangles; each one lighter than what comes before it is used", n, c[0], c[1], c[2], c[3]);
 }
 /* ---- gravar ---- */
 static void pd_inside(FrOut *r, int x0, int sg, const FvTexs *t) {      /* texturas dentro do desenho: os materiais apontam para elas, nao so para o nome */
@@ -208,7 +243,7 @@ static size_t pd_ytd(FvTexs *tx, int face, const char *path, FvSay *s, char *er,
     }
 }
 static int pd_ped(const char *glb, const char *out, const char *name, const PdOpt *q, FvSay *s) {
-    SkSrc S; if (!sk_load(glb, &S, s)) { sk_free(&S); return 0; } const int fem = q->sex && q->sex[0] == 'f'; int at[FK_N + FY_MAX], np = 0, ok = 0; FvSkel k = {0}; PdPart *P = NULL; const int nj = sk_roles(&S); if (S.skinned) { fy_cloth(&S); sk_cloth(&S, 0); pd_hair(&S, glb, out, s); } if (!S.skinned) fv_say(s, 2, "%s has no skin (JOINTS_0 and WEIGHTS_0): a person needs bones and weights", glb);
+    SkSrc S; if (!sk_load(glb, &S, s)) { sk_free(&S); return 0; } const int fem = q->sex && q->sex[0] == 'f'; int at[FK_N + FY_MAX], np = 0, ok = 0; FvSkel k = {0}; PdPart *P = NULL; const int nj = sk_roles(&S); if (S.skinned) { fy_cloth(&S); sk_cloth(&S, 0); pd_hair(&S, glb, out, s); pd_far(&S, glb, s); } if (!S.skinned) fv_say(s, 2, "%s has no skin (JOINTS_0 and WEIGHTS_0): a person needs bones and weights", glb);
     if (!s->bad && sk_stand(&S, glb, s)) {
         fv_say(s, 0, "skeleton: %d joints tied to bones of the game, the others of its 98 placed by rule", nj); pd_height(&S, s);
         fk_ped(&S.pose, &k, at); fy_skel(&S, &k, at); P = pd_parts(&S, 1, q, -1, -1, at, &np, s); pd_slim(P, np, PD_BUDGET, 0, 1, s); PvSet v; memset(&v, 0, sizeof v); char nm[PD_NSLOT][32], f[80], er[200] = ""; FvTexs tx = {0}; long tris = 0; float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; int head = 0, face = 0;
