@@ -108,17 +108,18 @@ static void pd_hair(SkSrc *S, const char *glb, const char *out, FvSay *s) {
 /* as copias para longe ao lado do modelo (<m>_lod1.glb...). Os pesos vem do ponto mais perto da malha inteira, que ja esta com a capa, a saia e o cabelo nos
  * ossos que balancam. Os materiais ganham nome proprio: a imagem das copias e outra, com outra UV */
 static void pd_far(SkSrc *S, const char *glb, FvSay *s) {
-    SkSrc X[4]; int n = 0; char p[4400]; while (n < 4 && stu_far(glb, n + 1, p, sizeof p)) { FvSay q = {{0}, 0, 0}; const int ok = sk_load(p, &X[n], &q); free(q.out.p); if (!ok || !X[n].g.np) { fv_say(s, 1, "%s does not open: it is left out", p); sk_free(&X[n]); break; } n++; }
-    if (!n) { fv_say(s, 1, "no copies for distance beside the model: they are made here from the near one, and hands and face get rough far away (katana studio finish lods <model.glb> <folder/name> makes good ones)"); return; }
-    GeoMesh *m = geo_new(); size_t all = 0; for (int i = 0; i < S->g.np; i++) all += S->g.p[i].nv; int (*of)[2] = malloc((all + 1) * sizeof *of); if (!of) abort(); const int node = S->g.np ? S->g.p[0].node : 0;
+    SkSrc X[4]; int n = 0, got = 0; double prev = 0; char p[4400]; for (int i = 0; i < S->g.np; i++) prev += S->g.p[i].ni / 3; prev = fmin(prev, PD_BUDGET - PD_BUDGET / 8);      /* a de perto ainda vai descer ate o peso de um jogo */
+    while (got < 4 && stu_far(glb, got + 1, p, sizeof p)) { got++; FvSay q = {{0}, 0, 0}; const int ok = sk_load(p, &X[n], &q); free(q.out.p); if (!ok || !X[n].g.np) { fv_say(s, 1, "%s does not open: it is left out", p); sk_free(&X[n]); break; } double t = 0; for (int i = 0; i < X[n].g.np; i++) t += X[n].g.p[i].ni / 3; if (t > .75 * prev) { sk_free(&X[n]); continue; } prev = t; n++; }
+    if (!got) { fv_say(s, 1, "no copies for distance beside the model: they are made here from the near one, and hands and face get rough far away (katana studio finish lods <model.glb> <folder/name> makes good ones)"); return; }
+    if (!n) return; GeoMesh *m = geo_new(); size_t all = 0; for (int i = 0; i < S->g.np; i++) all += S->g.p[i].nv; int (*of)[2] = malloc((all + 1) * sizeof *of); if (!of) abort(); const int node = S->g.np ? S->g.p[0].node : 0;
     for (int i = 0; i < S->g.np; i++) { const FvPrim *o = &S->g.p[i]; const int b = m->nv; for (uint32_t v = 0; v < o->nv; v++) { of[m->nv][0] = i; of[m->nv][1] = (int)v; geo_vert(m, (GV3){o->v[v].p[0], o->v[v].p[1], o->v[v].p[2]}); } for (uint32_t t = 0; t + 2 < o->ni; t += 3) geo_tri(m, b + (int)o->ix[t], b + (int)o->ix[t + 1], b + (int)o->ix[t + 2], 0); }
-    GeoBvh *b = m->nt ? geo_bvh(m) : NULL; long c[4] = {0};
+    GeoBvh *b = m->nt ? geo_bvh(m) : NULL;
     for (int L = 0; L < n; L++) {
         FvSrc *g = &X[L].g; for (int i = 0; i < g->nm; i++) { char w[64]; snprintf(w, sizeof w, "far%d_%.50s", L + 1, g->m[i].name); memcpy(g->m[i].name, w, sizeof w); }
-        for (int i = 0; i < g->np; i++) { FvPrim *o = &g->p[i]; o->node = node; c[L] += o->ni / 3; for (uint32_t v = 0; b && v < o->nv; v++) { const GV3 q = {o->v[v].p[0], o->v[v].p[1], o->v[v].p[2]}; GeoHit h; if (geo_nearest(b, q, 0, &h) < 0) continue; int a = m->t[h.tri][0]; for (int e = 1; e < 3; e++) if (gv_dist(m->p[m->t[h.tri][e]], q) < gv_dist(m->p[a], q)) a = m->t[h.tri][e]; X[L].w[i][v] = S->w[of[a][0]][of[a][1]]; } }
+        for (int i = 0; i < g->np; i++) { FvPrim *o = &g->p[i]; o->node = node; for (uint32_t v = 0; b && v < o->nv; v++) { const GV3 q = {o->v[v].p[0], o->v[v].p[1], o->v[v].p[2]}; GeoHit h; if (geo_nearest(b, q, 0, &h) < 0) continue; int a = m->t[h.tri][0]; for (int e = 1; e < 3; e++) if (gv_dist(m->p[m->t[h.tri][e]], q) < gv_dist(m->p[a], q)) a = m->t[h.tri][e]; X[L].w[i][v] = S->w[of[a][0]][of[a][1]]; } }
         S->w = realloc(S->w, (size_t)(S->g.np + g->np + 1) * sizeof *S->w); if (!S->w) abort(); for (int i = 0; i < g->np; i++) { S->w[S->g.np + i] = X[L].w[i]; X[L].w[i] = NULL; } fs_join(&S->g, g, L + 1); sk_free(&X[L]);
     }
-    geo_bvh_free(b); geo_free(m); free(of); fv_say(s, 0, "copies for distance beside the model: %d, with %ld, %ld, %ld, %ld triangles; each one lighter than what comes before it is used", n, c[0], c[1], c[2], c[3]);
+    geo_bvh_free(b); geo_free(m); free(of); fv_say(s, 0, "copies for distance beside the model: %d, %d of them lighter enough than the near one of the game to be used", got, n);
 }
 /* ---- gravar ---- */
 static void pd_inside(FrOut *r, int x0, int sg, const FvTexs *t) {      /* texturas dentro do desenho: os materiais apontam para elas, nao so para o nome */
