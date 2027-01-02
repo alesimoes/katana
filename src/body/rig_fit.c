@@ -470,15 +470,19 @@ static void rf_weapon(const char *in, const char *tpl, const char *out, char *no
     { double gx = 0, gz = 0, hx = 0, hz = 0; int n = 0, m = 0; for (int i = 0; i < M->nv; i++) if (fabs(q3[i].y) < .035 * tlen) { gx += q3[i].x; gz += q3[i].z; n++; } for (int i = 0; i < T->nv; i++) if (fabs(T->p[i].y) < .035 * tlen) { hx += T->p[i].x; hz += T->p[i].z; m++; } if (n) { const double dx = (m ? hx / m : 0) - gx / n, dz = (m ? hz / m : 0) - gz / n; for (int i = 0; i < M->nv; i++) { q3[i].x += dx; q3[i].z += dz; } } }
     /* a mao fecha no cabo do modelo de referencia: a peca da rede toma as medidas dele. Primeiro a guarda vai para a altura da guarda (o cabo gerado
      * pode ser o dobro do comprimento), depois cada fatia toma o meio e a largura da mesma fatia da referencia; a textura fica */
+    int guard = -1;      /* fatia da guarda, quando a arma tem uma */
     { int a = 0, b = 0; for (int i = 1; i < T->nv; i++) if (fabs(T->p[i].z) > fabs(T->p[a].z)) a = i; for (int i = 1; i < M->nv; i++) if (fabs(q3[i].z) > fabs(q3[b].z)) b = i;
         const double gt = T->p[a].y, gm = q3[b].y, hi = tlo + tlen;
-        if (gt < tlo + .4 * tlen && gm < tlo + .6 * tlen && gm > tlo + .02 * tlen && gt > tlo + .02 * tlen) for (int i = 0; i < M->nv; i++) q3[i].y = q3[i].y <= gm ? tlo + (q3[i].y - tlo) * (gt - tlo) / (gm - tlo) : gt + (q3[i].y - gm) * (hi - gt) / (hi - gm); }
+        if (gt < tlo + .55 * tlen && gm < tlo + .65 * tlen && gm > tlo + .02 * tlen && gt > tlo + .02 * tlen) for (int i = (guard = (int)((gt - tlo) / tlen * RF_SL), 0); i < M->nv; i++) q3[i].y = q3[i].y <= gm ? tlo + (q3[i].y - tlo) * (gt - tlo) / (gm - tlo) : gt + (q3[i].y - gm) * (hi - gt) / (hi - gm); }
     { RfMesh Q = *M; Q.p = q3; int nq = 0; BdV *qs = rf_samples(&Q, step, &nq); double st[RF_SL][4], sm[RF_SL][4], k[RF_SL][2], tc[2], mc[2]; rf_slices(ts, nts, tlo, tlen, st); rf_slices(qs, nq, tlo, tlen, sm); bd_free(qs);
         const int th = rf_wtop(st, tc); int mh = th < 0 ? -1 : rf_wtop(sm, mc);
         if (mh >= 0) { const double yt = tlo + tlen * th / RF_SL, ym = tlo + tlen * mh / RF_SL, hi = tlo + tlen;      /* a cabeca vai para a altura da cabeca: o cabo estica, ela nao se parte */
             for (int i = 0; i < M->nv; i++) q3[i].y = q3[i].y <= ym ? tlo + (q3[i].y - tlo) * (yt - tlo) / (ym - tlo) : yt + (q3[i].y - ym) * (hi - yt) / (hi - ym);
             qs = rf_samples(&Q, step, &nq); rf_slices(qs, nq, tlo, tlen, sm); bd_free(qs); mh = rf_wtop(sm, mc); }
         for (int q = 0; q < RF_SL; q++) { k[q][1] = st[q][3] / sm[q][3]; k[q][0] = fmax(st[q][2] / sm[q][2], fmin(k[q][1], .006 / sm[q][2])); }      /* lamina fina demais sumia de frente: nao menos de 6 mm */
+        if (guard >= 0 && mh < 0 && guard + 3 < RF_SL) { double w[2][2] = {{0}}, m[2][2] = {{0}}; const int h = guard + 2;      /* a lamina inteira com uma escala so: o desenho dela (ponta, gumes) fica */
+            for (int q = h; q < RF_SL; q++) for (int a = 0; a < 2; a++) { w[a][0] = fmax(w[a][0], st[q][2 + a]); w[a][1] = fmax(w[a][1], sm[q][2 + a]); m[a][0] += st[q][a] / (RF_SL - h); m[a][1] += sm[q][a] / (RF_SL - h); }
+            for (int q = h; q < RF_SL; q++) for (int a = 0; a < 2; a++) { st[q][a] = m[a][0]; sm[q][a] = m[a][1]; k[q][a] = fmax(w[a][0] / w[a][1], a ? 0 : fmin(w[1][0] / w[1][1], .006 / w[0][1])); } }
         if (mh >= 0) { double rt = 0, rm = 0, xt = 0, xm = 0; const int h = th < mh ? th : mh;      /* a cabeca inteira com uma escala so, presa no meio do cabo: o desenho dela fica */
             for (int q = h; q < RF_SL; q++) { rt = fmax(rt, st[q][1] + .5 * st[q][3] - tc[1]); rm = fmax(rm, sm[q][1] + .5 * sm[q][3] - mc[1]); xt = fmax(xt, st[q][2]); xm = fmax(xm, sm[q][2]); }
             for (int q = h; q < RF_SL; q++) { st[q][0] = tc[0]; st[q][1] = tc[1]; sm[q][0] = mc[0]; sm[q][1] = mc[1]; k[q][0] = xt / xm; k[q][1] = rt / fmax(rm, 1e-4); } }
@@ -491,6 +495,8 @@ static void rf_weapon(const char *in, const char *tpl, const char *out, char *no
         BdJ *pr = M->part[p_].prim, *at = bj_get(pr, "attributes"); bj_set(at, "POSITION", bj_num(bd_acc_add(g, P, n, "VEC3", 5126, 34962, 1))); bj_set(at, "NORMAL", bj_num(bd_acc_add(g, N, n, "VEC3", 5126, 34962, 0)));
         if (bj_get(at, "TANGENT")) { int nt_ = 0; double *tg = bd_acc_read(g, bj_i(at, "TANGENT", -1), 4, &nt_); for (int i = 0; i < nt_; i++) { const BdV t = bv(tg[4 * i], tg[4 * i + 1], tg[4 * i + 2]); tg[4 * i] = bv_dot(t, ex); tg[4 * i + 1] = bv_dot(t, ey); tg[4 * i + 2] = bv_dot(t, ez); } bj_set(at, "TANGENT", bj_num(bd_acc_add(g, tg, nt_, "VEC4", 5126, 34962, 0))); bd_free(tg); }
         bj_push(prims, pr); bd_free(P); bd_free(N); }
+    /* o metal da rede sai quase preto onde falta o que refletir (a lamina sumia): a arma da biblioteca e meio metal */
+    for (int i = 0;; i++) { BdJ *mt = bj_at(bj_get(g->root, "materials"), i), *pbr = mt ? bj_get(mt, "pbrMetallicRoughness") : NULL; if (!mt) break; if (pbr) bj_set(pbr, "metallicFactor", bj_num(.45)); }
     const BdJ *tsc = bj_at(bj_get(T->g->root, "scenes"), 0), *tn = bj_at(bj_get(T->g->root, "nodes"), (int)bj_get(tsc, "nodes")->v[0]->n); const char *name = bj_s(tn, "name", "weapon");
     BdJ *ms = bj_new(BJ_ARR), *me = bj_new(BJ_OBJ), *ns = bj_new(BJ_ARR), *a = bj_new(BJ_OBJ), *b = bj_new(BJ_OBJ), *kids = bj_new(BJ_ARR), *scs = bj_new(BJ_ARR), *sc = bj_new(BJ_OBJ), *rn = bj_new(BJ_ARR);
     bj_set(me, "name", bj_str(name)); bj_set(me, "primitives", prims); bj_push(ms, me); bj_set(g->root, "meshes", ms); bj_set(a, "name", bj_str(name)); if (bj_get(tn, "extras")) bj_set(a, "extras", bj_get(tn, "extras")); bj_push(kids, bj_num(1)); bj_set(a, "children", kids); bj_set(b, "name", bj_str(name)); bj_set(b, "mesh", bj_num(0)); bj_push(ns, a); bj_push(ns, b); bj_set(g->root, "nodes", ns); bj_push(rn, bj_num(0)); bj_set(sc, "nodes", rn); bj_push(scs, sc); bj_set(g->root, "scenes", scs); bj_set(g->root, "scene", bj_num(0));
