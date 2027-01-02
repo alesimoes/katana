@@ -126,7 +126,8 @@ static double smf_align(const SmfToy *m, const SmfPose *q, SmfShot *sh, int k) {
 static SmfPhoto *smf_photo(const SmfHigh *h, const GeoBvh *b, const int *map, const GeoMesh *l, const char *path, double *fit) {
     SmfShot sh = {0}; double bx[4]; *fit = 0; if (!smf_photo_open(path, &sh, bx)) { free(sh.rgb); free(sh.in); return NULL; }
     SmfPhoto *f = xalloc(1, sizeof *f); const SiModel *m = &h->m; GV3 lo, hi; geo_bounds(l, &lo, &hi); f->ctr = gv_mul(gv_add(lo, hi), .5); f->D = gv_dist(lo, hi); f->w = sh.w; f->h = sh.h; const size_t N = (size_t)sh.w * sh.h;
-    GeoMesh *s = geo_copy(l); geo_drop(s, GEO_UV | GEO_NR | GEO_TG); for (int t = 0; t < s->nt; t++) s->mat[t] = 0; geo_weld(s, 1e-6 * f->D); if (s->nt > 6000) { GeoSimplify o = {6000, 0, 0}; geo_simplify(s, &o, NULL); }
+    GeoMesh *s = geo_copy(l); geo_drop(s, GEO_UV | GEO_NR | GEO_TG); for (int t = 0; t < s->nt; t++) s->mat[t] = 0; geo_weld(s, 1e-6 * f->D); if (s->nt > 6000 && !h->solid) {      /* pessoa: a malha inteira, a simplificada perde orelha e ombro e o contorno engana */
+        GeoSimplify o = {6000, 0, 0}; geo_simplify(s, &o, NULL); }
     SmfToy toy[2]; const GeoMesh *src[2] = {s, l}; 
     for (int k = 0; k < 2; k++) { const GeoMesh *a = src[k]; toy[k] = (SmfToy){a->nv, a->nt, GEO_NEW(GV3, a->nv), (const int (*)[3])a->t, xalloc((size_t)a->nv + 1, 12)}; for (int i = 0; i < a->nv; i++) { toy[k].p[i] = gv_mul(gv_sub(a->p[i], f->ctr), 1 / f->D); GeoHit q; if (geo_nearest(b, a->p[i], 0, &q) < 0) continue; const SiT *T = &m->T[map[q.tri]]; const double w[3] = {1 - q.u - q.v, q.u, q.v}; for (int e = 0; e < 3; e++) { double c = 0; for (int j = 0; j < 3; j++) c += w[j] * (m->has_c ? m->V[T->v[j]].c[e] / 65535. : 1); toy[k].c[i][e] = smf_enc1((float)(c * m->M[T->mat].base[e])); } } }
     /* a camera: volta inteira em pe; se a silhueta nao casa, qualquer direcao (o acabamento deita espadas e tacos) */

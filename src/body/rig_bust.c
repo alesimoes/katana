@@ -128,8 +128,15 @@ static void rf_flat(BdGlb *g, BdGlb *src, const RfMesh *M, int q, const int *fro
     bj_set(x, "piece", bj_str(piece)); bj_set(pr, "extras", x); bj_set(pr, "attributes", a); bj_set(pr, "indices", bj_num(bd_acc_add(g, ix, k, "SCALAR", 5125, 34963, 0))); bj_set(pr, "material", bj_num(mat)); bd_free(uv); bd_free(P); bd_free(N); bd_free(U); bd_free(ix);
 }
 /* gola em pe, mais alta que o corte: o que ali, atras e dos lados, nao tem cor de pele e roupa, e fica (o que sobrar por dentro do pescoco novo nao se ve) */
-static int rf_collar(const RfTones *tn, const int *q, BdV m, BdV c, double cut, double H) {
-    if (m.y < cut || m.y > cut + .026 * H || (m.z > c.z + .015 * H && fabs(m.x - c.x) < .05 * H)) return 0; int like = 0;
+/* hair: ate onde vai o cabelo novo, por direcao, na altura da gola: ali ele passa por cima dela */
+enum { RF_WAY = 48 };
+static int rf_way(double x, double z) { return (int)bd_clamp((atan2(z, x) / 6.2831853 + .5) * RF_WAY, 0, RF_WAY - 1); }
+static void rf_locks(const RfMesh *C, const char *skin, double s, BdV t, BdV c, double cut, double H, double *hair) {
+    double r0[RF_WAY] = {0}; for (int v = 0; v < C->nv; v++) { if (skin[v]) continue; const BdV p = bv_add(bv_mul(C->p[v], s), t); if (p.y < cut - .004 * H || p.y > cut + .026 * H) continue; const int k = rf_way(p.x - c.x, p.z - c.z); r0[k] = fmax(r0[k], hypot(p.x - c.x, p.z - c.z)); }
+    for (int k = 0; k < RF_WAY; k++) hair[k] = fmax(r0[k], fmax(r0[(k + 1) % RF_WAY], r0[(k + RF_WAY - 1) % RF_WAY]));
+}
+static int rf_collar(const RfTones *tn, const int *q, BdV m, BdV c, double cut, double H, const double *hair) {
+    if (m.y < cut || hypot(m.x - c.x, m.z - c.z) < hair[rf_way(m.x - c.x, m.z - c.z)] + .004 * H || m.y > cut + .026 * H || (m.z > c.z + .015 * H && fabs(m.x - c.x) < .05 * H)) return 0; int like = 0;
     for (int e = 0; e < 3; e++) { const float *f = tn->f[q[e]]; like += fmax(fabs(f[0] - tn->skin[0]) / .10, fabs(f[1] - tn->skin[1]) / .12) < 1 && f[2] > tn->skin[2] - .5; } return like < 2;
 }
 /* o volume do corpo em cubos: de cada cubo, a distancia ate a superficie de fora (positiva por dentro) e se ali passa roupa (o pescoco antigo, que sai, nao conta) */
@@ -183,7 +190,7 @@ static void rf_tuck(const RfMesh *B, const char *kb, RfMesh *C, char *skin, doub
         for (int u = 0; u < nu; u++) if (on[u] && deg[u]) { mv[u] = bv_lerp(mv[u], bv_mul(sum[u], 1.0 / deg[u]), .6); const double l = bv_len(mv[u]); if (l > room[u]) mv[u] = bv_mul(mv[u], room[u] / l); }
     }
     for (int u = 0; u < nu; u++) if (on[u]) { const double l = bv_len(mv[u]); if (l > room[u]) mv[u] = bv_mul(mv[u], room[u] / l); }
-    int moved = 0, lost = 0; double most = 0; for (int u = 0; u < nu; u++) if (on[u]) { const double l = bv_len(mv[u]); moved += l > .001 * H; most = fmax(most, l); const BdV p = bv_add(p0[u], mv[u]); if (room[u] > .012 * H && rf_is_cloth(&w, p) && rf_depth(&w, p) < .3 * deep) { on[u] = 2; lost++; } }
+    int moved = 0, lost = 0; double most = 0; for (int u = 0; u < nu; u++) if (on[u]) { const double l = bv_len(mv[u]); moved += l > .001 * H; most = fmax(most, l); const BdV p = bv_add(p0[u], mv[u]); if ((room[u] > .012 * H || p.y < top - .155 * H) && rf_is_cloth(&w, p) && rf_depth(&w, p) < .3 * deep) { on[u] = 2; lost++; } }
     for (int i = 0; i < C->nt; i++) {      /* ombro que amassou ao entrar (o triangulo virou): sai, a roupa o cobre */
         const int a = weld[C->tri[3 * i]], b = weld[C->tri[3 * i + 1]], d = weld[C->tri[3 * i + 2]]; if (!on[a] || !on[b] || !on[d] || fmin(room[a], fmin(room[b], room[d])) < .009 * H) continue;
         const BdV x0 = bv_sub(p0[b], p0[a]), y0 = bv_sub(p0[d], p0[a]), A = bv_add(p0[a], mv[a]), x1 = bv_sub(bv_add(p0[b], mv[b]), A), y1 = bv_sub(bv_add(p0[d], mv[d]), A), n0 = bv(x0.y * y0.z - x0.z * y0.y, x0.z * y0.x - x0.x * y0.z, x0.x * y0.y - x0.y * y0.x), n1 = bv(x1.y * y1.z - x1.z * y1.y, x1.z * y1.x - x1.x * y1.z, x1.x * y1.y - x1.y * y1.x);
