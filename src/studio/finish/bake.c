@@ -17,6 +17,9 @@ typedef struct { const SmfHigh *h; const SmfTree *tr; const GeoMesh *l; SmfMaps 
 /* toque na alta: 1 e o triangulo do SiModel com os pesos dos cantos */
 static int smf_touch(const SmfBake *b, int code, GV3 p, GV3 n, int *tri, double w[3]) {
     int c = !b->whole && code < b->tr->n - 1 && b->tr->b[code] ? code : b->tr->n - 1; const GeoBvh *t = b->tr->b[c]; if (!t) return 0; GeoHit h, best; double bd = 1e300; memset(&best, 0, sizeof best);
+    if (b->loose > 0 && b->h->solid) {      /* primeiro o que esta rente; onde a superficie nova faz ponte sobre uma fresta, a beira mais perto. O raio de longe entrava na fresta e cada triangulo achava uma parede: franja na borda da jaqueta */
+        const double a = .25 * b->loose; int ok = geo_ray(t, gv_mad(p, n, a), gv_mul(n, -1), 2 * a, &best); if (!ok) { const double d = geo_nearest(t, p, 0, &best); ok = d >= 0 && d < 2 * b->loose; } if (ok) { *tri = b->tr->map[c][best.tri]; w[0] = 1 - best.u - best.v; w[1] = best.u; w[2] = best.v; return 2; }
+    }
     if (b->loose > 0 && geo_ray(t, gv_mad(p, n, b->loose), gv_mul(n, -1), b->loose + b->cage, &best)) { *tri = b->tr->map[c][best.tri]; w[0] = 1 - best.u - best.v; w[1] = best.u; w[2] = best.v; return 2; }
     for (int s = 0; s < 2; s++) {
         const GV3 d = gv_mul(n, s ? -1 : 1); GV3 o = gv_mad(p, n, s ? b->cage * 1e-3 : -b->cage * 1e-3); double left = b->cage, run = 0;
@@ -34,7 +37,9 @@ static void smf_ao_job(void *q, int i) {
     for (int v = a; v < e; v++) { const GV3 n = gv_norm(s->n[v]); s->ao[v] = 1; if (gv_len(n) < .5) continue; const GV3 x = gv_perp(n), y = gv_cross(n, x), o = gv_mad(s->m->p[v], n, 2e-3 * s->far); double open = 0;
         for (int k = 0; k < R; k++) { const double u = (k + .5) / R, r = sqrt(u), f = k * 2.399963229728653 + v; GeoHit h; const GV3 d = gv_add(gv_mul(n, sqrt(1 - u)), gv_add(gv_mul(x, r * cos(f)), gv_mul(y, r * sin(f)))); open += geo_ray(s->b, o, d, s->far, &h) ? sqrt(h.t / s->far) : 1; } s->ao[v] = (float)(open / R); }
 }
-static float *smf_ao(const GeoMesh *m) { GeoBvh *b = geo_bvh(m); if (!b) return NULL; SmfAo s = {m, b, GEO_NEW(GV3, m->nv), xalloc((size_t)m->nv + 1, 4), .25 * geo_diag(m)}; for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) s.n[m->t[t][k]] = gv_add(s.n[m->t[t][k]], geo_tn(m, t)); smf_each(64, smf_ao_job, &s); geo_bvh_free(b); free(s.n); return s.ao; }
+static float *smf_ao(const GeoMesh *m) { GeoBvh *b = geo_bvh(m); if (!b) return NULL; SmfAo s = {m, b, GEO_NEW(GV3, m->nv), xalloc((size_t)m->nv + 1, 4), .25 * geo_diag(m)}; for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) s.n[m->t[t][k]] = gv_add(s.n[m->t[t][k]], geo_tn(m, t)); smf_each(64, smf_ao_job, &s); geo_bvh_free(b); free(s.n);
+    float *q = xalloc((size_t)m->nv + 1, 4); int *d = xalloc((size_t)m->nv + 1, sizeof(int)); for (int it = 0; it < 4; it++) { memset(q, 0, 4 * (size_t)m->nv); memset(d, 0, sizeof(int) * (size_t)m->nv); for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) { const int x = m->t[t][k], y = m->t[t][(k + 1) % 3]; q[x] += s.ao[y]; q[y] += s.ao[x]; d[x]++; d[y]++; } for (int v = 0; v < m->nv; v++) if (d[v]) s.ao[v] = .5f * s.ao[v] + .5f * q[v] / (float)d[v]; }      /* num triangulo comprido junto de uma fresta, a sombra de um vertice so fazia um dente */
+    free(q); free(d); return s.ao; }
 static void smf_bake_band(void *q, int band) {
     const SmfBake *b = q; const GeoMesh *l = b->l; const SiModel *m = &b->h->m; SmfMaps *o = b->o; const int W = o->W, y0 = (int)((long)W * band / b->bands), y1 = (int)((long)W * (band + 1) / b->bands), S = b->ss; if (y1 <= y0) return;
     float (*a)[14] = xalloc((size_t)W * (size_t)(y1 - y0), sizeof *a); long miss = 0, hit = 0;      /* cor 3, alfa, rug, metal, normal 3, brilho 3, soma, sombra */
@@ -50,10 +55,12 @@ static void smf_bake_band(void *q, int band) {
             if (m->has_c) for (int e = 0; e < 4; e++) c[e] *= vc[e];
             const Img *im; if ((im = smf_tex(b->h, M->tb))) { smf_tap(im, tu, tv, 1, k4); for (int e = 0; e < 4; e++) c[e] *= k4[e]; } if (strstr(M->ext, "transmission") && c[3] > .99f) c[3] = .35f;
             const int own = v[0]->mr[0] != 65535 && v[1]->mr[0] != 65535 && v[2]->mr[0] != 65535; float ro = own ? mr[1] : M->rough, me = own ? mr[0] : M->metal, em[3] = {M->emis[0], M->emis[1], M->emis[2]}; if ((im = smf_tex(b->h, M->tmr))) { smf_tap(im, tu, tv, 0, k4); ro *= k4[1]; me *= k4[2]; } if ((im = smf_tex(b->h, M->te))) { smf_tap(im, tu, tv, 1, k4); for (int e = 0; e < 3; e++) em[e] *= k4[e]; }
-            if (b->photo) smf_photo_tint(b->photo, P, N, me, c);
+            const float own_ = b->photo ? smf_photo_tint(b->photo, P, N, me, c) : 0;
+            if (b->h->solid) { const float q = (float)si_clamp((me - .45) / .3, 0, 1); me = q * q * (3 - 2 * q); }      /* a rede da um terco de metal a couro e pano, e por baixo eles refletiam o ceu: metal so o que e claramente metal */
             if (b->h->solid) ro = fmaxf(ro, me > .5f ? .35f : .62f);      /* peca da rede: couro, tecido e pele saem lisos como verniz; um piso unico por material */
             const GV3 p0 = gv(v[0]->p[0], v[0]->p[1], v[0]->p[2]), e1 = gv_sub(gv(v[1]->p[0], v[1]->p[1], v[1]->p[2]), p0), e2 = gv_sub(gv(v[2]->p[0], v[2]->p[1], v[2]->p[2]), p0), F = gv_norm(gv_cross(e1, e2)); H = gv_norm(H); if (gv_len(H) < .5) H = F; if (gv_dot(H, F) < 0) H = gv_mul(H, -1); if (b->loose > 0 && gv_dot(H, N) < 0) H = gv_mul(H, -1);
             if (b->h->solid) { if (gv_dot(H, N) < 0) H = gv_mul(H, -1); const double k = si_clamp((gv_dot(H, N) - .6) / .3, 0, 1); H = gv_norm(gv_mad(N, gv_sub(H, N), k * k * (3 - 2 * k))); }      /* figura da rede: faces viradas ao acaso fariam riscos no mapa de relevo; so o que concorda com a superficie fica */
+            if (own_ > 0) H = gv_norm(gv_lerp(H, N, .85 * own_));      /* pelo: a rede so tem os degraus da grade dela, em linhas; o desenho agora esta na cor */
             if ((im = smf_tex(b->h, M->tn))) {
                 const double du1 = v[1]->t[0] - v[0]->t[0], dv1 = v[1]->t[1] - v[0]->t[1], du2 = v[2]->t[0] - v[0]->t[0], dv2 = v[2]->t[1] - v[0]->t[1], det = du1 * dv2 - du2 * dv1;
                 if (fabs(det) > 1e-14) { GV3 Tu = gv_mul(gv_sub(gv_mul(e1, dv2), gv_mul(e2, dv1)), 1 / det), Bv = gv_mul(gv_sub(gv_mul(e1, du2), gv_mul(e2, du1)), 1 / det); Tu = gv_norm(gv_mad(Tu, H, -gv_dot(Tu, H))); GV3 Bi = gv_cross(H, Tu); if (gv_dot(Bi, Bv) < 0) Bi = gv_mul(Bi, -1);      /* Bv = -dP/dv: o verde aponta para cima da imagem */
